@@ -5,12 +5,6 @@ A Lean 4 kernel checker written in [Mojo](https://mojolang.org/). It reads
 the [Lean Kernel Arena](https://arena.lean-lang.org/), and checks every declaration
 independently of Lean.
 
-**Status (2026-12-06):** complete CPU checker for the full kernel type theory —
-universe polymorphism, definitional equality with proof irrelevance and eta, mutual and
-nested inductive types with derived recursors, quotients, Nat and String literals. On the
-Arena test suite it gives no wrong verdicts and accepts all of Lean's `Init` library. It is
-currently several times slower than the official kernel; see [docs/RESULTS.md](docs/RESULTS.md).
-
 ## Requirements
 
 - Linux x86-64 (x86-64-v3) or ARM64, or macOS on Apple silicon; on Windows use WSL 2
