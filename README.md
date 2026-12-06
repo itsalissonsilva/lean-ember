@@ -5,6 +5,45 @@ A Lean 4 kernel checker written in [Mojo](https://mojolang.org/). It reads
 the [Lean Kernel Arena](https://arena.lean-lang.org/), and checks every declaration
 independently of Lean.
 
+## Roadmap
+
+Ordered by what blocks an Arena submission first, then by measured performance impact.
+
+### P0. Correctness and compatibility (blocks submission)
+
+- [x] Expressions, universe levels (complete level comparison), Nat and String literals
+- [x] Definitions, theorems, axioms, opaques, unsafe and partial (mutual) definitions
+- [x] Inductive types: mutual, indexed, reflexive, nested; derived recursors compared with the export
+- [x] Quotients
+- [x] Definitional equality: proof irrelevance, eta, structure eta, unit-like types, lazy delta, Nat offsets
+- [x] Every small Arena test (`tutorial/`, `bugs/`, `other/`, `corner-cases/`, `perf/`, `init-prelude`) correct or timed out; no wrong verdicts
+- [ ] **Primitive checks**: verify the definitions of `Nat`, `Nat.add` … `Nat.shiftRight`, `Bool`, `String`, `Char`, `Eq` when they are declared, as the official kernel and Lean4Lean (`Primitive.lean`) do, before relying on native literal arithmetic. Needed for soundness on non-Arena input.
+- [ ] Large Arena tests: `init`, `std`, `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
+- [ ] Streaming input (the whole export is currently held in memory; Mathlib is 5.9 GB)
+- [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
+- [ ] Arena checker YAML (`checkers/mojolean.yaml`) and submission
+
+### P1. CPU performance (measured, in order of expected payoff)
+
+Each item is measured against the previous build on the same exports; see [the benchmark results](docs/RESULTS.md).
+
+- [x] Flat integer hash maps instead of `Dict` for every cache (≈2× overall)
+- [x] Zero-copy JSON and a direct decoder for name/level/expression records
+- [ ] Reuse scratch buffers in `instantiate`/`abstract`/`app_args` instead of allocating per call
+- [ ] Cache `instantiate` results for repeated (body, argument) pairs; skip caches for small terms
+- [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
+- [ ] Keep caches for closed terms across declarations (per-declaration reset today)
+- [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations
+- [ ] Declaration-level parallelism (independent declarations checked on several cores against the environment before them; verdict = first failure in file order)
+- [ ] SIMD newline/structural scanning in the reader
+
+### P2. GPU experiments (isolated, only after the CPU checker is complete)
+
+- [ ] Remote workflow (Modal / RunPod / Colab with an NVIDIA GPU), with Mojo compatibility verified on the image before use
+- [ ] Measure first: per-declaration time profile on Mathlib/CFSG-style certificates, to find workloads with real parallel structure
+- [ ] Candidate kernels, each with a CPU twin and end-to-end timing including transfers: bulk hash-consing of the expression store; batched closed Nat/`decide` evaluation
+- [ ] Keep only what shows a measured end-to-end gain
+
 ## Requirements
 
 - Linux x86-64 (x86-64-v3) or ARM64, or macOS on Apple silicon; on Windows use WSL 2
