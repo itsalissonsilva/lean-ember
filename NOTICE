@@ -1,0 +1,19 @@
+mojolean
+Copyright 2026 the mojolean contributors.
+
+This product includes software derived from the following projects, used under
+the Apache License, Version 2.0:
+
+* Lean4Lean (https://github.com/digama0/lean4lean), by Mario Carneiro and
+  contributors. The type checker (src/mojolean/tc.mojo), inductive declarations
+  and nested-inductive elimination (src/mojolean/inductive.mojo) and the
+  quotient package are ports of Lean4Lean's TypeChecker.lean,
+  Inductive/Add.lean, Inductive/Reduce.lean and Quot.lean.
+
+* The Lean 4 kernel (https://github.com/leanprover/lean4, src/kernel), by the
+  Lean FRO and contributors. Universe-level normalization
+  (LevelStore.normalize / is_geq in src/mojolean/store.mojo) follows level.cpp.
+
+The export format is that of lean4export (https://github.com/leanprover/lean4export),
+and the test suite is that of the Lean Kernel Arena
+(https://github.com/leanprover/lean-kernel-arena); neither is redistributed here.

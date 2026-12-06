@@ -1,0 +1,468 @@
+"""A zero-copy JSON parser for lean4export NDJSON.
+
+The whole export is held in one byte buffer. Each record (line) is parsed in place into
+flat node arrays that are reused from line to line: strings and object keys are byte
+ranges into the buffer, so parsing allocates nothing per record. Strings are decoded
+(escapes resolved) only when a caller asks for their value.
+"""
+
+from std.collections import List
+
+comptime J_NULL: UInt8 = 0
+comptime J_FALSE: UInt8 = 1
+comptime J_TRUE: UInt8 = 2
+comptime J_INT: UInt8 = 3
+comptime J_STR: UInt8 = 4
+comptime J_ARR: UInt8 = 5
+comptime J_OBJ: UInt8 = 6
+comptime J_FLOAT: UInt8 = 7
+
+
+struct Json(Movable):
+    var buf: List[UInt8]
+    var kind: List[UInt8]
+    var ival: List[Int64]
+    var s_start: List[Int]  # string value byte range
+    var s_end: List[Int]
+    var s_esc: List[Bool]
+    var k_start: List[Int]  # object member key byte range
+    var k_end: List[Int]
+    var first: List[Int]
+    var next: List[Int]
+    var pos: Int
+    var end: Int
+
+    def __init__(out self, var buf: List[UInt8]):
+        self.buf = buf^
+        self.kind = List[UInt8]()
+        self.ival = List[Int64]()
+        self.s_start = List[Int]()
+        self.s_end = List[Int]()
+        self.s_esc = List[Bool]()
+        self.k_start = List[Int]()
+        self.k_end = List[Int]()
+        self.first = List[Int]()
+        self.next = List[Int]()
+        self.pos = 0
+        self.end = 0
+
+    def size(self) -> Int:
+        return len(self.buf)
+
+    def line_end(self, start: Int) -> Int:
+        """Index of the newline ending the line that starts at `start` (or the buffer end)."""
+        var i = start
+        var n = len(self.buf)
+        while i < n and self.buf[i] != 10:
+            i += 1
+        return i
+
+    def parse(mut self, start: Int, end: Int) raises -> Int:
+        self.kind.clear()
+        self.ival.clear()
+        self.s_start.clear()
+        self.s_end.clear()
+        self.s_esc.clear()
+        self.k_start.clear()
+        self.k_end.clear()
+        self.first.clear()
+        self.next.clear()
+        self.pos = start
+        self.end = end
+        var root = self._value()
+        self._ws()
+        if self.pos != self.end:
+            raise Error("trailing characters in JSON record")
+        return root
+
+    def _new(mut self, k: UInt8) -> Int:
+        self.kind.append(k)
+        self.ival.append(0)
+        self.s_start.append(0)
+        self.s_end.append(0)
+        self.s_esc.append(False)
+        self.k_start.append(0)
+        self.k_end.append(0)
+        self.first.append(-1)
+        self.next.append(-1)
+        return len(self.kind) - 1
+
+    @always_inline
+    def _ws(mut self):
+        while self.pos < self.end:
+            var c = self.buf[self.pos]
+            if c == 32 or c == 9 or c == 13:
+                self.pos += 1
+            else:
+                break
+
+    def _expect(mut self, c: UInt8) raises:
+        self._ws()
+        if self.pos >= self.end or self.buf[self.pos] != c:
+            raise Error("malformed JSON")
+        self.pos += 1
+
+    def _scan_string(mut self) raises -> Tuple[Int, Int, Bool]:
+        """At an opening quote: return the content range and whether it has escapes."""
+        self._ws()
+        if self.pos >= self.end or self.buf[self.pos] != 34:
+            raise Error("expected JSON string")
+        self.pos += 1
+        var s = self.pos
+        var esc = False
+        while True:
+            if self.pos >= self.end:
+                raise Error("unterminated JSON string")
+            var c = self.buf[self.pos]
+            if c == 34:
+                break
+            if c == 92:
+                esc = True
+                self.pos += 2
+            else:
+                self.pos += 1
+        var e = self.pos
+        self.pos += 1
+        return (s, e, esc)
+
+    def _value(mut self) raises -> Int:
+        self._ws()
+        if self.pos >= self.end:
+            raise Error("unexpected end of JSON")
+        var c = self.buf[self.pos]
+        if c == 123:  # {
+            self.pos += 1
+            var obj = self._new(J_OBJ)
+            self._ws()
+            if self.pos < self.end and self.buf[self.pos] == 125:
+                self.pos += 1
+                return obj
+            var last = -1
+            while True:
+                var kr = self._scan_string()
+                self._expect(58)  # :
+                var v = self._value()
+                self.k_start[v] = kr[0]
+                self.k_end[v] = kr[1]
+                if last < 0:
+                    self.first[obj] = v
+                else:
+                    self.next[last] = v
+                last = v
+                self._ws()
+                if self.pos < self.end and self.buf[self.pos] == 44:
+                    self.pos += 1
+                    continue
+                self._expect(125)
+                return obj
+        if c == 91:  # [
+            self.pos += 1
+            var arr = self._new(J_ARR)
+            self._ws()
+            if self.pos < self.end and self.buf[self.pos] == 93:
+                self.pos += 1
+                return arr
+            var last = -1
+            while True:
+                var v = self._value()
+                if last < 0:
+                    self.first[arr] = v
+                else:
+                    self.next[last] = v
+                last = v
+                self._ws()
+                if self.pos < self.end and self.buf[self.pos] == 44:
+                    self.pos += 1
+                    continue
+                self._expect(93)
+                return arr
+        if c == 34:  # "
+            var r = self._scan_string()
+            var n = self._new(J_STR)
+            self.s_start[n] = r[0]
+            self.s_end[n] = r[1]
+            self.s_esc[n] = r[2]
+            return n
+        if c == 116:  # true
+            self.pos += 4
+            return self._new(J_TRUE)
+        if c == 102:  # false
+            self.pos += 5
+            return self._new(J_FALSE)
+        if c == 110:  # null
+            self.pos += 4
+            return self._new(J_NULL)
+        var neg = False
+        if c == 45:
+            neg = True
+            self.pos += 1
+        var v: Int64 = 0
+        var is_float = False
+        while self.pos < self.end:
+            var d = self.buf[self.pos]
+            if d >= 48 and d <= 57:
+                v = v * 10 + Int64(d - 48)
+                self.pos += 1
+            elif d == 46 or d == 101 or d == 69 or d == 43 or d == 45:
+                is_float = True
+                self.pos += 1
+            else:
+                break
+        var n = self._new(J_FLOAT if is_float else J_INT)
+        self.ival[n] = -v if neg else v
+        return n
+
+    # -- cursor API: direct decoding without building nodes (fast path) --
+
+    def cur_begin(mut self, start: Int, end: Int):
+        self.pos = start
+        self.end = end
+
+    def c_expect(mut self, c: UInt8) raises:
+        self._expect(c)
+
+    def c_key(mut self) raises -> Tuple[Int, Int]:
+        """Read `"key":` and return the key's byte range."""
+        var r = self._scan_string()
+        self._expect(58)
+        return (r[0], r[1])
+
+    def c_is(self, r: Tuple[Int, Int], lit: StringSlice) -> Bool:
+        var kb = lit.as_bytes()
+        var n = r[1] - r[0]
+        if n != len(kb):
+            return False
+        for i in range(n):
+            if self.buf[r[0] + i] != kb[i]:
+                return False
+        return True
+
+    def c_int(mut self) raises -> Int:
+        self._ws()
+        var v = 0
+        var start = self.pos
+        while self.pos < self.end:
+            var d = self.buf[self.pos]
+            if d >= 48 and d <= 57:
+                v = v * 10 + Int(d - 48)
+                self.pos += 1
+            else:
+                break
+        if self.pos == start:
+            raise Error("expected integer in export")
+        return v
+
+    def c_string(mut self) raises -> Tuple[Int, Int, Bool]:
+        return self._scan_string()
+
+    def c_more(mut self, close: UInt8) raises -> Bool:
+        """After a member/element: True if a comma follows, False if `close` was consumed."""
+        self._ws()
+        if self.pos < self.end and self.buf[self.pos] == 44:
+            self.pos += 1
+            return True
+        self._expect(close)
+        return False
+
+    def c_skip(mut self) raises:
+        """Skip one JSON value of any kind."""
+        self._ws()
+        var c = self.buf[self.pos]
+        if c == 34:
+            _ = self._scan_string()
+            return
+        if c == 123 or c == 91:
+            var close: UInt8 = 125 if c == 123 else 93
+            self.pos += 1
+            self._ws()
+            if self.buf[self.pos] == close:
+                self.pos += 1
+                return
+            while True:
+                if c == 123:
+                    _ = self.c_key()
+                self.c_skip()
+                if not self.c_more(close):
+                    return
+        while self.pos < self.end:
+            var d = self.buf[self.pos]
+            if d == 44 or d == 125 or d == 93 or d == 32:
+                break
+            self.pos += 1
+
+    def range_string(self, s: Int, e: Int, esc: Bool) raises -> String:
+        """Decode the string with content range [s, e)."""
+        var out = List[UInt8](capacity=e - s)
+        var i = s
+        if not esc:
+            while i < e:
+                out.append(self.buf[i])
+                i += 1
+            return String(unsafe_from_utf8=out)
+        while i < e:
+            var c = self.buf[i]
+            i += 1
+            if c != 92:
+                out.append(c)
+                continue
+            var x = self.buf[i]
+            i += 1
+            if x == 110:
+                out.append(10)
+            elif x == 116:
+                out.append(9)
+            elif x == 114:
+                out.append(13)
+            elif x == 98:
+                out.append(8)
+            elif x == 102:
+                out.append(12)
+            elif x == 117:
+                var cp = _hex4(self.buf, i)
+                i += 4
+                if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
+                    var lo = _hex4(self.buf, i + 2)
+                    i += 6
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                _utf8(out, cp)
+            else:
+                out.append(x)
+        return String(unsafe_from_utf8=out)
+
+    # -- accessors --
+
+    def _key_is(self, node: Int, key: StringSlice) -> Bool:
+        var kb = key.as_bytes()
+        var s = self.k_start[node]
+        var n = self.k_end[node] - s
+        if n != len(kb):
+            return False
+        for i in range(n):
+            if self.buf[s + i] != kb[i]:
+                return False
+        return True
+
+    def get(self, obj: Int, key: StringSlice) -> Int:
+        """Member `key` of object `obj`, or -1."""
+        if obj < 0 or self.kind[obj] != J_OBJ:
+            return -1
+        var c = self.first[obj]
+        while c >= 0:
+            if self._key_is(c, key):
+                return c
+            c = self.next[c]
+        return -1
+
+    def has(self, obj: Int, key: StringSlice) -> Bool:
+        return self.get(obj, key) >= 0
+
+    def int_of(self, v: Int) raises -> Int:
+        if v < 0 or self.kind[v] != J_INT:
+            raise Error("expected integer in export")
+        return Int(self.ival[v])
+
+    def int_at(self, obj: Int, key: StringSlice) raises -> Int:
+        return self.int_of(self.get(obj, key))
+
+    def str_eq(self, v: Int, s: StringSlice) -> Bool:
+        """Is node `v` a string equal to `s` (compared as raw bytes)?"""
+        if v < 0 or self.kind[v] != J_STR:
+            return False
+        var sb = s.as_bytes()
+        var st = self.s_start[v]
+        var n = self.s_end[v] - st
+        if n != len(sb):
+            return False
+        for i in range(n):
+            if self.buf[st + i] != sb[i]:
+                return False
+        return True
+
+    def string_of(self, v: Int) raises -> String:
+        if v < 0 or self.kind[v] != J_STR:
+            raise Error("expected string in export")
+        var out = List[UInt8](capacity=self.s_end[v] - self.s_start[v])
+        var i = self.s_start[v]
+        var e = self.s_end[v]
+        if not self.s_esc[v]:
+            while i < e:
+                out.append(self.buf[i])
+                i += 1
+            return String(unsafe_from_utf8=out)
+        while i < e:
+            var c = self.buf[i]
+            i += 1
+            if c != 92:
+                out.append(c)
+                continue
+            var x = self.buf[i]
+            i += 1
+            if x == 110:
+                out.append(10)
+            elif x == 116:
+                out.append(9)
+            elif x == 114:
+                out.append(13)
+            elif x == 98:
+                out.append(8)
+            elif x == 102:
+                out.append(12)
+            elif x == 117:
+                var cp = _hex4(self.buf, i)
+                i += 4
+                if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
+                    var lo = _hex4(self.buf, i + 2)
+                    i += 6
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                _utf8(out, cp)
+            else:
+                out.append(x)
+        return String(unsafe_from_utf8=out)
+
+    def str_at(self, obj: Int, key: StringSlice) raises -> String:
+        return self.string_of(self.get(obj, key))
+
+    def bool_at(self, obj: Int, key: StringSlice) -> Bool:
+        var v = self.get(obj, key)
+        return v >= 0 and self.kind[v] == J_TRUE
+
+    def elems(self, arr: Int) -> List[Int]:
+        var out = List[Int]()
+        if arr < 0 or self.kind[arr] != J_ARR:
+            return out^
+        var c = self.first[arr]
+        while c >= 0:
+            out.append(c)
+            c = self.next[c]
+        return out^
+
+
+def _hex4(buf: List[UInt8], i: Int) -> UInt32:
+    var r: UInt32 = 0
+    for j in range(4):
+        var c = buf[i + j]
+        r <<= 4
+        if c >= 48 and c <= 57:
+            r |= UInt32(c - 48)
+        elif c >= 97 and c <= 102:
+            r |= UInt32(c - 87)
+        elif c >= 65 and c <= 70:
+            r |= UInt32(c - 55)
+    return r
+
+
+def _utf8(mut out: List[UInt8], cp: UInt32):
+    if cp < 0x80:
+        out.append(UInt8(cp))
+    elif cp < 0x800:
+        out.append(UInt8(0xC0 | (cp >> 6)))
+        out.append(UInt8(0x80 | (cp & 0x3F)))
+    elif cp < 0x10000:
+        out.append(UInt8(0xE0 | (cp >> 12)))
+        out.append(UInt8(0x80 | ((cp >> 6) & 0x3F)))
+        out.append(UInt8(0x80 | (cp & 0x3F)))
+    else:
+        out.append(UInt8(0xF0 | (cp >> 18)))
+        out.append(UInt8(0x80 | ((cp >> 12) & 0x3F)))
+        out.append(UInt8(0x80 | ((cp >> 6) & 0x3F)))
+        out.append(UInt8(0x80 | (cp & 0x3F)))

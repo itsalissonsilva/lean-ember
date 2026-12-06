@@ -1,0 +1,28 @@
+# Draft Lean Kernel Arena checker definition (checkers/mojolean.yaml in the arena repo).
+#
+# Before submitting:
+#  * publish this repository and fill in url/rev;
+#  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
+#    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
+#    (one pull request to leanprover/lean-kernel-arena);
+#  * confirm the arena runner can pip-install Mojo (Linux x86-64-v3, glibc >= 2.34).
+description: |
+  **mojolean** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
+  Its type checker and inductive-declaration code are a port of
+  [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
+  term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and
+  inductive metadata are derived by the checker and only compared with the export.
+  Single-threaded.
+version: "0.1.0"
+language: mojo
+url: https://github.com/OWNER/mojo-lean
+ref: main
+rev: 0000000
+build: |
+  python3 -m venv .venv
+  .venv/bin/pip install -q mojo==1.2.0
+  mkdir -p build
+  .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
+run: |
+  ulimit -s unlimited
+  ./build/mojolean "$IN"

@@ -1,0 +1,1242 @@
+"""The type checker: type inference, weak-head normalization and definitional equality.
+
+This is a port of the reference algorithm as implemented by Lean4Lean
+(Lean4Lean/TypeChecker.lean, Inductive/Reduce.lean, Quot.lean; Apache-2.0), itself a
+port of the C++ kernel. Function names follow Lean4Lean so the two can be read side
+by side.
+"""
+
+from std.collections import List, Dict
+from mojolean.store import (
+    NONE,
+    E_BVAR,
+    E_FVAR,
+    E_SORT,
+    E_CONST,
+    E_APP,
+    E_LAM,
+    E_PI,
+    E_LET,
+    E_NAT,
+    E_STR,
+    E_PROJ,
+)
+from mojolean.env import (
+    C_AXIOM,
+    C_DEFN,
+    C_THM,
+    C_OPAQUE,
+    C_QUOT,
+    C_INDUCT,
+    C_CTOR,
+    C_REC,
+    H_OPAQUE,
+    H_ABBREV,
+    H_REGULAR,
+    SAFE,
+    UNSAFE,
+    PARTIAL,
+)
+from mojolean.kernel import Kernel
+from mojolean.pp import pp
+from mojolean.hashmap import U32Map, U64Map, EMPTY32
+from mojolean.bignat import (
+    BigNat,
+    nat_add,
+    nat_sub,
+    nat_mul,
+    nat_div,
+    nat_mod,
+    nat_gcd,
+    nat_pow,
+    nat_land,
+    nat_lor,
+    nat_xor,
+    nat_shl,
+    nat_shr,
+    nat_cmp,
+    nat_log2,
+)
+
+comptime LFALSE: Int = 0
+comptime LTRUE: Int = 1
+comptime LUNDEF: Int = 2
+
+comptime RS_CONTINUE: Int = 0
+comptime RS_UNKNOWN: Int = 1
+comptime RS_TRUE: Int = 2
+comptime RS_FALSE: Int = 3
+
+comptime WHNF_FUEL: Int = 1 << 30
+comptime LAZY_DELTA_FUEL: Int = 1 << 30
+
+
+def reject(msg: String) raises:
+    raise Error("REJECT: " + msg)
+
+
+def decline(msg: String) raises:
+    raise Error("DECLINE: " + msg)
+
+
+def _lb(b: Bool) -> Int:
+    return LTRUE if b else LFALSE
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+
+
+def const_index(k: Kernel, e: UInt32) -> Int:
+    """Environment index of the constant at the head position `e` (must be a const), or -1."""
+    if k.exprs.kind[Int(e)] != E_CONST:
+        return -1
+    return k.env.find(k.exprs.ga(e))
+
+
+def instantiate_rev_range(mut k: Kernel, e: UInt32, start: Int, end: Int, args: List[UInt32]) -> UInt32:
+    var sub = List[UInt32](capacity=end - start)
+    for i in range(start, end):
+        sub.append(args[i])
+    return k.exprs.instantiate_rev(e, sub)
+
+
+def cheap_beta_reduce(mut k: Kernel, e: UInt32) -> UInt32:
+    if k.exprs.kind[Int(e)] != E_APP:
+        return e
+    var head = k.exprs.app_fn(e)
+    if k.exprs.kind[Int(head)] != E_LAM:
+        return e
+    var args = k.exprs.app_args(e)
+    var i = 0
+    var f = head
+    while i < len(args) and k.exprs.kind[Int(f)] == E_LAM:
+        f = k.exprs.gb(f)
+        i += 1
+    if not k.exprs.has_loose(f):
+        return k.exprs.mk_app_range(f, args, i, len(args))
+    if k.exprs.kind[Int(f)] == E_BVAR:
+        var n = Int(k.exprs.ga(f))
+        return k.exprs.mk_app_range(args[i - n - 1], args, i, len(args))
+    return e
+
+
+def sort_level(k: Kernel, e: UInt32) -> UInt32:
+    return k.exprs.ga(e)
+
+
+def is_non_rec_structure(k: Kernel, name: UInt32) -> Bool:
+    var i = k.env.find(name)
+    if i < 0:
+        return False
+    ref ci = k.env.consts[i]
+    return ci.kind == C_INDUCT and not ci.is_rec and len(ci.ctors) == 1 and ci.num_indices == 0
+
+
+# ---------------------------------------------------------------------------
+# ensure helpers
+# ---------------------------------------------------------------------------
+
+
+def ensure_sort(mut k: Kernel, e: UInt32, s: UInt32) raises -> UInt32:
+    if k.exprs.kind[Int(e)] == E_SORT:
+        return e
+    var r = whnf(k, e)
+    if k.exprs.kind[Int(r)] == E_SORT:
+        return r
+    reject("type expected")
+    return r
+
+
+def ensure_pi(mut k: Kernel, e: UInt32, s: UInt32) raises -> UInt32:
+    if k.exprs.kind[Int(e)] == E_PI:
+        return e
+    var r = whnf(k, e)
+    if k.exprs.kind[Int(r)] == E_PI:
+        return r
+    reject("function expected")
+    return r
+
+
+def ensure_type(mut k: Kernel, e: UInt32) raises -> UInt32:
+    return ensure_sort(k, infer(k, e, True), e)
+
+
+def get_sort_level(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var s = ensure_sort(k, infer(k, e, True), e)
+    return sort_level(k, s)
+
+
+def is_prop(mut k: Kernel, e: UInt32) raises -> Bool:
+    return k.levels.is_always_zero(get_sort_level(k, e))
+
+
+# ---------------------------------------------------------------------------
+# type inference
+# ---------------------------------------------------------------------------
+
+
+def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
+    var name = k.exprs.ga(e)
+    var idx = k.env.find(name)
+    if idx < 0:
+        reject("unknown constant '" + k.name_str(name) + "'")
+    var ls = k.const_levels(e)
+    var lparams = k.env.consts[idx].lparams.copy()
+    if len(lparams) != len(ls):
+        reject("incorrect number of universe levels for '" + k.name_str(name) + "'")
+    if not infer_only:
+        if k.env.consts[idx].safety == UNSAFE and k.safety != UNSAFE:
+            reject("invalid declaration, it uses unsafe declaration '" + k.name_str(name) + "'")
+        if k.env.consts[idx].kind == C_DEFN and k.env.consts[idx].safety == PARTIAL and k.safety == SAFE:
+            reject("invalid declaration, safe declaration must not contain partial declaration '" + k.name_str(name) + "'")
+        for i in range(len(ls)):
+            if not k.level_params_ok(ls[i]):
+                reject("invalid reference to undefined universe level parameter")
+    var t = k.env.consts[idx].type
+    return k.instantiate_lparams(t, lparams, ls)
+
+
+def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
+    var fvars = List[UInt32]()
+    var cur = e
+    while k.exprs.kind[Int(cur)] == E_LAM:
+        var d = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
+        if not infer_only:
+            _ = ensure_sort(k, infer(k, d, infer_only), d)
+        fvars.append(k.mk_local(d))
+        cur = k.exprs.gb(cur)
+    var r = infer(k, k.exprs.instantiate_rev(cur, fvars), infer_only)
+    r = cheap_beta_reduce(k, r)
+    return k.mk_pi_fvars(fvars, r)
+
+
+def infer_pi(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
+    var fvars = List[UInt32]()
+    var us = List[UInt32]()
+    var cur = e
+    while k.exprs.kind[Int(cur)] == E_PI:
+        var d = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
+        var t1 = ensure_sort(k, infer(k, d, infer_only), d)
+        us.append(sort_level(k, t1))
+        fvars.append(k.mk_local(d))
+        cur = k.exprs.gb(cur)
+    var body = k.exprs.instantiate_rev(cur, fvars)
+    var s = ensure_sort(k, infer(k, body, infer_only), body)
+    var lvl = sort_level(k, s)
+    var i = len(us) - 1
+    while i >= 0:
+        lvl = k.levels.imax_simp(us[i], lvl)
+        i -= 1
+    return k.mk_sort(lvl)
+
+
+def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var f = k.exprs.app_fn(e)
+    var args = k.exprs.app_args(e)
+    var ftype = infer(k, f, True)
+    var j = 0
+    for i in range(len(args)):
+        if k.exprs.kind[Int(ftype)] == E_PI:
+            ftype = k.exprs.gb(ftype)
+        else:
+            ftype = instantiate_rev_range(k, ftype, j, i, args)
+            ftype = ensure_pi(k, ftype, e)
+            ftype = k.exprs.gb(ftype)
+            j = i
+    return instantiate_rev_range(k, ftype, j, len(args), args)
+
+
+def infer_let(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
+    var fvars = List[UInt32]()
+    var cur = e
+    while k.exprs.kind[Int(cur)] == E_LET:
+        var t = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
+        var v = k.exprs.instantiate_rev(k.exprs.gb(cur), fvars)
+        if not infer_only:
+            _ = ensure_sort(k, infer(k, t, infer_only), t)
+            var vt = infer(k, v, infer_only)
+            if not is_def_eq(k, vt, t):
+                reject("let value type mismatch")
+        fvars.append(k.mk_local(t, v))
+        cur = k.exprs.gc(cur)
+    var r = infer(k, k.exprs.instantiate_rev(cur, fvars), infer_only)
+    r = cheap_beta_reduce(k, r)
+    return k.mk_pi_fvars(fvars, r)
+
+
+def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
+    var sname = k.exprs.ga(e)
+    var idx = Int(k.exprs.gb(e))
+    var struct_e = k.exprs.gc(e)
+    var type = whnf(k, stype)
+    var I = k.exprs.app_fn(type)
+    var args = k.exprs.app_args(type)
+    if k.exprs.kind[Int(I)] != E_CONST or k.exprs.ga(I) != sname:
+        reject("invalid projection: structure type mismatch")
+    var ii = k.env.find(sname)
+    if ii < 0 or k.env.consts[ii].kind != C_INDUCT or len(k.env.consts[ii].ctors) != 1:
+        reject("invalid projection: not a structure")
+    var nparams = k.env.consts[ii].num_params
+    if len(args) != nparams + k.env.consts[ii].num_indices:
+        reject("invalid projection: wrong number of arguments")
+    var ci = k.env.find(k.env.consts[ii].ctors[0])
+    if ci < 0:
+        reject("invalid projection: unknown constructor")
+    var ilevels = k.const_levels(I)
+    var clparams = k.env.consts[ci].lparams.copy()
+    var r = k.instantiate_lparams(k.env.consts[ci].type, clparams, ilevels)
+    for i in range(nparams):
+        r = whnf(k, r)
+        if k.exprs.kind[Int(r)] != E_PI:
+            reject("invalid projection")
+        r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
+    var maybe_prop = not k.levels.is_not_zero(get_sort_level(k, type))
+    for i in range(idx):
+        r = whnf(k, r)
+        if k.exprs.kind[Int(r)] != E_PI:
+            reject("invalid projection: index out of range")
+        var dom = k.exprs.ga(r)
+        var body = k.exprs.gb(r)
+        if k.exprs.has_loose(body):
+            if maybe_prop and not is_prop(k, dom):
+                reject("invalid projection: dependent data field of a proposition")
+            r = k.exprs.instantiate1(body, k.exprs.proj(sname, UInt32(i), struct_e))
+        else:
+            r = body
+    r = whnf(k, r)
+    if k.exprs.kind[Int(r)] != E_PI:
+        reject("invalid projection: index out of range")
+    var dom = k.exprs.ga(r)
+    if maybe_prop and not is_prop(k, dom):
+        reject("invalid projection: data field of a proposition")
+    return dom
+
+
+def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
+    k.n_infer += 1
+    if k.exprs.lbr[Int(e)] > 0:
+        reject("type checker does not support loose bound variables")
+    if infer_only:
+        var hit = k.infer_i.get(e)
+        if hit != EMPTY32:
+            return hit
+    else:
+        var hit = k.infer_c.get(e)
+        if hit != EMPTY32:
+            return hit
+    var kind = k.exprs.kind[Int(e)]
+    var r: UInt32
+    if kind == E_FVAR:
+        r = k.lc_type[Int(k.exprs.ga(e))]
+    elif kind == E_SORT:
+        var l = k.exprs.ga(e)
+        if not infer_only and not k.level_params_ok(l):
+            reject("invalid reference to undefined universe level parameter")
+        r = k.mk_sort(k.levels.succ(l))
+    elif kind == E_CONST:
+        r = infer_constant(k, e, infer_only)
+    elif kind == E_APP:
+        if infer_only:
+            r = infer_app(k, e)
+        else:
+            var f = k.exprs.ga(e)
+            var a = k.exprs.gb(e)
+            var ftype = ensure_pi(k, infer(k, f, infer_only), e)
+            var atype = infer(k, a, infer_only)
+            var dtype = k.exprs.ga(ftype)
+            var ok: Bool
+            if k.is_app_of_arity(a, k.n_eagerReduce, 2):
+                var saved = k.eager_reduce
+                k.eager_reduce = True
+                ok = is_def_eq(k, dtype, atype)
+                k.eager_reduce = saved
+            else:
+                ok = is_def_eq(k, dtype, atype)
+            if not ok:
+                reject(
+                    "application type mismatch: argument "
+                    + pp(k, a, 300)
+                    + " has type "
+                    + pp(k, atype, 400)
+                    + " but is expected to have type "
+                    + pp(k, dtype, 400)
+                )
+            r = k.exprs.instantiate1(k.exprs.gb(ftype), a)
+    elif kind == E_LAM:
+        r = infer_lambda(k, e, infer_only)
+    elif kind == E_PI:
+        r = infer_pi(k, e, infer_only)
+    elif kind == E_LET:
+        r = infer_let(k, e, infer_only)
+    elif kind == E_NAT:
+        if not infer_only and not k.env.contains(k.n_Nat):
+            reject("Nat literal used without Nat in the environment")
+        r = k.e_nat
+    elif kind == E_STR:
+        if not infer_only and not k.env.contains(k.n_String):
+            reject("String literal used without String in the environment")
+        r = k.mk_const(k.n_String, List[UInt32]())
+    elif kind == E_PROJ:
+        var st = infer(k, k.exprs.gc(e), infer_only)
+        r = infer_proj(k, e, st)
+    else:
+        reject("unexpected expression")
+        r = e
+    if infer_only:
+        k.infer_i.put(e, r)
+    else:
+        k.infer_c.put(e, r)
+    return r
+
+
+# ---------------------------------------------------------------------------
+# literals
+# ---------------------------------------------------------------------------
+
+
+def nat_lit_ext(mut k: Kernel, e: UInt32) -> UInt32:
+    """`e` as a Nat literal expression if it is one (or `Nat.zero`), else NONE."""
+    if e == k.e_nat_zero:
+        return k.mk_nat(BigNat.zero())
+    if k.exprs.kind[Int(e)] == E_NAT:
+        return e
+    return NONE
+
+
+def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
+    var v = k.nat_val(e)
+    if v.is_zero():
+        return k.e_nat_zero
+    return k.exprs.app(k.e_nat_succ, k.mk_nat(nat_sub(v, BigNat.from_u64(1))))
+
+
+def string_ctor_name(k: Kernel) -> UInt32:
+    """The head a string literal expands to: `String.ofList` (Lean >= 4.2x), else the
+    constructor of `String`."""
+    if k.env.contains(k.n_String_ofList):
+        return k.n_String_ofList
+    var i = k.env.find(k.n_String)
+    if i < 0 or k.env.consts[i].kind != C_INDUCT or len(k.env.consts[i].ctors) != 1:
+        return NONE
+    return k.env.consts[i].ctors[0]
+
+
+def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var mk = string_ctor_name(k)
+    if mk == NONE:
+        decline("String literal without a String structure in the environment")
+    var s = k.strs[Int(k.exprs.ga(e))].copy()
+    var no_levels = List[UInt32]()
+    var lz = List[UInt32]()
+    lz.append(0)
+    var char_e = k.mk_const(k.n_Char, no_levels)
+    var nil = k.exprs.app(k.mk_const(k.n_List_nil, lz), char_e)
+    var cons = k.exprs.app(k.mk_const(k.n_List_cons, lz), char_e)
+    var of_nat = k.mk_const(k.n_Char_ofNat, no_levels)
+    var cps = List[UInt32]()
+    for cp in s.codepoints():
+        cps.append(UInt32(Int(cp)))
+    var r = nil
+    var i = len(cps) - 1
+    while i >= 0:
+        var ch = k.exprs.app(of_nat, k.mk_nat(BigNat.from_u64(UInt64(cps[i]))))
+        r = k.exprs.app(k.exprs.app(cons, ch), r)
+        i -= 1
+    return k.exprs.app(k.mk_const(mk, no_levels), r)
+
+
+# ---------------------------------------------------------------------------
+# recursor and quotient reduction
+# ---------------------------------------------------------------------------
+
+
+def is_constructor_app(k: Kernel, e: UInt32) -> Bool:
+    var f = k.exprs.app_fn(e)
+    var i = const_index(k, f)
+    return i >= 0 and k.env.consts[i].kind == C_CTOR
+
+
+def to_ctor_when_k(mut k: Kernel, rec_idx: Int, e: UInt32) raises -> UInt32:
+    var app_type = whnf(k, infer(k, e, True))
+    var I = k.exprs.app_fn(app_type)
+    if k.exprs.kind[Int(I)] != E_CONST or k.exprs.ga(I) != k.env.consts[rec_idx].induct:
+        return e
+    var ii = k.env.find(k.exprs.ga(I))
+    if ii < 0 or len(k.env.consts[ii].ctors) == 0:
+        return e
+    var ctor = k.env.consts[ii].ctors[0]
+    var args = k.exprs.app_args(app_type)
+    var nparams = k.env.consts[rec_idx].num_params
+    if nparams > len(args):
+        return e
+    var c = k.mk_const(ctor, k.const_levels(I))
+    var new_app = k.exprs.mk_app_range(c, args, 0, nparams)
+    if not is_def_eq(k, app_type, infer(k, new_app, True)):
+        return e
+    return new_app
+
+
+def expand_eta_struct(mut k: Kernel, etype: UInt32, e: UInt32) -> UInt32:
+    var I = k.exprs.app_fn(etype)
+    var args = k.exprs.app_args(etype)
+    var ii = const_index(k, I)
+    if ii < 0 or len(k.env.consts[ii].ctors) == 0:
+        return e
+    var ctor = k.env.consts[ii].ctors[0]
+    var ci = k.env.find(ctor)
+    if ci < 0:
+        return e
+    var nparams = k.env.consts[ci].num_params
+    var nfields = k.env.consts[ci].num_fields
+    var r = k.exprs.mk_app_range(k.mk_const(ctor, k.const_levels(I)), args, 0, min(nparams, len(args)))
+    var iname = k.exprs.ga(I)
+    for i in range(nfields):
+        r = k.exprs.app(r, k.exprs.proj(iname, UInt32(i), e))
+    return r
+
+
+def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt32:
+    if not is_non_rec_structure(k, induct) or is_constructor_app(k, e):
+        return e
+    var etype = whnf(k, infer(k, e, True))
+    if not k.is_const_of(k.exprs.app_fn(etype), induct):
+        return e
+    var s = whnf(k, infer(k, etype, True))
+    if k.exprs.kind[Int(s)] != E_SORT or not k.levels.is_not_zero(sort_level(k, s)):
+        return e
+    return expand_eta_struct(k, etype, e)
+
+
+def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var f = k.exprs.app_fn(e)
+    var ri = const_index(k, f)
+    if ri < 0 or k.env.consts[ri].kind != C_REC:
+        return NONE
+    var rec_args = k.exprs.app_args(e)
+    var nparams = k.env.consts[ri].num_params
+    var nmotives = k.env.consts[ri].num_motives
+    var nminors = k.env.consts[ri].num_minors
+    var nindices = k.env.consts[ri].num_indices
+    var major_idx = nparams + nmotives + nminors + nindices
+    if major_idx >= len(rec_args):
+        return NONE
+    var major = rec_args[major_idx]
+    if k.env.consts[ri].k:
+        major = to_ctor_when_k(k, ri, major)
+    var m = whnf(k, major)
+    var mk = k.exprs.kind[Int(m)]
+    if mk == E_NAT:
+        major = nat_lit_to_ctor(k, m)
+    elif mk == E_STR:
+        major = whnf(k, str_lit_to_ctor(k, m))
+    else:
+        major = to_ctor_when_struct(k, k.env.consts[ri].induct, m)
+    var mf = k.exprs.app_fn(major)
+    if k.exprs.kind[Int(mf)] != E_CONST:
+        return NONE
+    var cname = k.exprs.ga(mf)
+    var rule = -1
+    for i in range(len(k.env.consts[ri].rule_ctor)):
+        if k.env.consts[ri].rule_ctor[i] == cname:
+            rule = i
+            break
+    if rule < 0:
+        return NONE
+    var major_args = k.exprs.app_args(major)
+    var nfields = k.env.consts[ri].rule_nfields[rule]
+    if nfields > len(major_args):
+        return NONE
+    var ls = k.const_levels(f)
+    var lparams = k.env.consts[ri].lparams.copy()
+    if len(ls) != len(lparams):
+        return NONE
+    var rhs = k.instantiate_lparams(k.env.consts[ri].rule_rhs[rule], lparams, ls)
+    rhs = k.exprs.mk_app_range(rhs, rec_args, 0, nparams + nmotives + nminors)
+    rhs = k.exprs.mk_app_range(rhs, major_args, len(major_args) - nfields, len(major_args))
+    if major_idx + 1 < len(rec_args):
+        rhs = k.exprs.mk_app_range(rhs, rec_args, major_idx + 1, len(rec_args))
+    return rhs
+
+
+def quot_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var f = k.exprs.app_fn(e)
+    if k.exprs.kind[Int(f)] != E_CONST:
+        return NONE
+    var fname = k.exprs.ga(f)
+    var mk_pos: Int
+    var arg_pos: Int
+    if fname == k.n_Quot_lift:
+        mk_pos = 5
+        arg_pos = 3
+    elif fname == k.n_Quot_ind:
+        mk_pos = 4
+        arg_pos = 3
+    else:
+        return NONE
+    var args = k.exprs.app_args(e)
+    if mk_pos >= len(args):
+        return NONE
+    var mk = whnf(k, args[mk_pos])
+    if not k.is_app_of_arity(mk, k.n_Quot_mk, 3):
+        return NONE
+    var r = k.exprs.app(args[arg_pos], k.exprs.gb(mk))
+    var elim_arity = mk_pos + 1
+    if elim_arity < len(args):
+        r = k.exprs.mk_app_range(r, args, elim_arity, len(args))
+    return r
+
+
+def reduce_recursor(mut k: Kernel, e: UInt32) raises -> UInt32:
+    if k.env.quot_init:
+        var r = quot_reduce_rec(k, e)
+        if r != NONE:
+            return r
+    return inductive_reduce_rec(k, e)
+
+
+# ---------------------------------------------------------------------------
+# weak-head normalization
+# ---------------------------------------------------------------------------
+
+
+def reduce_proj_core(mut k: Kernel, idx: Int, struct_e: UInt32) raises -> UInt32:
+    var c = struct_e
+    if k.exprs.kind[Int(c)] == E_STR:
+        c = whnf(k, str_lit_to_ctor(k, c))
+    var mk = k.exprs.app_fn(c)
+    var ci = const_index(k, mk)
+    if ci < 0 or k.env.consts[ci].kind != C_CTOR:
+        return NONE
+    var n = k.env.consts[ci].num_params + idx
+    var nargs = k.exprs.app_nargs(c)
+    if n < nargs:
+        var args = k.exprs.app_args(c)
+        return args[n]
+    return NONE
+
+
+def reduce_proj(mut k: Kernel, idx: Int, struct_e: UInt32, cheap_proj: Bool) raises -> UInt32:
+    var c: UInt32
+    if cheap_proj:
+        c = whnf_core(k, struct_e, cheap_proj)
+    else:
+        c = whnf(k, struct_e)
+    return reduce_proj_core(k, idx, c)
+
+
+def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
+    k.n_whnf_core += 1
+    var kind = k.exprs.kind[Int(e)]
+    if kind == E_FVAR:
+        var v = k.lc_value[Int(k.exprs.ga(e))]
+        if v == NONE:
+            return e
+        return whnf_core(k, v, cheap_proj)
+    if kind != E_APP and kind != E_LET and kind != E_PROJ:
+        return e
+    var hit = k.whnf_core_c.get(e)
+    if hit != EMPTY32:
+        return hit
+    var r: UInt32
+    if kind == E_APP:
+        var f0 = k.exprs.app_fn(e)
+        var f = whnf_core(k, f0, cheap_proj)
+        if k.exprs.kind[Int(f)] == E_LAM:
+            var args = k.exprs.app_args(e)
+            var m = 0
+            var body = f
+            while m < len(args) and k.exprs.kind[Int(body)] == E_LAM:
+                body = k.exprs.gb(body)
+                m += 1
+            var inst = instantiate_rev_range(k, body, 0, m, args)
+            r = whnf_core(k, k.exprs.mk_app_range(inst, args, m, len(args)), cheap_proj)
+        elif f == f0:
+            var red = reduce_recursor(k, e)
+            if red != NONE:
+                r = whnf_core(k, red, cheap_proj)
+            else:
+                r = e
+        else:
+            var args = k.exprs.app_args(e)
+            r = whnf_core(k, k.exprs.mk_apps(f, args), cheap_proj)
+    elif kind == E_LET:
+        r = whnf_core(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), cheap_proj)
+    else:
+        var m = reduce_proj(k, Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
+        if m != NONE:
+            r = whnf_core(k, m, cheap_proj)
+        else:
+            r = e
+    if not cheap_proj:
+        k.whnf_core_c.put(e, r)
+    return r
+
+
+def delta_index(k: Kernel, e: UInt32) -> Int:
+    """Environment index if the head of `e` is an unfoldable constant with the right
+    number of universe arguments, else -1."""
+    var f = k.exprs.app_fn(e)
+    var i = const_index(k, f)
+    if i < 0 or not k.env.consts[i].has_delta():
+        return -1
+    if k.lls.size(k.exprs.gb(f)) != len(k.env.consts[i].lparams):
+        return -1
+    return i
+
+
+def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
+    if k.exprs.kind[Int(e)] != E_CONST:
+        return NONE
+    var i = delta_index(k, e)
+    if i < 0:
+        return NONE
+    var nl = k.lls.size(k.exprs.gb(e))
+    if nl > 0:
+        var hit = k.unfold_c.get(e)
+        if hit != EMPTY32:
+            return hit
+    var lparams = k.env.consts[i].lparams.copy()
+    var r = k.instantiate_lparams(k.env.consts[i].value, lparams, k.const_levels(e))
+    if nl > 0:
+        k.unfold_c.put(e, r)
+    return r
+
+
+def unfold_definition(mut k: Kernel, e: UInt32) -> UInt32:
+    if k.exprs.kind[Int(e)] == E_APP:
+        var f0 = k.exprs.app_fn(e)
+        var f = unfold_definition_core(k, f0)
+        if f == NONE:
+            return NONE
+        var args = k.exprs.app_args(e)
+        return k.exprs.mk_apps(f, args)
+    return unfold_definition_core(k, e)
+
+
+def _bool_expr(k: Kernel, b: Bool) -> UInt32:
+    return k.e_bool_true if b else k.e_bool_false
+
+
+def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UInt32:
+    var la = nat_lit_ext(k, whnf(k, a))
+    if la == NONE:
+        return NONE
+    var lb = nat_lit_ext(k, whnf(k, b))
+    if lb == NONE:
+        return NONE
+    var x = k.nat_val(la)
+    var y = k.nat_val(lb)
+    if op == k.n_Nat_add:
+        return k.mk_nat(nat_add(x, y))
+    if op == k.n_Nat_sub:
+        return k.mk_nat(nat_sub(x, y))
+    if op == k.n_Nat_mul:
+        return k.mk_nat(nat_mul(x, y))
+    if op == k.n_Nat_div:
+        return k.mk_nat(nat_div(x, y))
+    if op == k.n_Nat_mod:
+        return k.mk_nat(nat_mod(x, y))
+    if op == k.n_Nat_gcd:
+        return k.mk_nat(nat_gcd(x, y))
+    if op == k.n_Nat_beq:
+        return _bool_expr(k, nat_cmp(x, y) == 0)
+    if op == k.n_Nat_ble:
+        return _bool_expr(k, nat_cmp(x, y) <= 0)
+    if op == k.n_Nat_land:
+        return k.mk_nat(nat_land(x, y))
+    if op == k.n_Nat_lor:
+        return k.mk_nat(nat_lor(x, y))
+    if op == k.n_Nat_xor:
+        return k.mk_nat(nat_xor(x, y))
+    if op == k.n_Nat_pow:
+        if not y.fits_u64() or y.to_u64() > 0xFFFFFFFF:
+            decline("Nat.pow exponent does not fit in 32 bits")
+        if x.bit_length() > 1 and UInt64(x.bit_length()) * y.to_u64() > (1 << 30):
+            decline("Nat.pow result too large")
+        return k.mk_nat(nat_pow(x, y.to_u64()))
+    if op == k.n_Nat_shiftLeft:
+        if x.is_zero():
+            return k.mk_nat(BigNat.zero())
+        if not y.fits_u64() or y.to_u64() > (1 << 30):
+            decline("Nat.shiftLeft amount too large")
+        return k.mk_nat(nat_shl(x, Int(y.to_u64())))
+    if op == k.n_Nat_shiftRight:
+        if not y.fits_u64() or y.to_u64() > (1 << 40):
+            return k.mk_nat(BigNat.zero())
+        return k.mk_nat(nat_shr(x, Int(y.to_u64())))
+    return NONE
+
+
+def is_nat_bin_op(k: Kernel, n: UInt32) -> Bool:
+    return (
+        n == k.n_Nat_add
+        or n == k.n_Nat_sub
+        or n == k.n_Nat_mul
+        or n == k.n_Nat_div
+        or n == k.n_Nat_mod
+        or n == k.n_Nat_gcd
+        or n == k.n_Nat_beq
+        or n == k.n_Nat_ble
+        or n == k.n_Nat_land
+        or n == k.n_Nat_lor
+        or n == k.n_Nat_xor
+        or n == k.n_Nat_pow
+        or n == k.n_Nat_shiftLeft
+        or n == k.n_Nat_shiftRight
+    )
+
+
+def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
+    if k.exprs.kind[Int(e)] != E_APP:
+        return NONE
+    var nargs = k.exprs.app_nargs(e)
+    if nargs == 1:
+        var f = k.exprs.ga(e)
+        if f == k.e_nat_succ:
+            var l = nat_lit_ext(k, whnf(k, k.exprs.gb(e)))
+            if l == NONE:
+                return NONE
+            return k.mk_nat(nat_add(k.nat_val(l), BigNat.from_u64(1)))
+    elif nargs == 2:
+        var fa = k.exprs.ga(e)
+        var f = k.exprs.ga(fa)
+        if k.exprs.kind[Int(f)] != E_CONST:
+            return NONE
+        var n = k.exprs.ga(f)
+        if is_nat_bin_op(k, n):
+            return reduce_bin_nat(k, n, k.exprs.gb(fa), k.exprs.gb(e))
+    return NONE
+
+
+def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
+    k.n_whnf += 1
+    var kind = k.exprs.kind[Int(e)]
+    if kind == E_BVAR or kind == E_SORT or kind == E_PI or kind == E_NAT or kind == E_STR:
+        return e
+    if kind == E_FVAR and k.lc_value[Int(k.exprs.ga(e))] == NONE:
+        return e
+    var hit = k.whnf_c.get(e)
+    if hit != EMPTY32:
+        return hit
+    var t = e
+    var fuel = WHNF_FUEL
+    while True:
+        if fuel == 0:
+            decline("whnf fuel exhausted")
+        fuel -= 1
+        t = whnf_core(k, t)
+        var rn = reduce_nat(k, t)
+        if rn != NONE:
+            t = rn
+            break
+        var u = unfold_definition(k, t)
+        if u == NONE:
+            break
+        t = u
+    k.whnf_c.put(e, t)
+    return t
+
+
+# ---------------------------------------------------------------------------
+# definitional equality
+# ---------------------------------------------------------------------------
+
+
+def _eqv_find(mut k: Kernel, x: UInt32) -> UInt32:
+    var r = x
+    while True:
+        var p = k.eqv.get(r)
+        if p == EMPTY32 or p == r:
+            break
+        r = p
+    # path compression
+    var c = x
+    while c != r:
+        var p = k.eqv.get(c)
+        if p == EMPTY32:
+            break
+        k.eqv.put(c, r)
+        c = p
+    return r
+
+
+def eqv_is_equiv(mut k: Kernel, t: UInt32, s: UInt32) -> Bool:
+    if t == s:
+        return True
+    return _eqv_find(k, t) == _eqv_find(k, s)
+
+
+def eqv_add(mut k: Kernel, t: UInt32, s: UInt32):
+    var rt = _eqv_find(k, t)
+    var rs = _eqv_find(k, s)
+    if rt != rs:
+        k.eqv.put(rt, rs)
+
+
+def is_def_eq_binding(mut k: Kernel, t0: UInt32, s0: UInt32, bkind: UInt8) raises -> Bool:
+    var subst = List[UInt32]()
+    var t = t0
+    var s = s0
+    while k.exprs.kind[Int(t)] == bkind and k.exprs.kind[Int(s)] == bkind:
+        var tdom = k.exprs.ga(t)
+        var sdom = k.exprs.ga(s)
+        var stype = NONE
+        if tdom != sdom:
+            stype = k.exprs.instantiate_rev(sdom, subst)
+            var ttype = k.exprs.instantiate_rev(tdom, subst)
+            if not is_def_eq(k, ttype, stype):
+                return False
+        var tb = k.exprs.gb(t)
+        var sb = k.exprs.gb(s)
+        if k.exprs.has_loose(tb) or k.exprs.has_loose(sb):
+            if stype == NONE:
+                stype = k.exprs.instantiate_rev(sdom, subst)
+            subst.append(k.mk_local(stype))
+        else:
+            subst.append(k.e_prop)
+        t = tb
+        s = sb
+    return is_def_eq(k, k.exprs.instantiate_rev(t, subst), k.exprs.instantiate_rev(s, subst))
+
+
+def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if eqv_is_equiv(k, t, s):
+        return LTRUE
+    var tk = k.exprs.kind[Int(t)]
+    var sk = k.exprs.kind[Int(s)]
+    if tk == E_LAM and sk == E_LAM:
+        return _lb(is_def_eq_binding(k, t, s, E_LAM))
+    if tk == E_PI and sk == E_PI:
+        return _lb(is_def_eq_binding(k, t, s, E_PI))
+    if tk == E_SORT and sk == E_SORT:
+        return _lb(k.levels.is_equiv(k.exprs.ga(t), k.exprs.ga(s)))
+    if (tk == E_NAT and sk == E_NAT) or (tk == E_STR and sk == E_STR):
+        return _lb(t == s)
+    return LUNDEF
+
+
+def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+    var t = t0
+    var s = s0
+    while k.exprs.kind[Int(t)] == E_APP and k.exprs.kind[Int(s)] == E_APP:
+        if not is_def_eq(k, k.exprs.gb(t), k.exprs.gb(s)):
+            return False
+        t = k.exprs.ga(t)
+        s = k.exprs.ga(s)
+    return k.exprs.kind[Int(t)] != E_APP and k.exprs.kind[Int(s)] != E_APP
+
+
+def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) -> Bool:
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if not k.levels.is_equiv(a[i], b[i]):
+            return False
+    return True
+
+
+def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    if k.exprs.kind[Int(t)] == E_LAM and k.exprs.kind[Int(s)] != E_LAM:
+        var stype = whnf(k, infer(k, s, True))
+        if k.exprs.kind[Int(stype)] != E_PI:
+            return False
+        var body = k.exprs.app(s, k.exprs.bvar(0))
+        return is_def_eq(k, t, k.exprs.lam(k.exprs.ga(stype), body))
+    return False
+
+
+def try_eta_struct_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    var f = k.exprs.app_fn(s)
+    var ci = const_index(k, f)
+    if ci < 0 or k.env.consts[ci].kind != C_CTOR:
+        return False
+    var nparams = k.env.consts[ci].num_params
+    var nfields = k.env.consts[ci].num_fields
+    var induct = k.env.consts[ci].induct
+    if k.exprs.app_nargs(s) != nparams + nfields:
+        return False
+    if not is_non_rec_structure(k, induct):
+        return False
+    if not is_def_eq(k, infer(k, t, True), infer(k, s, True)):
+        return False
+    var args = k.exprs.app_args(s)
+    for i in range(nparams, len(args)):
+        if not is_def_eq(k, k.exprs.proj(induct, UInt32(i - nparams), t), args[i]):
+            return False
+    return True
+
+
+def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    if k.exprs.kind[Int(t)] != E_APP or k.exprs.kind[Int(s)] != E_APP:
+        return False
+    if k.exprs.app_nargs(t) != k.exprs.app_nargs(s):
+        return False
+    if not is_def_eq(k, k.exprs.app_fn(t), k.exprs.app_fn(s)):
+        return False
+    var ta = k.exprs.app_args(t)
+    var sa = k.exprs.app_args(s)
+    for i in range(len(ta)):
+        if not is_def_eq(k, ta[i], sa[i]):
+            return False
+    return True
+
+
+def is_def_eq_proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    var ttype = infer(k, t, True)
+    if not is_prop(k, ttype):
+        return LUNDEF
+    return _lb(is_def_eq(k, ttype, infer(k, s, True)))
+
+
+def _failure_key(t: UInt32, s: UInt32) -> UInt64:
+    if t <= s:
+        return (UInt64(t) << 32) | UInt64(s)
+    return (UInt64(s) << 32) | UInt64(t)
+
+
+def try_unfold_proj_app(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var f = k.exprs.app_fn(e)
+    if k.exprs.kind[Int(f)] != E_PROJ:
+        return NONE
+    var r = whnf_core(k, e)
+    return r if r != e else NONE
+
+
+def hint_lt(hk1: UInt8, h1: UInt32, hk2: UInt8, h2: UInt32) -> Bool:
+    """ReducibilityHints.lt' (lean4#2750)."""
+    if hk2 == H_OPAQUE:
+        return False
+    if hk1 == H_ABBREV:
+        return False
+    if hk1 == H_OPAQUE:
+        return True
+    if hk2 == H_ABBREV:
+        return True
+    return h1 < h2
+
+
+def _delta(mut k: Kernel, e: UInt32) raises -> UInt32:
+    return whnf_core(k, unfold_definition(k, e), True)
+
+
+def _cont(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
+    var r = quick_is_def_eq(k, tn, sn)
+    if r == LUNDEF:
+        return (RS_CONTINUE, tn, sn)
+    if r == LTRUE:
+        return (RS_TRUE, tn, sn)
+    return (RS_FALSE, tn, sn)
+
+
+def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
+    var dt = delta_index(k, tn)
+    var ds = delta_index(k, sn)
+    if dt < 0 and ds < 0:
+        return (RS_UNKNOWN, tn, sn)
+    if dt >= 0 and ds < 0:
+        var sn2 = try_unfold_proj_app(k, sn)
+        if sn2 != NONE:
+            return _cont(k, tn, sn2)
+        return _cont(k, _delta(k, tn), sn)
+    if dt < 0 and ds >= 0:
+        var tn2 = try_unfold_proj_app(k, tn)
+        if tn2 != NONE:
+            return _cont(k, tn2, sn)
+        return _cont(k, tn, _delta(k, sn))
+    var htk = k.env.consts[dt].hint_kind
+    var ht = k.env.consts[dt].hint_height
+    var hsk = k.env.consts[ds].hint_kind
+    var hs = k.env.consts[ds].hint_height
+    if hint_lt(htk, ht, hsk, hs):
+        return _cont(k, tn, _delta(k, sn))
+    if hint_lt(hsk, hs, htk, ht):
+        return _cont(k, _delta(k, tn), sn)
+    if (
+        k.exprs.kind[Int(tn)] == E_APP
+        and k.exprs.kind[Int(sn)] == E_APP
+        and dt == ds
+        and htk == H_REGULAR
+        and not k.failure.contains(_failure_key(tn, sn))
+    ):
+        var lt = k.const_levels(k.exprs.app_fn(tn))
+        var ls = k.const_levels(k.exprs.app_fn(sn))
+        if levels_equiv_list(k, lt, ls):
+            if is_def_eq_args(k, tn, sn):
+                return (RS_TRUE, tn, sn)
+        k.failure.put(_failure_key(tn, sn), 1)
+    return _cont(k, _delta(k, tn), _delta(k, sn))
+
+
+def is_nat_zero(k: Kernel, t: UInt32) -> Bool:
+    if t == k.e_nat_zero:
+        return True
+    return k.exprs.kind[Int(t)] == E_NAT and k.nats[Int(k.exprs.ga(t))].is_zero()
+
+
+def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
+    if k.exprs.kind[Int(t)] == E_NAT:
+        var v = k.nat_val(t)
+        if v.is_zero():
+            return NONE
+        return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+    if k.exprs.kind[Int(t)] == E_APP and k.is_const_of(k.exprs.ga(t), k.n_Nat_succ):
+        return k.exprs.gb(t)
+    return NONE
+
+
+def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if is_nat_zero(k, t) and is_nat_zero(k, s):
+        return LTRUE
+    var tp = nat_succ_of(k, t)
+    if tp == NONE:
+        return LUNDEF
+    var sp = nat_succ_of(k, s)
+    if sp == NONE:
+        return LUNDEF
+    return _lb(is_def_eq_core(k, tp, sp))
+
+
+def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
+    var tn = tn0
+    var sn = sn0
+    var fuel = LAZY_DELTA_FUEL
+    while True:
+        if fuel == 0:
+            decline("lazy delta reduction fuel exhausted")
+        fuel -= 1
+        var r = is_def_eq_offset(k, tn, sn)
+        if r != LUNDEF:
+            return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
+        if (not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)) or k.eager_reduce:
+            var tn2 = reduce_nat(k, tn)
+            if tn2 != NONE:
+                return (RS_TRUE if is_def_eq_core(k, tn2, sn) else RS_FALSE, tn2, sn)
+            var sn2 = reduce_nat(k, sn)
+            if sn2 != NONE:
+                return (RS_TRUE if is_def_eq_core(k, tn, sn2) else RS_FALSE, tn, sn2)
+        var step = lazy_delta_reduction_step(k, tn, sn)
+        if step[0] != RS_CONTINUE:
+            return step
+        tn = step[1]
+        sn = step[2]
+
+
+def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, idx: Int) raises -> Bool:
+    var tn = t0
+    var sn = s0
+    var fuel = LAZY_DELTA_FUEL
+    while True:
+        if fuel == 0:
+            decline("lazy delta reduction fuel exhausted")
+        fuel -= 1
+        var step = lazy_delta_reduction_step(k, tn, sn)
+        if step[0] == RS_CONTINUE:
+            tn = step[1]
+            sn = step[2]
+            continue
+        if step[0] == RS_TRUE:
+            return True
+        tn = step[1]
+        sn = step[2]
+        var tf = reduce_proj_core(k, idx, tn)
+        if tf != NONE:
+            var sf = reduce_proj_core(k, idx, sn)
+            if sf != NONE:
+                return is_def_eq_core(k, tf, sf)
+        return is_def_eq_core(k, tn, sn)
+
+
+def try_string_lit_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if k.exprs.kind[Int(t)] != E_STR or k.exprs.kind[Int(s)] != E_APP:
+        return LUNDEF
+    var mk = string_ctor_name(k)
+    if mk == NONE or not k.is_const_of(k.exprs.ga(s), mk):
+        return LUNDEF
+    return _lb(is_def_eq_core(k, str_lit_to_ctor(k, t), s))
+
+
+def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    var r = try_string_lit_expansion_core(k, t, s)
+    if r != LUNDEF:
+        return r
+    return try_string_lit_expansion_core(k, s, t)
+
+
+def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    var ttype = whnf(k, infer(k, t, True))
+    var I = k.exprs.app_fn(ttype)
+    var ii = const_index(k, I)
+    if ii < 0 or k.env.consts[ii].kind != C_INDUCT:
+        return False
+    if k.env.consts[ii].is_rec or len(k.env.consts[ii].ctors) != 1 or k.env.consts[ii].num_indices != 0:
+        return False
+    var ci = k.env.find(k.env.consts[ii].ctors[0])
+    if ci < 0 or k.env.consts[ci].num_fields != 0:
+        return False
+    return is_def_eq_core(k, ttype, infer(k, s, True))
+
+
+def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    k.n_defeq += 1
+    var q = quick_is_def_eq(k, t, s)
+    if q != LUNDEF:
+        return q == LTRUE
+    if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
+        if whnf(k, t) == k.e_bool_true:
+            return True
+    var tn = whnf_core(k, t, True)
+    var sn = whnf_core(k, s, True)
+    if tn != t or sn != s:
+        var q2 = quick_is_def_eq(k, tn, sn)
+        if q2 != LUNDEF:
+            return q2 == LTRUE
+    var pi = is_def_eq_proof_irrel(k, tn, sn)
+    if pi != LUNDEF:
+        return pi == LTRUE
+    var ld = lazy_delta_reduction(k, tn, sn)
+    if ld[0] == RS_TRUE:
+        return True
+    if ld[0] == RS_FALSE:
+        return False
+    tn = ld[1]
+    sn = ld[2]
+    var tk = k.exprs.kind[Int(tn)]
+    var sk = k.exprs.kind[Int(sn)]
+    if tk == E_CONST and sk == E_CONST:
+        if k.exprs.ga(tn) == k.exprs.ga(sn):
+            var lt = k.const_levels(tn)
+            var ls = k.const_levels(sn)
+            if levels_equiv_list(k, lt, ls):
+                return True
+    elif tk == E_FVAR and sk == E_FVAR:
+        if tn == sn:
+            return True
+    elif tk == E_PROJ and sk == E_PROJ:
+        if k.exprs.gb(tn) == k.exprs.gb(sn):
+            if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), Int(k.exprs.gb(tn))):
+                return True
+    var tnn = whnf_core(k, tn)
+    var snn = whnf_core(k, sn)
+    if tnn != tn or snn != sn:
+        return is_def_eq_core(k, tnn, snn)
+    if is_def_eq_app(k, tn, sn):
+        return True
+    if try_eta_expansion_core(k, tn, sn) or try_eta_expansion_core(k, sn, tn):
+        return True
+    if try_eta_struct_core(k, tn, sn) or try_eta_struct_core(k, sn, tn):
+        return True
+    var sl = try_string_lit_expansion(k, tn, sn)
+    if sl != LUNDEF:
+        return sl == LTRUE
+    if is_def_eq_unit_like(k, tn, sn):
+        return True
+    return False
+
+
+def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    var r = is_def_eq_core(k, t, s)
+    if r:
+        eqv_add(k, t, s)
+    return r

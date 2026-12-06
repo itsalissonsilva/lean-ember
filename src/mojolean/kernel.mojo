@@ -1,0 +1,375 @@
+"""Kernel state: term stores, environment, local context and type-checker caches.
+
+The type checker (tc.mojo), inductive declarations (inductive.mojo) and the export
+loader (loader.mojo) are free functions over a single `Kernel` value.
+
+Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and as
+`Error("DECLINE: ...")` when the input uses something this checker does not support.
+"""
+
+from std.collections import List, Dict
+from mojolean.store import (
+    NONE,
+    NameTable,
+    LevelStore,
+    LevelLists,
+    ExprStore,
+    E_BVAR,
+    E_FVAR,
+    E_SORT,
+    E_CONST,
+    E_APP,
+    E_LAM,
+    E_PI,
+    E_LET,
+    E_NAT,
+    E_STR,
+    E_PROJ,
+    L_PARAM,
+    L_SUCC,
+    L_MAX,
+    L_IMAX,
+)
+from mojolean.env import Env
+from mojolean.bignat import BigNat
+from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
+
+
+struct Kernel(Movable):
+    var names: NameTable
+    var levels: LevelStore
+    var lls: LevelLists
+    var exprs: ExprStore
+    var env: Env
+    var nats: List[BigNat]
+    var nat_index: U64Map
+    var strs: List[String]
+    var str_index: Dict[String, UInt32]
+
+    # local context, indexed by free-variable id
+    var lc_type: List[UInt32]
+    var lc_value: List[UInt32]
+
+    # per-declaration checker state
+    var lparams: List[UInt32]
+    var safety: UInt8
+    var eager_reduce: Bool
+    var infer_i: U32Map
+    var infer_c: U32Map
+    var whnf_core_c: U32Map
+    var whnf_c: U32Map
+    var unfold_c: U32Map
+    var eqv: U32Map
+    var failure: U64Map
+    var lp_map: GenMap
+    # work counters (printed with --stats)
+    var n_whnf: Int
+    var n_whnf_core: Int
+    var n_defeq: Int
+    var n_infer: Int
+
+    # well-known names
+    var n_Nat: UInt32
+    var n_Nat_zero: UInt32
+    var n_Nat_succ: UInt32
+    var n_Nat_add: UInt32
+    var n_Nat_sub: UInt32
+    var n_Nat_mul: UInt32
+    var n_Nat_div: UInt32
+    var n_Nat_mod: UInt32
+    var n_Nat_gcd: UInt32
+    var n_Nat_beq: UInt32
+    var n_Nat_ble: UInt32
+    var n_Nat_pow: UInt32
+    var n_Nat_land: UInt32
+    var n_Nat_lor: UInt32
+    var n_Nat_xor: UInt32
+    var n_Nat_shiftLeft: UInt32
+    var n_Nat_shiftRight: UInt32
+    var n_Nat_log2: UInt32
+    var n_Bool: UInt32
+    var n_Bool_true: UInt32
+    var n_Bool_false: UInt32
+    var n_String: UInt32
+    var n_String_ofList: UInt32
+    var n_Char: UInt32
+    var n_Char_ofNat: UInt32
+    var n_List_nil: UInt32
+    var n_List_cons: UInt32
+    var n_Eq: UInt32
+    var n_Quot: UInt32
+    var n_Quot_mk: UInt32
+    var n_Quot_lift: UInt32
+    var n_Quot_ind: UInt32
+    var n_eagerReduce: UInt32
+    var n_optParam: UInt32
+    var n_outParam: UInt32
+    var n_autoParam: UInt32
+    var n_semiOutParam: UInt32
+
+    # frequently used expressions
+    var e_prop: UInt32
+    var e_nat: UInt32
+    var e_nat_zero: UInt32
+    var e_nat_succ: UInt32
+    var e_bool_true: UInt32
+    var e_bool_false: UInt32
+
+    def __init__(out self):
+        self.names = NameTable()
+        self.levels = LevelStore()
+        self.lls = LevelLists()
+        self.exprs = ExprStore()
+        self.env = Env()
+        self.nats = List[BigNat]()
+        self.nat_index = U64Map()
+        self.strs = List[String]()
+        self.str_index = Dict[String, UInt32]()
+        self.lc_type = List[UInt32]()
+        self.lc_value = List[UInt32]()
+        self.lparams = List[UInt32]()
+        self.safety = 0
+        self.eager_reduce = False
+        self.infer_i = U32Map()
+        self.infer_c = U32Map()
+        self.whnf_core_c = U32Map()
+        self.whnf_c = U32Map()
+        self.unfold_c = U32Map()
+        self.eqv = U32Map()
+        self.failure = U64Map()
+        self.lp_map = GenMap()
+        self.n_whnf = 0
+        self.n_whnf_core = 0
+        self.n_defeq = 0
+        self.n_infer = 0
+        self.n_Nat = self.names.intern_dotted("Nat")
+        self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
+        self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
+        self.n_Nat_add = self.names.intern_dotted("Nat.add")
+        self.n_Nat_sub = self.names.intern_dotted("Nat.sub")
+        self.n_Nat_mul = self.names.intern_dotted("Nat.mul")
+        self.n_Nat_div = self.names.intern_dotted("Nat.div")
+        self.n_Nat_mod = self.names.intern_dotted("Nat.mod")
+        self.n_Nat_gcd = self.names.intern_dotted("Nat.gcd")
+        self.n_Nat_beq = self.names.intern_dotted("Nat.beq")
+        self.n_Nat_ble = self.names.intern_dotted("Nat.ble")
+        self.n_Nat_pow = self.names.intern_dotted("Nat.pow")
+        self.n_Nat_land = self.names.intern_dotted("Nat.land")
+        self.n_Nat_lor = self.names.intern_dotted("Nat.lor")
+        self.n_Nat_xor = self.names.intern_dotted("Nat.xor")
+        self.n_Nat_shiftLeft = self.names.intern_dotted("Nat.shiftLeft")
+        self.n_Nat_shiftRight = self.names.intern_dotted("Nat.shiftRight")
+        self.n_Nat_log2 = self.names.intern_dotted("Nat.log2")
+        self.n_Bool = self.names.intern_dotted("Bool")
+        self.n_Bool_true = self.names.intern_dotted("Bool.true")
+        self.n_Bool_false = self.names.intern_dotted("Bool.false")
+        self.n_String = self.names.intern_dotted("String")
+        self.n_String_ofList = self.names.intern_dotted("String.ofList")
+        self.n_Char = self.names.intern_dotted("Char")
+        self.n_Char_ofNat = self.names.intern_dotted("Char.ofNat")
+        self.n_List_nil = self.names.intern_dotted("List.nil")
+        self.n_List_cons = self.names.intern_dotted("List.cons")
+        self.n_Eq = self.names.intern_dotted("Eq")
+        self.n_Quot = self.names.intern_dotted("Quot")
+        self.n_Quot_mk = self.names.intern_dotted("Quot.mk")
+        self.n_Quot_lift = self.names.intern_dotted("Quot.lift")
+        self.n_Quot_ind = self.names.intern_dotted("Quot.ind")
+        self.n_eagerReduce = self.names.intern_dotted("eagerReduce")
+        self.n_optParam = self.names.intern_dotted("optParam")
+        self.n_outParam = self.names.intern_dotted("outParam")
+        self.n_autoParam = self.names.intern_dotted("autoParam")
+        self.n_semiOutParam = self.names.intern_dotted("semiOutParam")
+        self.e_prop = self.exprs.sort(0, False)
+        self.e_nat = self.exprs.const(self.n_Nat, 0, False)
+        self.e_nat_zero = self.exprs.const(self.n_Nat_zero, 0, False)
+        self.e_nat_succ = self.exprs.const(self.n_Nat_succ, 0, False)
+        self.e_bool_true = self.exprs.const(self.n_Bool_true, 0, False)
+        self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
+
+    # ------------------------------------------------------------------
+    # per-declaration state
+    # ------------------------------------------------------------------
+
+    def reset(mut self, var lparams: List[UInt32], safety: UInt8):
+        self.lparams = lparams^
+        self.safety = safety
+        self.eager_reduce = False
+        self.infer_i.clear()
+        self.infer_c.clear()
+        self.whnf_core_c.clear()
+        self.whnf_c.clear()
+        self.unfold_c.clear()
+        self.eqv.clear()
+        self.failure.clear()
+
+    # ------------------------------------------------------------------
+    # term construction helpers
+    # ------------------------------------------------------------------
+
+    def mk_sort(mut self, l: UInt32) -> UInt32:
+        return self.exprs.sort(l, self.levels.hasp[Int(l)])
+
+    def mk_const(mut self, n: UInt32, ls: List[UInt32]) -> UInt32:
+        var ll = self.lls.intern(ls, self.levels)
+        return self.exprs.const(n, ll, self.lls.hasp[Int(ll)])
+
+    def const_levels(self, e: UInt32) -> List[UInt32]:
+        return self.lls.get(self.exprs.gb(e))
+
+    def name_str(self, n: UInt32) -> String:
+        return self.names.to_string(n)
+
+    def intern_nat(mut self, var v: BigNat) -> UInt32:
+        var h = v.hash()
+        while True:
+            var found = self.nat_index.get(h)
+            if found == EMPTY32:
+                break
+            if self.nats[Int(found)].eq(v):
+                return found
+            h += 1
+        var id = UInt32(len(self.nats))
+        self.nats.append(v^)
+        self.nat_index.put(h, id)
+        return id
+
+    def mk_nat(mut self, var v: BigNat) -> UInt32:
+        var id = self.intern_nat(v^)
+        return self.exprs.natlit(id)
+
+    def nat_val(self, e: UInt32) -> BigNat:
+        """Value of a Nat literal expression."""
+        return self.nats[Int(self.exprs.ga(e))].copy()
+
+    def mk_str(mut self, s: String) -> UInt32:
+        var found = self.str_index.get(s)
+        var id: UInt32
+        if found:
+            id = found.value()
+        else:
+            id = UInt32(len(self.strs))
+            self.strs.append(s)
+            self.str_index[s] = id
+        return self.exprs.strlit(id)
+
+    def mk_local(mut self, type: UInt32, value: UInt32 = NONE) -> UInt32:
+        var id = UInt32(len(self.lc_type))
+        self.lc_type.append(type)
+        self.lc_value.append(value)
+        return self.exprs.fvar(id)
+
+    def fvar_type(self, fv: UInt32) -> UInt32:
+        return self.lc_type[Int(self.exprs.ga(fv))]
+
+    def fvar_value(self, fv: UInt32) -> UInt32:
+        return self.lc_value[Int(self.exprs.ga(fv))]
+
+    def mk_binding(mut self, is_pi: Bool, fvars: List[UInt32], body: UInt32) -> UInt32:
+        """Close `body` over `fvars` (outermost first). Let-variables become `let` binders,
+        dropped when unused, as in the C++ kernel's mk_binding."""
+        var n = len(fvars)
+        var r = self.exprs.abstract(body, fvars)
+        var i = n - 1
+        while i >= 0:
+            var fv = fvars[i]
+            var prefix = List[UInt32](capacity=i)
+            for j in range(i):
+                prefix.append(fvars[j])
+            var ty = self.exprs.abstract(self.fvar_type(fv), prefix)
+            var val = self.fvar_value(fv)
+            if val != NONE:
+                if self.exprs.has_loose_bvar(r, 0):
+                    var v = self.exprs.abstract(val, prefix)
+                    r = self.exprs.let_(ty, v, r)
+                else:
+                    r = self.exprs.lower(r, 1, 1)
+            elif is_pi:
+                r = self.exprs.pi(ty, r)
+            else:
+                r = self.exprs.lam(ty, r)
+            i -= 1
+        return r
+
+    def mk_pi_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
+        return self.mk_binding(True, fvars, body)
+
+    def mk_lam_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
+        return self.mk_binding(False, fvars, body)
+
+    def instantiate_lparams(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
+        if len(params) == 0 or not self.exprs.has_lparam(e):
+            return e
+        self.lp_map.begin()
+        return self._inst_lp(e, params, vals)
+
+    def _inst_lp(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
+        if not self.exprs.has_lparam(e):
+            return e
+        var hit = self.lp_map.get(UInt64(e))
+        if hit != EMPTY32:
+            return hit
+        var k = self.exprs.kind[Int(e)]
+        var r: UInt32
+        if k == E_SORT:
+            r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
+        elif k == E_CONST:
+            var ls = self.const_levels(e)
+            for i in range(len(ls)):
+                ls[i] = self.levels.instantiate(ls[i], params, vals)
+            r = self.mk_const(self.exprs.ga(e), ls)
+        elif k == E_APP:
+            var f = self._inst_lp(self.exprs.ga(e), params, vals)
+            var x = self._inst_lp(self.exprs.gb(e), params, vals)
+            r = self.exprs.app(f, x)
+        elif k == E_LAM:
+            var t = self._inst_lp(self.exprs.ga(e), params, vals)
+            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+            r = self.exprs.lam(t, bd)
+        elif k == E_PI:
+            var t = self._inst_lp(self.exprs.ga(e), params, vals)
+            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+            r = self.exprs.pi(t, bd)
+        elif k == E_LET:
+            var t = self._inst_lp(self.exprs.ga(e), params, vals)
+            var v = self._inst_lp(self.exprs.gb(e), params, vals)
+            var bd = self._inst_lp(self.exprs.gc(e), params, vals)
+            r = self.exprs.let_(t, v, bd)
+        elif k == E_PROJ:
+            var s = self._inst_lp(self.exprs.gc(e), params, vals)
+            r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
+        else:
+            r = e
+        self.lp_map.put(UInt64(e), r)
+        return r
+
+    def level_params_ok(self, l: UInt32) -> Bool:
+        """Every universe parameter in `l` is one of the current declaration's."""
+        if not self.levels.hasp[Int(l)]:
+            return True
+        var k = self.levels.kind[Int(l)]
+        if k == L_PARAM:
+            var n = self.levels.ga(l)
+            for i in range(len(self.lparams)):
+                if self.lparams[i] == n:
+                    return True
+            return False
+        if k == L_SUCC:
+            return self.level_params_ok(self.levels.ga(l))
+        return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
+
+    def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
+        return self.exprs.kind[Int(e)] == E_CONST and self.exprs.ga(e) == n
+
+    def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
+        return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity
+
+    def consume_type_annotations(self, e: UInt32) -> UInt32:
+        """Strip `optParam`, `autoParam`, `outParam` and `semiOutParam` wrappers."""
+        var r = e
+        while True:
+            if self.is_app_of_arity(r, self.n_optParam, 2) or self.is_app_of_arity(r, self.n_autoParam, 2):
+                r = self.exprs.gb(self.exprs.ga(r))
+            elif self.is_app_of_arity(r, self.n_outParam, 1) or self.is_app_of_arity(r, self.n_semiOutParam, 1):
+                r = self.exprs.gb(r)
+            else:
+                return r

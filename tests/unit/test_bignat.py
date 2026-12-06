@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Differential test of src/mojolean/bignat.mojo against Python integers.
+
+Usage: python3 tests/unit/test_bignat.py <path-to-bignat_cli-binary> [count]
+"""
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+
+def gen(rng: random.Random) -> int:
+    kind = rng.randrange(6)
+    if kind == 0:
+        return rng.randrange(0, 4)
+    if kind == 1:
+        return rng.randrange(0, 2**32)
+    if kind == 2:
+        return rng.randrange(0, 2**64)
+    if kind == 3:
+        return 2 ** rng.randrange(0, 300) - rng.randrange(0, 2)
+    return rng.getrandbits(rng.randrange(1, 900))
+
+
+def expected(op: str, a: int, b: int) -> int:
+    if op == "add":
+        return a + b
+    if op == "sub":
+        return max(a - b, 0)
+    if op == "mul":
+        return a * b
+    if op == "div":
+        return a // b if b else 0
+    if op == "mod":
+        return a % b if b else a
+    if op == "gcd":
+        import math
+        return math.gcd(a, b)
+    if op == "pow":
+        return a**b
+    if op == "land":
+        return a & b
+    if op == "lor":
+        return a | b
+    if op == "xor":
+        return a ^ b
+    if op == "shl":
+        return a << b
+    if op == "shr":
+        return a >> b
+    if op == "cmp":
+        return (a > b) - (a < b)
+    if op == "log2":
+        return max(a.bit_length() - 1, 0)
+    raise ValueError(op)
+
+
+def main() -> int:
+    binary = sys.argv[1]
+    count = int(sys.argv[2]) if len(sys.argv) > 2 else 3000
+    rng = random.Random(20261206)
+    ops = ["add", "sub", "mul", "div", "mod", "gcd", "land", "lor", "xor", "cmp", "log2", "shl", "shr", "pow"]
+    cases = []
+    for _ in range(count):
+        op = rng.choice(ops)
+        a, b = gen(rng), gen(rng)
+        if op in ("shl", "shr"):
+            b = rng.randrange(0, 200)
+        if op == "pow":
+            a, b = rng.randrange(0, 2**40), rng.randrange(0, 30)
+        if op in ("div", "mod") and rng.random() < 0.5:
+            # divisor with a long quotient exercises algorithm D
+            b = rng.getrandbits(rng.randrange(33, 400)) | 1
+            a = b * rng.getrandbits(rng.randrange(1, 400)) + rng.randrange(0, b)
+        cases.append((op, a, b))
+    with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
+        for op, a, b in cases:
+            f.write(f"{op} {a} {b}\n")
+        path = f.name
+    try:
+        out = subprocess.run([binary, path], capture_output=True, text=True, check=True).stdout.split()
+    finally:
+        os.unlink(path)
+    failures = 0
+    for (op, a, b), got in zip(cases, out):
+        want = expected(op, a, b)
+        if str(want) != got:
+            failures += 1
+            if failures <= 10:
+                print(f"FAIL {op} {a} {b}: got {got}, want {want}")
+    if len(out) != len(cases):
+        print(f"FAIL: {len(out)} results for {len(cases)} cases")
+        return 1
+    print(f"bignat: {len(cases) - failures}/{len(cases)} passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+build/
+results/*.json
+tests/arena/
+!tests/arena/.keep
+__pycache__/
+*.pyc
+.venv/

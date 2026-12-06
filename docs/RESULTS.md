@@ -1,0 +1,58 @@
+# Results
+
+All numbers are measured, not projected. Machine: Windows 11 laptop, WSL 2 Ubuntu 24.04,
+8 logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from Lean
+v4.36.0 (the Arena round's Lean version), on the same machine and files. This machine is
+about 5× slower than the Arena runner (official `init`: 233.7 s here, 46.7 s on the Arena),
+so only same-machine ratios are meaningful. Background load varied between runs; treat
+small differences as noise.
+
+## Correctness: Arena suite (all tests under 10 MB: 140 good + 98 bad)
+
+Last full run (build with flat hash maps, 300 s timeout, 6 parallel jobs):
+
+| Set | Group | Correct | Wrong | Declined | Timeout |
+| --- | --- | ---: | ---: | ---: | ---: |
+| bad | bugs | 38 | 0 | 0 | 0 |
+| bad | other | 5 | 0 | 0 | 0 |
+| bad | perf | 8 | 0 | 0 | 0 |
+| bad | tutorial | 47 | 0 | 0 | 0 |
+| good | bugs | 3 | 0 | 0 | 0 |
+| good | corner-cases | 1 | 0 | 0 | 0 |
+| good | init-prelude | 1 | 0 | 0 | 0 |
+| good | other | 5 | 0 | 0 | 0 |
+| good | perf | 31 | 0 | 0 | 5 |
+| good | tutorial | 94 | 0 | 0 | 0 |
+
+**233 / 238 correct, 0 wrong, 0 declined.** Every bad test is rejected. The five timeouts
+are `perf/` stress tests built to punish the reference algorithm this checker follows
+(`grind-field-kernel-cancel`, `magma-list-deep-n36`, `magma-list-pair-n21`,
+`unfold-before-literal`, `unfold-before-literal-fallback`).
+
+The latest source (with store rollback) passes all 141 `tutorial/` and 41 `bugs/` tests; the
+full-suite rerun was still in progress when this was written.
+
+**Latest full run** (zero-copy reader + scratch maps build, 4 parallel jobs): **237 / 238
+correct, 0 wrong, 0 declined**; only `perf/magma-list-deep-n36` timed out (300 s).
+
+## Large test: `init` (Lean core, 58,547 declarations, 348 MB, 6.5 M lines)
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 233.7 s | 610 MB |
+| mojolean, flat hash maps build | accept | 330.7 s (checking 260 s, reading 44 s) | 2.14 GB |
+| mojolean, + zero-copy reader and scratch maps | accept | **211.2 s** (checking 176 s, reading 17 s) | 2.22 GB |
+
+The store-rollback build (lower memory) has not yet been measured on `init`.
+
+## Optimization history (same files, single runs)
+
+| Change | `grind-ring-5` (10 MB) | `init-prelude` (3.6 MB) |
+| --- | ---: | ---: |
+| First correct build | 24.9 s | 2.69 s |
+| Flat `UInt32`/`UInt64` hash maps instead of `Dict` | 6.1 s (idle machine) | 0.61 s |
+| Zero-copy JSON, direct record decoder, scratch maps for traversals | 6.4 s | 0.31 s |
+| Store rollback after each declaration | (store: 2.96 M → much smaller) | store 324 k → 66 k nodes |
+
+Official kernel on the Arena runner for comparison: `grind-ring-5` 13.1 G instructions,
+`init-prelude` 380 ms.
