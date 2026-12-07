@@ -6,12 +6,11 @@ recursors itself and only compares them with the ones in the export; nothing in 
 export's recursor data is trusted. Nested inductive types are declined.
 """
 
-from std.collections import List, Dict
-from mojolean.store import NONE, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ, E_SORT
-from mojolean.env import ConstInfo, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT, Q_IND
+from mojolean.store import NONE, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
+from mojolean.env import ConstInfo, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
 from mojolean.kernel import Kernel
-from mojolean.hashmap import U32Map, U64Map, EMPTY32
-from mojolean.tc import reject, decline, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level
+from mojolean.hashmap import U32Map, EMPTY32
+from mojolean.tc import reject, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level
 
 
 struct IndSpec(Copyable, Movable):

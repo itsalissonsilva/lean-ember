@@ -1,6 +1,5 @@
 """A compact expression printer for diagnostics (rejection messages and debugging)."""
 
-from std.collections import List
 from mojolean.store import (
     E_BVAR,
     E_FVAR,
@@ -16,7 +15,6 @@ from mojolean.store import (
     L_ZERO,
     L_SUCC,
     L_MAX,
-    L_IMAX,
     L_PARAM,
 )
 from mojolean.kernel import Kernel

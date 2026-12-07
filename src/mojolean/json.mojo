@@ -6,8 +6,6 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 (escapes resolved) only when a caller asks for their value.
 """
 
-from std.collections import List
-
 comptime J_NULL: UInt8 = 0
 comptime J_FALSE: UInt8 = 1
 comptime J_TRUE: UInt8 = 2
