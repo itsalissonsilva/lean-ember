@@ -80,6 +80,31 @@ scripts/test.sh           # bignum differential tests + every Arena test, scored
 `tests/run_arena.py` prints a table per test group (correct / wrong / declined / error) and
 lists every non-correct test. Its exit status is non-zero if any bad test is accepted.
 
+### Mutation selftest
+
+```sh
+source scripts/env.sh
+python3 tests/mutation/selftest.py --jobs 3   # up to ~2 GB of memory per job
+python3 tests/mutation/selftest.py --list     # the mutants, without running them
+```
+
+The selftest weakens one kernel rule at a time and checks whether a bad Arena test notices. It
+removes each `reject(...)` call in turn, and also applies the hand-written mutants in
+`tests/mutation/mutants.py`: proof irrelevance, eta, level comparison, Nat literal reduction and
+so on. Each mutant is built and run on every bad test and on the quick good tests. It is
+reported as one of:
+
+- *killed*: some bad test is accepted;
+- *breaks-good*: some good test is no longer accepted;
+- *masked*: every bad test is still refused, but another check rejects it, so the rule is never
+  tested on its own;
+- *crashes*: the only change is a crash or timeout;
+- *survived*: no bad test reaches the rule.
+
+`tests/mutation/expected.json` lists every mutant that is not caught. A new uncaught mutant fails
+the run; it is a gap in the test suite, and a bad test worth writing. So does a listed mutant
+that is now caught.
+
 ## Benchmark
 
 ```sh
