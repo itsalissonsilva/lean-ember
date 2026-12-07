@@ -72,6 +72,24 @@ when it quantifies over all of `Prop`. Above `Prop` this does not hold: `∀ (α
 is in `Type 1`. In the export, levels are built from zero with `succ`: in
 `002_badDef` below, `{"il":1,"succ":0}` is level 1 and `{"ie":1,"sort":1}` is `Sort 1`.
 
+An export has one JSON record per line. Names, universe levels and expressions are not
+nested: each one is a numbered entry in its own table, and later records refer to it by
+number. `in`, `il` and `ie` give the entry's index in the name, level and expression table.
+Name #0 (the anonymous name) and level #0 (zero) exist without being declared. Which table a
+reference points into depends on the field: in `{"ie":1,"sort":1}` the `sort` field is level
+#1, and in a `forallE` record `type` and `body` are expressions while `name` is a name. The
+record kinds `loader.mojo` reads are:
+
+- names: `str` and `num`, each a component on top of the prefix `pre`, so `Nat.add` is
+  `str` "add" on the name `Nat`;
+- levels: `succ`, `max`, `imax`, `param`;
+- expressions: `bvar`, `sort`, `const`, `app`, `lam`, `forallE`, `letE`, `proj`, `natVal`,
+  `strVal`, `mdata`.
+
+Records without an index are the leading `meta` record and declarations (`axiom`, `def`,
+`thm`, `opaque`, `quot`, `inductive`), which are what the checker checks. Each value is
+written once and then cited by number, so the export stays small despite heavy repetition.
+
 The export marks the definition's reducibility hints `opaque`; the checker reads them but
 does not use them here. After `scripts/fetch-tests.sh`, the export is in
 `tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
