@@ -46,32 +46,43 @@ file.
 
 ### Example: one definition, accepted and rejected
 
-The Arena test `good/tutorial/004_dependentType` corresponds to this Lean definition:
+The Arena test `good/tutorial/004_dependentType` contains one definition:
 
 ```lean
 def dependentType : Prop := ∀ (p : Prop), p
 ```
 
-After `scripts/fetch-tests.sh`, the export is in
-`tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line:
+The Arena writes its tutorial exports directly rather than compiling them from Lean source.
+This one marks the definition's reducibility hints `opaque`; the checker reads them but does
+not use them here. After `scripts/fetch-tests.sh`, the export is in
+`tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
+followed by what it means:
 
 ```
-{"meta":{…,"format":{"version":"3.1.0"},…}}                    format version, checked
-{"in":1,"str":{"pre":0,"str":"dependentType"}}                 name #1 = dependentType (#0 is the anonymous name)
-{"ie":0,"sort":0}                                              expr #0 = Sort 0 = Prop (level #0 is zero)
-{"in":2,"str":{"pre":0,"str":"p"}}                             name #2 = p
-{"bvar":0,"ie":1}                                              expr #1 = bound variable 0
+{"meta":{…,"format":{"version":"3.1.0"},…}}
+    format version, checked
+{"in":1,"str":{"pre":0,"str":"dependentType"}}
+    name #1 = dependentType (#0 is the anonymous name)
+{"ie":0,"sort":0}
+    expr #0 = Sort 0 = Prop (level #0 is zero)
+{"in":2,"str":{"pre":0,"str":"p"}}
+    name #2 = p
+{"bvar":0,"ie":1}
+    expr #1 = bound variable 0
 {"forallE":{"binderInfo":"default","body":1,"name":2,"type":0},"ie":2}
-                                                               expr #2 = ∀ (p : #0), #1
+    expr #2 = ∀ (p : #0), #1
 {"def":{"all":[1],"hints":"opaque","levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}
+    declaration: name #1, type expr #0, value expr #2
 ```
 
 `fast_record` in `loader.mojo` decodes the name, level and expression records and interns
 each one in the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
 `ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
-appears. The binder name `p` is dropped, since it does not affect the kernel.
+appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
+(`p`) and binder info, since they do not affect the kernel.
 
-The `def` record goes to `read_decl`, which checks the declaration as follows.
+The `def` record goes through `process_line` to `read_decl`, which checks the declaration as
+follows.
 
 1. `check_type_header`:
    - `dependentType` is not already declared, and the universe parameters have no
@@ -82,22 +93,26 @@ The `def` record goes to `read_decl`, which checks the declaration as follows.
    - `p` becomes a free variable of type `Prop` (`Kernel.mk_local`), and
      `instantiate_rev` replaces bound variable 0 with it;
    - the body `p` has type `Prop`, so it lives at level 0;
-   - the result is `Sort (imax 1 0)`. `imax_simp` reduces this to `Sort 0`. That is
+   - the level of the whole `∀` is `imax 1 0`. `imax u v` is 0 when `v` is 0 and
+     `max u v` otherwise, so `imax_simp` computes 0 and the result is `Sort 0`. That is
      impredicativity: a `∀` whose body is a proposition is itself a proposition.
 3. `is_def_eq(Sort 0, Sort 0)` compares the inferred type with the declared one. Both are
    the same hash-consed id, so `quick_is_def_eq` answers at once.
 4. The definition is added to the `Env` as a `C_DEFN` constant, for later declarations to
    use. `main.mojo` prints `accepted 1 declarations …` and exits with 0.
 
-`bad/tutorial/002_badDef` declares `def badDef : Prop := Type` (`il` 1 is `succ 0`, so
-`sort 1` is `Type`). The value has type `Sort 2`, which is not definitionally equal to
+`bad/tutorial/002_badDef` declares `def badDef : Prop := Type`, which Lean's elaborator
+would refuse; the Arena writes the declaration directly. Its `il` 1 is `succ 0`, so
+`sort 1` is `Type`. The value has type `Sort 2`, which is not definitionally equal to
 `Sort 0`, so `check_value` rejects:
 
 ```
 rejected: badDef (line 6): REJECT: declaration type mismatch: value has type Sort 2 but is declared as Sort 0
 ```
 
-The exit status is 1. The line number is the export line of the failing declaration.
+The exit status is 1. Here the line number is the export line of the failing declaration.
+Unsafe and partial definitions are an exception: their bodies are checked at the end of the
+file, so a failure in one reports the last line.
 
 ## Soundness-relevant behaviour
 
