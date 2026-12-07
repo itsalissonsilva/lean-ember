@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Pinned Arena tarball checksum
+        id: pin
+        run: echo "sha=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["tarball_sha256"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Mojo toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mojo-lean-venv
+          key: mojo-venv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      # Keeps the pinned suite available after arena.lean-lang.org moves to a new round.
+      - name: Cache the pinned Arena tarball
+        uses: actions/cache@v4
+        with:
+          path: build/arena-pinned/lean-arena-tests.tar.gz
+          key: arena-tests-${{ steps.pin.outputs.sha }}
+
+      - name: Set up Mojo
+        run: bash scripts/setup.sh
+
+      - name: Build, unit tests, Arena suite and ratchet
+        run: bash scripts/ci.sh --timeout 900
+
+      - name: Upload Arena results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-results
+          path: build/arena-results.json
+          if-no-files-found: ignore

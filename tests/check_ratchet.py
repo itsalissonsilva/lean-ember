@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Gate an Arena run (the JSON written by tests/run_arena.py --json) against a committed baseline.
+
+    python3 tests/check_ratchet.py RESULTS.json [--baseline tests/arena-baseline.json] [--update]
+
+The run fails when:
+  * any test has a wrong verdict (a good test rejected, or a bad test accepted);
+  * a test that the baseline records as correct is no longer correct (timeouts and
+    crashes included), so the correct count can never go down;
+  * the set of tests differs from the baseline (a missing, renamed or empty suite is a
+    failure, never a pass);
+  * the results file is missing, empty or malformed.
+
+Tests that became correct are reported; rerun with --update to record them. --update
+refuses to write a baseline from a run with wrong verdicts or regressions.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BASELINE = ROOT / "tests" / "arena-baseline.json"
+WRONG = ("wrong", "WRONG-ACCEPT")
+
+
+def load_results(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, list) or not data:
+        raise ValueError(f"{path}: expected a non-empty JSON list of test results")
+    out = {}
+    for r in data:
+        if not isinstance(r, dict) or not isinstance(r.get("test"), str) or not isinstance(r.get("outcome"), str):
+            raise ValueError(f"{path}: malformed entry {r!r}")
+        if r["test"] in out:
+            raise ValueError(f"{path}: duplicate entry for {r['test']}")
+        out[r["test"]] = r
+    return out
+
+
+def load_baseline(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    tests = data.get("tests") if isinstance(data, dict) else None
+    if not isinstance(tests, dict) or not tests:
+        raise ValueError(f"{path}: expected an object with a non-empty 'tests' map")
+    return data
+
+
+def check(results: dict, baseline: dict) -> tuple[list, list]:
+    """Return (failures, improvements) as lists of human-readable lines."""
+    failures, improvements = [], []
+    base = baseline["tests"]
+    for name, r in sorted(results.items()):
+        if r["outcome"] in WRONG:
+            failures.append(f"wrong verdict: {name} ({r['outcome']}, exit={r.get('exit')}) {r.get('msg', '')[:150]}")
+        elif name in base and base[name] == "correct" and r["outcome"] != "correct":
+            failures.append(f"regression: {name} was correct, now {r['outcome']} (exit={r.get('exit')}) {r.get('msg', '')[:150]}")
+        elif name in base and base[name] != "correct" and r["outcome"] == "correct":
+            improvements.append(f"now correct: {name} (baseline: {base[name]})")
+    for name in sorted(set(base) - set(results)):
+        failures.append(f"missing from results: {name}")
+    for name in sorted(set(results) - set(base)):
+        failures.append(f"not in baseline: {name} ({results[name]['outcome']}); the suite changed, rerun with --update")
+    return failures, improvements
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("results")
+    ap.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+    ap.add_argument("--update", action="store_true", help="write the baseline from these results")
+    args = ap.parse_args(argv)
+
+    try:
+        results = load_results(Path(args.results))
+    except (OSError, ValueError) as e:
+        print(f"ratchet: FAIL: cannot read results: {e}")
+        return 1
+
+    baseline_path = Path(args.baseline)
+    if args.update:
+        old = None
+        if baseline_path.exists():
+            try:
+                old = load_baseline(baseline_path)
+            except (OSError, ValueError) as e:
+                print(f"ratchet: FAIL: cannot read the existing baseline: {e}")
+                return 1
+        wrong = [n for n, r in results.items() if r["outcome"] in WRONG]
+        regressed = []
+        if old is not None:
+            regressed = [n for n, o in old["tests"].items()
+                         if o == "correct" and n in results and results[n]["outcome"] != "correct"]
+        if wrong or regressed:
+            for n in sorted(wrong):
+                print(f"  wrong verdict: {n}")
+            for n in sorted(regressed):
+                print(f"  regression: {n}")
+            print("ratchet: refusing to update the baseline from a run with wrong verdicts or regressions")
+            return 1
+        new = dict(old or {})
+        new["tests"] = {n: results[n]["outcome"] for n in sorted(results)}
+        baseline_path.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
+        print(f"ratchet: wrote {baseline_path} ({_summary(new['tests'])})")
+        return 0
+
+    try:
+        baseline = load_baseline(baseline_path)
+    except (OSError, ValueError) as e:
+        print(f"ratchet: FAIL: cannot read baseline: {e}")
+        return 1
+    failures, improvements = check(results, baseline)
+    for line in failures:
+        print(f"  {line}")
+    for line in improvements:
+        print(f"  {line}")
+    now = {n: r["outcome"] for n, r in results.items()}
+    print(f"ratchet: baseline {_summary(baseline['tests'])}; this run {_summary(now)}")
+    if failures:
+        print(f"ratchet: FAIL ({len(failures)} problems)")
+        return 1
+    if improvements:
+        print("ratchet: OK; record the new correct tests with: python3 tests/check_ratchet.py RESULTS.json --update")
+    else:
+        print("ratchet: OK")
+    return 0
+
+
+def _summary(outcomes: dict) -> str:
+    correct = sum(1 for o in outcomes.values() if o == "correct")
+    return f"{correct}/{len(outcomes)} correct"
+
+
+if __name__ == "__main__":
+    sys.exit(main())
