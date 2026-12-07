@@ -26,7 +26,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel
 from mojolean.json import Json, J_STR, J_OBJ
-from mojolean.tc import reject, infer, ensure_sort, is_def_eq, is_prop
+from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import nat_from_decimal
 from mojolean.pp import pp
@@ -72,7 +72,7 @@ def _set(mut m: List[UInt32], i: Int, v: UInt32):
 
 def _get(m: List[UInt32], i: Int, what: String) raises -> UInt32:
     if i < 0 or i >= len(m) or m[i] == NONE:
-        raise Error("REJECT: reference to undefined " + what + " #" + String(i))
+        reject("reference to undefined " + what + " #" + String(i))
     return m[i]
 
 
@@ -278,6 +278,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     elif code == 20:
         e = _get(ld.expr_map, x1, "expression")
     else:
+        # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
         raise Error("DECLINE: unknown expression record (unsupported export format?)")
     _set(ld.expr_map, idx, e)
     return True
@@ -288,7 +289,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         return
     var root = j.parse(start, end)
     if j.kind[root] != J_OBJ:
-        raise Error("REJECT: export record is not an object")
+        reject("export record is not an object")
     # names
     var in_ = j.get(root, "in")
     if in_ >= 0:
@@ -333,7 +334,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         if fmt >= 0:
             var ver = j.str_at(fmt, "version")
             if not ver.startswith("3."):
-                raise Error("DECLINE: unsupported export format version " + ver)
+                decline("unsupported export format version " + ver)
         return
     ld.decls += 1
     var t0 = perf_counter_ns()
@@ -385,7 +386,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     v = j.get(root, "natVal")
     if v >= 0:
         if j.kind[v] != J_STR:
-            raise Error("REJECT: natVal must be a string")
+            reject("natVal must be a string")
         return k.mk_nat(nat_from_decimal(j.string_of(v)))
     v = j.get(root, "strVal")
     if v >= 0:
@@ -393,6 +394,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     v = j.get(root, "mdata")
     if v >= 0:
         return _expr(ld, j, v, "expr")
+    # A raise, not decline(): the compiler needs to see that this function does not fall through.
     raise Error("DECLINE: unknown expression record (unsupported export format?)")
 
 
@@ -509,7 +511,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
     if v >= 0:
         read_inductive(k, ld, j, v)
         return
-    raise Error("DECLINE: unknown declaration record (unsupported export format?)")
+    decline("unknown declaration record (unsupported export format?)")
 
 
 def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
