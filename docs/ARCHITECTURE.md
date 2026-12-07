@@ -52,6 +52,11 @@ The Arena test `good/tutorial/004_dependentType` contains one definition:
 def dependentType : Prop := ∀ (p : Prop), p
 ```
 
+The value is the statement "every proposition is true". It is false, but well formed: the
+definition only names the statement, it does not prove it, and the checker only has to see
+that the statement is a `Prop`. (Proving it would be `theorem t : ∀ (p : Prop), p := …`,
+which has no valid proof.)
+
 The export marks the definition's reducibility hints `opaque`; the checker reads them but
 does not use them here. After `scripts/fetch-tests.sh`, the export is in
 `tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
