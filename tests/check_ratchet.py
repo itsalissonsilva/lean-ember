@@ -12,7 +12,9 @@ The run fails when:
   * the results file is missing, empty or malformed.
 
 Tests that became correct are reported; rerun with --update to record them. --update
-refuses to write a baseline from a run with wrong verdicts or regressions.
+refuses to write a baseline from a run with wrong verdicts or regressions, and to drop a
+test the baseline records as correct unless --allow-removed is given (for a new Arena
+suite, after changing the pinned sha256).
 """
 import argparse
 import json
@@ -22,6 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = ROOT / "tests" / "arena-baseline.json"
 WRONG = ("wrong", "WRONG-ACCEPT")
+OUTCOMES = ("correct", "declined", "error") + WRONG  # what tests/run_arena.py writes
+BASELINE_OUTCOMES = ("correct", "declined", "error")  # a baseline never records a wrong verdict
 
 
 def load_results(path: Path) -> dict:
@@ -32,8 +36,15 @@ def load_results(path: Path) -> dict:
     for r in data:
         if not isinstance(r, dict) or not isinstance(r.get("test"), str) or not isinstance(r.get("outcome"), str):
             raise ValueError(f"{path}: malformed entry {r!r}")
+        if r["outcome"] not in OUTCOMES:
+            raise ValueError(f"{path}: unknown outcome {r['outcome']!r} for {r['test']}")
         if r["test"] in out:
             raise ValueError(f"{path}: duplicate entry for {r['test']}")
+        expected = r["test"].split("/")[0]
+        if expected not in ("good", "bad") or r.get("expected") != expected:
+            raise ValueError(f"{path}: {r['test']}: 'expected' is {r.get('expected')!r}, the path says {expected!r}")
+        if r["outcome"] == "correct" and r.get("exit") != (0 if expected == "good" else 1):
+            raise ValueError(f"{path}: {r['test']} is marked correct with exit {r.get('exit')!r}")
         out[r["test"]] = r
     return out
 
@@ -43,6 +54,12 @@ def load_baseline(path: Path) -> dict:
     tests = data.get("tests") if isinstance(data, dict) else None
     if not isinstance(tests, dict) or not tests:
         raise ValueError(f"{path}: expected an object with a non-empty 'tests' map")
+    for name, outcome in tests.items():
+        if outcome not in BASELINE_OUTCOMES:
+            raise ValueError(f"{path}: {name}: outcome {outcome!r} is not one of {', '.join(BASELINE_OUTCOMES)}")
+    for key in ("tarball_url", "tarball_sha256"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            raise ValueError(f"{path}: missing {key}")
     return data
 
 
@@ -52,9 +69,9 @@ def check(results: dict, baseline: dict) -> tuple[list, list]:
     base = baseline["tests"]
     for name, r in sorted(results.items()):
         if r["outcome"] in WRONG:
-            failures.append(f"wrong verdict: {name} ({r['outcome']}, exit={r.get('exit')}) {r.get('msg', '')[:150]}")
+            failures.append(f"wrong verdict: {name} ({r['outcome']}, exit={r.get('exit')}) {(r.get('msg') or '')[:150]}")
         elif name in base and base[name] == "correct" and r["outcome"] != "correct":
-            failures.append(f"regression: {name} was correct, now {r['outcome']} (exit={r.get('exit')}) {r.get('msg', '')[:150]}")
+            failures.append(f"regression: {name} was correct, now {r['outcome']} (exit={r.get('exit')}) {(r.get('msg') or '')[:150]}")
         elif name in base and base[name] != "correct" and r["outcome"] == "correct":
             improvements.append(f"now correct: {name} (baseline: {base[name]})")
     for name in sorted(set(base) - set(results)):
@@ -69,6 +86,8 @@ def main(argv=None) -> int:
     ap.add_argument("results")
     ap.add_argument("--baseline", default=str(DEFAULT_BASELINE))
     ap.add_argument("--update", action="store_true", help="write the baseline from these results")
+    ap.add_argument("--allow-removed", action="store_true",
+                    help="with --update: allow dropping tests that are no longer in the suite")
     args = ap.parse_args(argv)
 
     try:
@@ -79,26 +98,29 @@ def main(argv=None) -> int:
 
     baseline_path = Path(args.baseline)
     if args.update:
-        old = None
-        if baseline_path.exists():
-            try:
-                old = load_baseline(baseline_path)
-            except (OSError, ValueError) as e:
-                print(f"ratchet: FAIL: cannot read the existing baseline: {e}")
-                return 1
+        try:
+            old = load_baseline(baseline_path)
+        except (OSError, ValueError) as e:
+            print(f"ratchet: FAIL: cannot read the existing baseline: {e}")
+            return 1
         wrong = [n for n, r in results.items() if r["outcome"] in WRONG]
-        regressed = []
-        if old is not None:
-            regressed = [n for n, o in old["tests"].items()
-                         if o == "correct" and n in results and results[n]["outcome"] != "correct"]
-        if wrong or regressed:
+        regressed = [n for n, o in old["tests"].items()
+                     if o == "correct" and n in results and results[n]["outcome"] != "correct"]
+        removed = sorted(set(old["tests"]) - set(results))
+        removed_correct = [n for n in removed if old["tests"][n] == "correct"]
+        for n in removed:
+            print(f"  removed from the suite: {n} (baseline: {old['tests'][n]})")
+        if wrong or regressed or (removed_correct and not args.allow_removed):
             for n in sorted(wrong):
                 print(f"  wrong verdict: {n}")
             for n in sorted(regressed):
                 print(f"  regression: {n}")
-            print("ratchet: refusing to update the baseline from a run with wrong verdicts or regressions")
+            if removed_correct and not args.allow_removed:
+                print(f"ratchet: {len(removed_correct)} correct tests are missing from the results; "
+                      "if the suite really changed, rerun with --allow-removed")
+            print("ratchet: refusing to update the baseline")
             return 1
-        new = dict(old or {})
+        new = dict(old)
         new["tests"] = {n: results[n]["outcome"] for n in sorted(results)}
         baseline_path.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
         print(f"ratchet: wrote {baseline_path} ({_summary(new['tests'])})")

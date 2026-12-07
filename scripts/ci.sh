@@ -48,7 +48,8 @@ if ! echo "$SHA  $TARBALL" | sha256sum --check --status; then
   echo "The Arena tarball at $URL no longer matches the pinned sha256 $SHA." >&2
   echo "The suite has changed upstream. To move to the new suite: put its sha256 in" >&2
   echo "tests/arena-baseline.json, rerun, and record the new results with" >&2
-  echo "  python3 tests/check_ratchet.py build/arena-results.json --update" >&2
+  echo "  python3 tests/check_ratchet.py build/arena-results.json --update --allow-removed" >&2
+  rm -f "$TARBALL"  # never leave (or let CI cache) a tarball that is not the pinned one
   exit 1
 fi
 rm -rf "$PIN/suite"

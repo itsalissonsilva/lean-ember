@@ -34,7 +34,7 @@ class RatchetTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.tmp = Path(self.dir.name)
         self.baseline = self.tmp / "baseline.json"
-        self.baseline.write_text(json.dumps({"tarball_sha256": "x", "tests": BASE}))
+        self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests": BASE}))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -142,6 +142,70 @@ class RatchetTest(unittest.TestCase):
         code, out = self.run_gate(self.same_as_baseline(**{"good/a.ndjson": "error"}), "--update")
         self.assertEqual(code, 1, out)
         self.assertEqual(self.baseline.read_text(), before)
+
+    def test_update_refuses_to_drop_correct_tests(self):
+        before = self.baseline.read_text()
+        results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
+        code, out = self.run_gate(results, "--update")
+        self.assertEqual(code, 1, out)
+        self.assertIn("removed from the suite: good/a.ndjson", out)
+        self.assertEqual(self.baseline.read_text(), before)
+
+    def test_update_refuses_renamed_regression(self):
+        results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
+        results.append(result("good/a2.ndjson", "error"))
+        code, out = self.run_gate(results, "--update")
+        self.assertEqual(code, 1, out)
+
+    def test_update_allow_removed_drops_tests_and_says_so(self):
+        results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
+        code, out = self.run_gate(results, "--update", "--allow-removed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("removed from the suite: good/a.ndjson", out)
+        self.assertNotIn("good/a.ndjson", json.loads(self.baseline.read_text())["tests"])
+
+    def test_update_without_existing_baseline_is_refused(self):
+        self.baseline.unlink()
+        code, out = self.run_gate(self.same_as_baseline(), "--update")
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.baseline.exists())
+
+    def test_baseline_with_unknown_outcome_fails(self):
+        for bad in ("Correct", True, None, "wrong", "WRONG-ACCEPT"):
+            with self.subTest(bad=bad):
+                self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x",
+                                                     "tests": dict(BASE, **{"good/b.ndjson": bad})}))
+                code, out = self.run_gate(self.same_as_baseline(**{"good/b.ndjson": "error"}))
+                self.assertEqual(code, 1, out)
+
+    def test_baseline_without_pin_fails(self):
+        self.baseline.write_text(json.dumps({"tests": BASE}))
+        code, out = self.run_gate(self.same_as_baseline())
+        self.assertEqual(code, 1, out)
+
+    def test_results_with_unknown_outcome_fail(self):
+        for bad in ("Correct", None, 1, "timeout"):
+            with self.subTest(bad=bad):
+                results = self.same_as_baseline()
+                results[0]["outcome"] = bad
+                code, out = self.run_gate(results)
+                self.assertEqual(code, 1, out)
+
+    def test_correct_with_inconsistent_exit_or_expected_fails(self):
+        for field, value in (("exit", 1), ("exit", None), ("expected", "bad")):
+            with self.subTest(field=field, value=value):
+                results = self.same_as_baseline()
+                results[0][field] = value  # good/a.ndjson
+                code, out = self.run_gate(results)
+                self.assertEqual(code, 1, out)
+
+    def test_regression_with_null_message_is_reported(self):
+        results = self.same_as_baseline(**{"good/b.ndjson": "error"})
+        for r in results:
+            r["msg"] = None
+        code, out = self.run_gate(results)
+        self.assertEqual(code, 1, out)
+        self.assertIn("regression: good/b.ndjson", out)
 
     def test_update_refuses_malformed_existing_baseline(self):
         self.baseline.write_text("{")
