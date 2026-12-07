@@ -55,7 +55,7 @@ class DiscoverTest(unittest.TestCase):
 
     def test_rejection_not_starting_a_line_is_refused_not_missed(self):
         for line in ('if c: reject("x")', 'else: reject("x")', 'raise Error(String("REJECT: ") + m)',
-                     "raise Error('REJECT: x')", 'x = 1; reject("x")'):
+                     "raise Error('REJECT: x')", 'x = 1; reject("x")', 'var m = "REJECT: x"'):
             with self.subTest(line=line):
                 src = f"def g() raises:\n    {line}\n"
                 with self.assertRaises(selftest.MutantError):
