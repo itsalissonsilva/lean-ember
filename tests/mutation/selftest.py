@@ -7,19 +7,22 @@
 
 Mutants:
   * drop-reject:...  every `reject(...)` call and `raise Error("REJECT: ...")` in
-    src/mojolean is replaced, one at a time, by `pass`;
+    src/mojolean is replaced, one at a time, by `pass`. Each must start its own line; the
+    run fails if the source has a rejection in any other form, so none is missed silently;
   * the hand-written mutants in tests/mutation/mutants.py, which weaken rules that are
     not a single rejection (definitional equality, reduction, universe levels).
 
-Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick
-good/ tests (those the control checks in under --good-max-secs), and is classed as:
+Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
+tests listed in tests/mutation/quick-good.txt, and is classed as:
   * killed:      some bad test is accepted (exit 0): the suite depends on the rule;
-  * breaks-good: some quick good test is no longer accepted: the mutant is caught, but by
-                 the good tests (it rejects or crashes on valid input; not a pure weakening);
+  * breaks-good: some quick good test is rejected or crashes: the mutant is caught, but by
+                 the good tests; no bad test pins the rule (it is not a pure weakening);
   * masked:      every bad test is still refused, and at least one is rejected cleanly with
-                 a different message: the rule is exercised, yet another check backs it up,
+                 a different message: the rule is exercised, but something else still
+                 rejects the test (often another check, sometimes the same rule elsewhere),
                  so no test pins this rule on its own;
-  * crashes:     the only differences from the control are crashes or timeouts on bad tests;
+  * crashes:     the only differences from the control are crashes or timeouts (a timeout
+                 on a good test never counts as caught: it may only be slow);
   * survived:    every bad test gives exactly the control's verdict and message: no bad test
                  reaches the rule at all.
 
@@ -90,12 +93,19 @@ def slug(text: str) -> str:
     return s[:60] or "dynamic"
 
 
+def strip_docs(src: str) -> str:
+    """`src` with triple-quoted strings and whole-line comments blanked out (offsets kept)."""
+    blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))  # noqa: E731
+    src = re.sub(r'"""[\s\S]*?"""', blank, src)
+    return re.sub(r"^[ \t]*#.*$", blank, src, flags=re.M)
+
+
 def discover_rejects(files: dict) -> list:
     """Find every rejection call in `files` ({name: source}); return one mutant per call."""
     out = []
     seen = {}
     for fname in sorted(files):
-        src = files[fname]
+        src = strip_docs(files[fname])
         defs = [(m.start(), m.group(1)) for m in DEF_LINE.finditer(src)]
         for m in REJECT_START.finditer(src):
             func = ""
@@ -106,7 +116,7 @@ def discover_rejects(files: dict) -> list:
                 continue  # the helper itself
             end = call_end(src, m.start())
             rest = src[end:src.find("\n", end) if "\n" in src[end:] else len(src)]
-            if rest.strip():
+            if rest.strip() and not rest.strip().startswith("#"):
                 raise MutantError(f"{fname}: code after a rejection on the same line: {src[m.start():end]}{rest}")
             call = src[m.start("indent") + len(m.group("indent")):end]
             base = f"drop-reject:{fname.removesuffix('.mojo')}:{func}:{slug(first_string(call))}"
@@ -115,6 +125,13 @@ def discover_rejects(files: dict) -> list:
             line = src.count("\n", 0, m.start()) + 1
             out.append(dict(id=mid, file=fname, line=line, why=f"{fname} {func}: removes {' '.join(call.split())[:120]}",
                             span=(m.start("indent") + len(m.group("indent")), end), new="pass"))
+        # every rejection in the file must have been found: count the raw occurrences
+        n_found = sum(1 for m in out if m["file"] == fname)
+        n_raw = len(re.findall(r"(?<![\w.])reject\(", src)) - len(re.findall(r"def reject\(", src))
+        n_raw += len(re.findall(r"""Error\(\s*(?:String\()?["']REJECT""", src)) - (1 if re.search(r"def reject\(", src) else 0)
+        if n_raw != n_found:
+            raise MutantError(f"{fname}: {n_raw} rejections in the source but {n_found} found as mutants; "
+                              "every rejection must start its own line (see selftest.py)")
     return out
 
 
@@ -180,21 +197,30 @@ CAUGHT = ("killed", "breaks-good")
 def run_test(exe: Path, test: Path, timeout: float):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(["bash", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$1"', str(exe), str(test)],
-                           capture_output=True, text=True, timeout=timeout)
-        lines = (p.stdout + p.stderr).strip().splitlines()
-        return p.returncode, lines[-1] if lines else "", time.perf_counter() - t0
+        p = subprocess.run(["bash", "-c", 'ulimit -c 0; ulimit -s unlimited 2>/dev/null; exec "$0" "$1"',
+                            str(exe), str(test)], capture_output=True, text=True, timeout=timeout)
+        return p.returncode, summary_line(p.stdout + p.stderr), time.perf_counter() - t0
     except subprocess.TimeoutExpired:
         return "timeout", "timeout", time.perf_counter() - t0
+
+
+def summary_line(output: str) -> str:
+    """The verdict line, or for a crash the first line that names the error (not a stack frame)."""
+    lines = output.strip().splitlines()
+    for line in lines:
+        if re.search(r"REJECT:|DECLINE:|Error|error:|At:", line) and not re.match(r"\s*#\d+ 0x", line):
+            return line.strip()
+    return lines[-1].strip() if lines else ""
 
 
 def classify(control: dict, bad: dict, good: dict) -> tuple:
     """Status of a mutant from its outcomes ({test: [exit, msg]}) on bad and quick good tests."""
     if any(code == 0 for code, _ in bad.values()):
         return "killed", {}
-    if any(code != 0 for code, _ in good.values()):
+    if any(code not in (0, "timeout") for code, _ in good.values()):
         return "breaks-good", {}
     changed = {n: o for n, o in bad.items() if control[n] != o}
+    changed.update({n: o for n, o in good.items() if o[0] == "timeout"})
     if any(code == 1 for code, _ in changed.values()):
         return "masked", changed
     if changed:
@@ -234,7 +260,7 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
                 code, msg, secs = run_test(exe, path, args.timeout)
                 res[kind][name] = [code, msg]
                 res["secs_by_test"][name] = round(secs, 3)
-                if (code == 0) if kind == "bad" else (code != 0):
+                if (code == 0) if kind == "bad" else (code not in (0, "timeout")):
                     res["killers"].append(name)
                     if stop:
                         break
@@ -247,12 +273,14 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
 
 
 def compare(results: list, expected: dict) -> list:
-    """Problems with `results` against `expected` ({id: {status, reason}})."""
+    """Problems with `results` against `expected` ({id: {status, why}})."""
     problems = []
     by_id = {r["id"]: r for r in results}
     for mid, r in sorted(by_id.items()):
         exp = expected.get(mid)
-        if r["status"] in CAUGHT:
+        if r["status"] == "unbuildable":
+            problems.append(f"{mid}: does not build, so it tests nothing; fix the mutant")
+        elif r["status"] in CAUGHT:
             if exp:
                 problems.append(f"{mid}: now {r['status']} (by {r['killers'][0]}); remove it from expected.json")
         elif exp is None:
@@ -265,11 +293,12 @@ def compare(results: list, expected: dict) -> list:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tests", default=str(ROOT / "tests" / "arena"))
-    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 3),
+                    help="mutants at a time (default 3; each can use up to ~2 GB of memory)")
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per test")
     ap.add_argument("--control-timeout", type=float, default=900.0, help="seconds per test for the control")
-    ap.add_argument("--good-max-secs", type=float, default=2.0,
-                    help="run the good tests the control checks in less than this")
+    ap.add_argument("--quick-good", default=str(HERE / "quick-good.txt"),
+                    help="the good tests every mutant runs, one per line")
     ap.add_argument("--filter", default="", help="only mutants whose id contains this")
     ap.add_argument("--all-killers", action="store_true", help="run every test on caught mutants too")
     ap.add_argument("--list", action="store_true", help="list the mutants and exit")
@@ -305,6 +334,18 @@ def main(argv=None) -> int:
     if not suite["bad"] or not suite["good"]:
         print(f"selftest: FAIL: no bad or no good tests under {args.tests} (run scripts/fetch-tests.sh)")
         return 1
+    try:
+        quick_names = [l.strip() for l in Path(args.quick_good).read_text().splitlines()
+                       if l.strip() and not l.startswith("#")]
+    except OSError as e:
+        print(f"selftest: FAIL: cannot read {args.quick_good}: {e}")
+        return 1
+    good_paths = dict(suite["good"])
+    missing = [n for n in quick_names if n not in good_paths]
+    if missing or not quick_names:
+        print(f"selftest: FAIL: {args.quick_good} names tests not in the suite: {missing[:5]}")
+        return 1
+    quick_good = [(n, good_paths[n]) for n in quick_names]
     mojo = shutil.which("mojo")
     if not mojo:
         print("selftest: FAIL: mojo is not on PATH (source scripts/env.sh)")
@@ -323,8 +364,7 @@ def main(argv=None) -> int:
             print(f"  control: {n} exit={c}")
         print("selftest: FAIL: the unmutated checker must reject every bad test and accept every good test")
         return 1
-    quick_good = [(n, p) for n, p in suite["good"] if control["secs_by_test"][n] < args.good_max_secs]
-    print(f"control: OK; mutants also run the {len(quick_good)} good tests that took under {args.good_max_secs}s")
+    print(f"control: OK; mutants also run the {len(quick_good)} good tests in {args.quick_good}")
 
     print(f"running {len(selected)} mutants, {args.jobs} at a time")
     results = []

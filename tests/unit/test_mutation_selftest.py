@@ -49,6 +49,22 @@ class DiscoverTest(unittest.TestCase):
         out = selftest.apply_mutant({"a.mojo": SRC}, muts[0])["a.mojo"]
         self.assertIn("    if x < 0:\n        pass\n    if x > 9:", out)
 
+    def test_trailing_comment_is_allowed(self):
+        src = 'def g() raises:\n    reject("x")  # why\n'
+        self.assertEqual(len(selftest.discover_rejects({"a.mojo": src})), 1)
+
+    def test_rejection_not_starting_a_line_is_refused_not_missed(self):
+        for line in ('if c: reject("x")', 'else: reject("x")', 'raise Error(String("REJECT: ") + m)',
+                     "raise Error('REJECT: x')", 'x = 1; reject("x")'):
+            with self.subTest(line=line):
+                src = f"def g() raises:\n    {line}\n"
+                with self.assertRaises(selftest.MutantError):
+                    selftest.discover_rejects({"a.mojo": src})
+
+    def test_rejection_mentioned_in_docstring_or_comment_is_ignored(self):
+        src = '"""Errors are raised as `Error("REJECT: ...")`.\n\nreject(x) is the helper."""\n# reject("y")\n'
+        self.assertEqual(selftest.discover_rejects({"a.mojo": src}), [])
+
     def test_code_after_rejection_on_same_line_is_refused(self):
         src = 'def g() raises:\n    reject("x"); return\n'
         with self.assertRaises(selftest.MutantError):
@@ -59,6 +75,15 @@ class DiscoverTest(unittest.TestCase):
         muts = selftest.all_mutants(files)
         self.assertGreater(sum(m["id"].startswith("drop-reject:") for m in muts), 50)
         self.assertEqual(len({m["id"] for m in muts}), len(muts))
+
+
+class SummaryLineTest(unittest.TestCase):
+    def test_crash_keeps_the_error_not_the_stack_frame(self):
+        out = "At: tc.mojo:186:31: Assert Error: index -1 is out of bounds\n#0 0x55d9 foo\n#14 0x55d9 _start (/x/mojolean+0x13a5)\n"
+        self.assertIn("index -1", selftest.summary_line(out))
+
+    def test_verdict_line(self):
+        self.assertEqual(selftest.summary_line("reading\nrejected: f (line 3): REJECT: bad\n"), "rejected: f (line 3): REJECT: bad")
 
 
 class ApplyTest(unittest.TestCase):
@@ -105,6 +130,15 @@ class ClassifyTest(unittest.TestCase):
                 bad = dict(self.CONTROL, **{"bad/a": out})
                 self.assertEqual(selftest.classify(self.CONTROL, bad, {})[0], "crashes")
 
+    def test_good_timeout_is_never_caught(self):
+        status, changed = selftest.classify(self.CONTROL, dict(self.CONTROL), {"good/x": ["timeout", "timeout"]})
+        self.assertEqual(status, "crashes")
+        self.assertIn("good/x", changed)
+
+    def test_good_timeout_with_clean_bad_change_is_masked(self):
+        bad = dict(self.CONTROL, **{"bad/a": [1, "REJECT: other"]})
+        self.assertEqual(selftest.classify(self.CONTROL, bad, {"good/x": ["timeout", "timeout"]})[0], "masked")
+
     def test_identical_outcomes_survive(self):
         self.assertEqual(selftest.classify(self.CONTROL, dict(self.CONTROL), {"good/x": [0, ""]})[0], "survived")
 
@@ -124,14 +158,17 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(selftest.compare([r("a", "breaks-good", ["good/x"])], {}), [])
         self.assertEqual(len(selftest.compare([r("a", "breaks-good", ["good/x"])], {"a": {"status": "masked"}})), 1)
 
+    def test_unbuildable_fails_even_if_listed(self):
+        self.assertEqual(len(selftest.compare([r("a", "unbuildable")], {"a": {"status": "unbuildable"}})), 1)
+
     def test_unexpected_unbuildable_fails(self):
         self.assertEqual(len(selftest.compare([r("a", "unbuildable")], {})), 1)
 
     def test_expected_survivor_passes(self):
-        self.assertEqual(selftest.compare([r("a", "survived")], {"a": {"status": "survived", "reason": "x"}}), [])
+        self.assertEqual(selftest.compare([r("a", "survived")], {"a": {"status": "survived", "why": "x"}}), [])
 
     def test_expected_survivor_now_killed_fails(self):
-        probs = selftest.compare([r("a", "killed", ["t"])], {"a": {"status": "survived", "reason": "x"}})
+        probs = selftest.compare([r("a", "killed", ["t"])], {"a": {"status": "survived", "why": "x"}})
         self.assertEqual(len(probs), 1)
         self.assertIn("remove it", probs[0])
 
