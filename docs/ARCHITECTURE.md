@@ -57,6 +57,21 @@ definition only names the statement, it does not prove it, and the checker only 
 that the statement is a `Prop`. (Proving it would be `theorem t : ∀ (p : Prop), p := …`,
 which has no valid proof.)
 
+The example uses three universes. A universe is a type whose members are types: `Sort n` is
+the universe at level `n`, and each one is a member of the next, `Sort n : Sort (n+1)`:
+
+| Universe | Usual name | Contains, for example |
+| --- | --- | --- |
+| `Sort 0` | `Prop` | propositions: `2 + 2 = 4`, `False`, `∀ (p : Prop), p` |
+| `Sort 1` | `Type` | data types: `Nat`, `List Nat`, and `Prop` itself |
+| `Sort 2` | `Type 1` | `Type`, `Nat → Type` |
+
+No universe contains itself: `Type : Type` would make the logic inconsistent (Girard's
+paradox). `Prop` is impredicative: a `∀` whose body is a proposition is a proposition, even
+when it quantifies over all of `Prop`. Above `Prop` this does not hold: `∀ (α : Type), α`
+is in `Type 1`. In the export, levels are built from zero with `succ`: in
+`002_badDef` below, `{"il":1,"succ":0}` is level 1 and `{"ie":1,"sort":1}` is `Sort 1`.
+
 The export marks the definition's reducibility hints `opaque`; the checker reads them but
 does not use them here. After `scripts/fetch-tests.sh`, the export is in
 `tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
