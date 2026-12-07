@@ -36,7 +36,13 @@ mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
 python3 tests/unit/test_bignat.py build/bignat_cli 3000
 
 echo "== pinned Arena suite"
-read -r URL SHA < <(python3 -c 'import json; d = json.load(open("tests/arena-baseline.json")); print(d["tarball_url"], d["tarball_sha256"])')
+PIN_FIELDS=$(python3 -c '
+import json, sys
+d = json.load(open("tests/arena-baseline.json"))
+if not d.get("tarball_url") or not d.get("tarball_sha256"):
+    sys.exit("tests/arena-baseline.json lacks tarball_url or tarball_sha256")
+print(d["tarball_url"], d["tarball_sha256"])')
+read -r URL SHA <<< "$PIN_FIELDS"
 PIN=build/arena-pinned
 TARBALL=$PIN/lean-arena-tests.tar.gz
 mkdir -p "$PIN"
@@ -63,4 +69,4 @@ python3 tests/run_arena.py --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEO
   --json build/arena-results.json || true
 
 echo "== ratchet"
-python3 tests/check_ratchet.py build/arena-results.json
+python3 tests/check_ratchet.py build/arena-results.json --suite "$PIN/suite"

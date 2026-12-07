@@ -240,5 +240,6 @@
   "good/tutorial/129_quotSoundType.ndjson": "correct",
   "good/tutorial/130_quotLiftReduction.ndjson": "correct",
   "good/tutorial/131_quotIndReduction.ndjson": "correct"
- }
+ },
+ "tests_sha256": "c097054b55776139182d9ad4ffcea4ed3777184bb0416a249524f324592725fd"
 }

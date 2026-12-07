@@ -34,7 +34,7 @@ class RatchetTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.tmp = Path(self.dir.name)
         self.baseline = self.tmp / "baseline.json"
-        self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests": BASE}))
+        self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests_sha256": "x", "tests": BASE}))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -157,12 +157,59 @@ class RatchetTest(unittest.TestCase):
         code, out = self.run_gate(results, "--update")
         self.assertEqual(code, 1, out)
 
-    def test_update_allow_removed_drops_tests_and_says_so(self):
+    def set_pin(self, sha):
+        data = json.loads(self.baseline.read_text())
+        data["tarball_sha256"] = sha
+        self.baseline.write_text(json.dumps(data))
+
+    def test_update_allow_removed_after_pin_change_drops_tests_and_says_so(self):
+        self.set_pin("y")
         results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
         code, out = self.run_gate(results, "--update", "--allow-removed")
         self.assertEqual(code, 0, out)
         self.assertIn("removed from the suite: good/a.ndjson", out)
-        self.assertNotIn("good/a.ndjson", json.loads(self.baseline.read_text())["tests"])
+        data = json.loads(self.baseline.read_text())
+        self.assertNotIn("good/a.ndjson", data["tests"])
+        self.assertEqual(data["tests_sha256"], "y")
+
+    def test_update_allow_removed_on_the_same_suite_is_refused(self):
+        before = self.baseline.read_text()
+        for results in ([r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"],
+                        [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
+                        + [result("good/a2.ndjson", "error")]):
+            code, out = self.run_gate(results, "--update", "--allow-removed")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(self.baseline.read_text(), before)
+
+    def make_suite(self, names):
+        suite = self.tmp / "suite"
+        for n in names:
+            (suite / n).parent.mkdir(parents=True, exist_ok=True)
+            (suite / n).write_text("")
+        return suite
+
+    def test_suite_matching_results_passes(self):
+        suite = self.make_suite(BASE)
+        code, out = self.run_gate(self.same_as_baseline(), "--suite", str(suite))
+        self.assertEqual(code, 0, out)
+
+    def test_suite_with_untested_file_fails(self):
+        suite = self.make_suite(list(BASE) + ["bad/extra.ndjson"])
+        code, out = self.run_gate(self.same_as_baseline(), "--suite", str(suite))
+        self.assertEqual(code, 1, out)
+        self.assertIn("in the suite but not in the results: bad/extra.ndjson", out)
+
+    def test_empty_suite_fails(self):
+        (self.tmp / "empty").mkdir()
+        code, out = self.run_gate(self.same_as_baseline(), "--suite", str(self.tmp / "empty"))
+        self.assertEqual(code, 1, out)
+
+    def test_baseline_without_tests_sha_fails(self):
+        data = json.loads(self.baseline.read_text())
+        del data["tests_sha256"]
+        self.baseline.write_text(json.dumps(data))
+        code, out = self.run_gate(self.same_as_baseline())
+        self.assertEqual(code, 1, out)
 
     def test_update_without_existing_baseline_is_refused(self):
         self.baseline.unlink()
@@ -173,7 +220,7 @@ class RatchetTest(unittest.TestCase):
     def test_baseline_with_unknown_outcome_fails(self):
         for bad in ("Correct", True, None, "wrong", "WRONG-ACCEPT"):
             with self.subTest(bad=bad):
-                self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x",
+                self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests_sha256": "x",
                                                      "tests": dict(BASE, **{"good/b.ndjson": bad})}))
                 code, out = self.run_gate(self.same_as_baseline(**{"good/b.ndjson": "error"}))
                 self.assertEqual(code, 1, out)
@@ -192,7 +239,7 @@ class RatchetTest(unittest.TestCase):
                 self.assertEqual(code, 1, out)
 
     def test_correct_with_inconsistent_exit_or_expected_fails(self):
-        for field, value in (("exit", 1), ("exit", None), ("expected", "bad")):
+        for field, value in (("exit", 1), ("exit", None), ("exit", 0.0), ("exit", False), ("expected", "bad")):
             with self.subTest(field=field, value=value):
                 results = self.same_as_baseline()
                 results[0][field] = value  # good/a.ndjson

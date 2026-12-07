@@ -12,9 +12,11 @@ The run fails when:
   * the results file is missing, empty or malformed.
 
 Tests that became correct are reported; rerun with --update to record them. --update
-refuses to write a baseline from a run with wrong verdicts or regressions, and to drop a
-test the baseline records as correct unless --allow-removed is given (for a new Arena
-suite, after changing the pinned sha256).
+refuses to write a baseline from a run with wrong verdicts or regressions. It drops tests
+only with --allow-removed, and only when the pinned tarball_sha256 differs from tests_sha256,
+the suite the 'tests' map was recorded from (that is, after moving the pin to a new suite).
+
+With --suite DIR, the results must also name exactly the .ndjson files under DIR.
 """
 import argparse
 import json
@@ -43,7 +45,8 @@ def load_results(path: Path) -> dict:
         expected = r["test"].split("/")[0]
         if expected not in ("good", "bad") or r.get("expected") != expected:
             raise ValueError(f"{path}: {r['test']}: 'expected' is {r.get('expected')!r}, the path says {expected!r}")
-        if r["outcome"] == "correct" and r.get("exit") != (0 if expected == "good" else 1):
+        code = r.get("exit")
+        if r["outcome"] == "correct" and (type(code) is not int or code != (0 if expected == "good" else 1)):
             raise ValueError(f"{path}: {r['test']} is marked correct with exit {r.get('exit')!r}")
         out[r["test"]] = r
     return out
@@ -57,7 +60,7 @@ def load_baseline(path: Path) -> dict:
     for name, outcome in tests.items():
         if outcome not in BASELINE_OUTCOMES:
             raise ValueError(f"{path}: {name}: outcome {outcome!r} is not one of {', '.join(BASELINE_OUTCOMES)}")
-    for key in ("tarball_url", "tarball_sha256"):
+    for key in ("tarball_url", "tarball_sha256", "tests_sha256"):
         if not isinstance(data.get(key), str) or not data[key]:
             raise ValueError(f"{path}: missing {key}")
     return data
@@ -87,7 +90,8 @@ def main(argv=None) -> int:
     ap.add_argument("--baseline", default=str(DEFAULT_BASELINE))
     ap.add_argument("--update", action="store_true", help="write the baseline from these results")
     ap.add_argument("--allow-removed", action="store_true",
-                    help="with --update: allow dropping tests that are no longer in the suite")
+                    help="with --update, after moving the pin to a new suite: drop tests it no longer has")
+    ap.add_argument("--suite", help="extracted suite directory; the results must cover exactly its tests")
     args = ap.parse_args(argv)
 
     try:
@@ -95,6 +99,17 @@ def main(argv=None) -> int:
     except (OSError, ValueError) as e:
         print(f"ratchet: FAIL: cannot read results: {e}")
         return 1
+
+    if args.suite:
+        on_disk = {str(p.relative_to(args.suite)) for p in Path(args.suite).rglob("*.ndjson")}
+        on_disk = {n for n in on_disk if n.split("/")[0] in ("good", "bad")}
+        if not on_disk or on_disk != set(results):
+            for n in sorted(on_disk - set(results)):
+                print(f"  in the suite but not in the results: {n}")
+            for n in sorted(set(results) - on_disk):
+                print(f"  in the results but not in the suite: {n}")
+            print(f"ratchet: FAIL: the results do not cover exactly the tests in {args.suite}")
+            return 1
 
     baseline_path = Path(args.baseline)
     if args.update:
@@ -110,6 +125,10 @@ def main(argv=None) -> int:
         removed_correct = [n for n in removed if old["tests"][n] == "correct"]
         for n in removed:
             print(f"  removed from the suite: {n} (baseline: {old['tests'][n]})")
+        new_suite = old["tarball_sha256"] != old["tests_sha256"]
+        if removed_correct and args.allow_removed and not new_suite:
+            print("ratchet: --allow-removed only applies after tarball_sha256 is moved to a new suite")
+            args.allow_removed = False
         if wrong or regressed or (removed_correct and not args.allow_removed):
             for n in sorted(wrong):
                 print(f"  wrong verdict: {n}")
@@ -121,6 +140,7 @@ def main(argv=None) -> int:
             print("ratchet: refusing to update the baseline")
             return 1
         new = dict(old)
+        new["tests_sha256"] = old["tarball_sha256"]
         new["tests"] = {n: results[n]["outcome"] for n in sorted(results)}
         baseline_path.write_text(json.dumps(new, indent=1, sort_keys=True) + "\n")
         print(f"ratchet: wrote {baseline_path} ({_summary(new['tests'])})")
