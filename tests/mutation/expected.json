@@ -1,4 +1,8 @@
 {
+ "check-uses-infer-only-cache": {
+  "status": "masked",
+  "why": "checking reuses results computed without checking"
+ },
  "defeq-binder-skip-domains": {
   "status": "survived",
   "why": "lambdas/pis are compared without comparing binder domains"
