@@ -88,8 +88,13 @@ bignum test, and the small Arena suite from the tarball pinned by sha256 in
 The run fails on any wrong verdict, on any test the baseline records as correct that is no
 longer correct (timeouts included), and on any change to the set of tests. When a test becomes
 correct, or the Arena publishes a new suite (new sha256), record it with
-`python3 tests/check_ratchet.py build/arena-results.json --update` (add `--allow-removed` when
-a new suite drops tests). That refuses to write a baseline with wrong verdicts or regressions.
+
+```sh
+python3 tests/check_ratchet.py build/arena-results.json --suite build/arena-pinned/suite --update
+```
+
+adding `--allow-removed` when a new suite drops tests. `--update` refuses to write a baseline
+with wrong verdicts or regressions.
 
 ## Benchmark
 

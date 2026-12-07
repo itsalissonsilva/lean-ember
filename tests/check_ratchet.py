@@ -113,6 +113,9 @@ def main(argv=None) -> int:
 
     baseline_path = Path(args.baseline)
     if args.update:
+        if not args.suite:
+            print("ratchet: --update needs --suite DIR (the extracted suite the results came from)")
+            return 1
         try:
             old = load_baseline(baseline_path)
         except (OSError, ValueError) as e:

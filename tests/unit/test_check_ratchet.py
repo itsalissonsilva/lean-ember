@@ -43,6 +43,8 @@ class RatchetTest(unittest.TestCase):
         path = self.tmp / "results.json"
         path.write_text(raw if raw is not None else json.dumps(results))
         out = io.StringIO()
+        if "--update" in extra and "--suite" not in extra and isinstance(results, list):
+            extra = (*extra, "--suite", str(self.make_suite([r["test"] for r in results if isinstance(r, dict)])))
         with contextlib.redirect_stdout(out):
             code = check_ratchet.main([str(path), "--baseline", str(self.baseline), *extra])
         return code, out.getvalue()
@@ -182,7 +184,7 @@ class RatchetTest(unittest.TestCase):
             self.assertEqual(self.baseline.read_text(), before)
 
     def make_suite(self, names):
-        suite = self.tmp / "suite"
+        suite = self.tmp / f"suite{len(list(self.tmp.glob('suite*')))}"
         for n in names:
             (suite / n).parent.mkdir(parents=True, exist_ok=True)
             (suite / n).write_text("")
@@ -253,6 +255,16 @@ class RatchetTest(unittest.TestCase):
         code, out = self.run_gate(results)
         self.assertEqual(code, 1, out)
         self.assertIn("regression: good/b.ndjson", out)
+
+    def test_update_without_suite_is_refused(self):
+        before = self.baseline.read_text()
+        path = self.tmp / "results.json"
+        path.write_text(json.dumps(self.same_as_baseline(**{"bad/d.ndjson": "correct"})))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check_ratchet.main([str(path), "--baseline", str(self.baseline), "--update"])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertEqual(self.baseline.read_text(), before)
 
     def test_update_refuses_malformed_existing_baseline(self):
         self.baseline.write_text("{")
