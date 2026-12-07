@@ -52,9 +52,8 @@ The Arena test `good/tutorial/004_dependentType` contains one definition:
 def dependentType : Prop := ∀ (p : Prop), p
 ```
 
-The Arena writes its tutorial exports directly rather than compiling them from Lean source.
-This one marks the definition's reducibility hints `opaque`; the checker reads them but does
-not use them here. After `scripts/fetch-tests.sh`, the export is in
+The export marks the definition's reducibility hints `opaque`; the checker reads them but
+does not use them here. After `scripts/fetch-tests.sh`, the export is in
 `tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
 followed by what it means:
 
@@ -102,7 +101,7 @@ follows.
    use. `main.mojo` prints `accepted 1 declarations …` and exits with 0.
 
 `bad/tutorial/002_badDef` declares `def badDef : Prop := Type`, which Lean's elaborator
-would refuse; the Arena writes the declaration directly. Its `il` 1 is `succ 0`, so
+would refuse, but the export format can still express it. Its `il` 1 is `succ 0`, so
 `sort 1` is `Type`. The value has type `Sort 2`, which is not definitionally equal to
 `Sort 0`, so `check_value` rejects:
 
