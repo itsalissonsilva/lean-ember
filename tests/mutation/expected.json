@@ -3,14 +3,6 @@
   "status": "masked",
   "why": "checking reuses results computed without checking"
  },
- "defeq-binder-skip-domains": {
-  "status": "survived",
-  "why": "lambdas/pis are compared without comparing binder domains"
- },
- "defeq-const-ignore-levels": {
-  "status": "survived",
-  "why": "constants with the same name are equal at any universe levels"
- },
  "drop-reject:inductive:_add_inductive_core:constructor-does-not-match-inductive-datatype-parameters": {
   "status": "masked",
   "why": "inductive.mojo _add_inductive_core: removes reject(\"constructor does not match inductive datatype parameters\")"
@@ -277,15 +269,11 @@
  },
  "eta-skip-type": {
   "status": "survived",
-  "why": "function eta without checking that the other side is a function"
+  "why": "function eta without checking that the other side is a function. Believed unobservable: a lambda is only compared with a term of the same (Pi) type, never with a type, so the other side is always a function; the check is defence in depth, as in the official kernel"
  },
  "eta-struct-skip-type": {
   "status": "masked",
   "why": "structure eta without checking that both sides have the same type"
- },
- "eta-struct-whnf-in-prop": {
-  "status": "survived",
-  "why": "structure eta expansion in whnf for structures in Prop"
  },
  "lambda-domain-unchecked": {
   "status": "masked",
@@ -295,13 +283,9 @@
   "status": "masked",
   "why": "every universe level is >= every other"
  },
- "nat-mod-is-div": {
-  "status": "survived",
-  "why": "Nat.mod literal reduction computes division"
- },
  "proof-irrel-skip-type-compare": {
   "status": "survived",
-  "why": "two proofs are equal even when they prove different propositions"
+  "why": "two proofs are equal even when they prove different propositions. Believed unobservable: is_def_eq is only called on two types, or on two terms of the same type, and a type is never a proof; the type comparison is defence in depth, as in the official kernel"
  },
  "unit-like-skip-type": {
   "status": "masked",

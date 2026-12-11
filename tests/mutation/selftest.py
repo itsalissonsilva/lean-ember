@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mutation selftest: weaken one kernel rule at a time and check that a bad Arena test notices.
 
-    python3 tests/mutation/selftest.py [--tests tests/arena] [--jobs N] [--timeout SECONDS]
+    python3 tests/mutation/selftest.py [--tests tests/arena] [--extra-tests tests/extra]
+                                       [--jobs N] [--timeout SECONDS]
                                        [--filter SUBSTRING] [--all-killers] [--list]
                                        [--json build/mutation-report.json]
 
@@ -13,7 +14,9 @@ Mutants:
     not a single rejection (definitional equality, reduction, universe levels).
 
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
-tests listed in tests/mutation/quick-good.txt, and is classed as:
+tests listed in tests/mutation/quick-good.txt, and is classed as below. The tests in
+tests/extra (written for rules no Arena bad test reaches; see tests/extra/gen.py) join the
+suite as extra/bad/... and extra/good/...; their good tests are always among the quick ones.
   * killed:      some bad test is accepted (exit 0): the suite depends on the rule;
   * breaks-good: some quick good test is rejected or crashes: the mutant is caught, but by
                  the good tests; no bad test pins the rule (it is not a pure weakening);
@@ -294,6 +297,8 @@ def compare(results: list, expected: dict) -> list:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tests", default=str(ROOT / "tests" / "arena"))
+    ap.add_argument("--extra-tests", default=str(ROOT / "tests" / "extra"),
+                    help="more good/ and bad/ tests, named extra/...; skipped if the directory is missing")
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 3),
                     help="mutants at a time (default 3; each can use up to ~2 GB of memory)")
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per test")
@@ -335,6 +340,10 @@ def main(argv=None) -> int:
     if not suite["bad"] or not suite["good"]:
         print(f"selftest: FAIL: no bad or no good tests under {args.tests} (run scripts/fetch-tests.sh)")
         return 1
+    extra = {kind: sorted((f"extra/{kind}/{p.relative_to(Path(args.extra_tests, kind))}", p)
+                          for p in Path(args.extra_tests, kind).rglob("*.ndjson")) for kind in ("bad", "good")}
+    for kind in ("bad", "good"):
+        suite[kind] += extra[kind]
     try:
         quick_names = [l.strip() for l in Path(args.quick_good).read_text().splitlines()
                        if l.strip() and not l.startswith("#")]
@@ -349,7 +358,7 @@ def main(argv=None) -> int:
     if missing:
         print(f"selftest: FAIL: {args.quick_good} names tests not in the suite: {missing[:5]}")
         return 1
-    quick_good = [(n, good_paths[n]) for n in quick_names]
+    quick_good = [(n, good_paths[n]) for n in quick_names] + extra["good"]
     mojo = shutil.which("mojo")
     if not mojo:
         print("selftest: FAIL: mojo is not on PATH (source scripts/env.sh)")

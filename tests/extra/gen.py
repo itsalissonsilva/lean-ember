@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Generate the extra Arena-style tests in tests/extra/{good,bad}/.
+
+    python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson
+
+Each bad test targets a kernel rule that no Arena bad test exercised (see
+tests/mutation/expected.json), and has a good twin that differs only in the point under test,
+so a rejection of the bad test can only come from that rule. Tests that need Nat, Eq or And
+take the dependency closure of those declarations from the Arena's init-prelude export.
+
+Every test here must be rejected (bad) or accepted (good) by the official kernel too:
+    leanchecker --from-export FILE
+"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+META = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"},
+                 "format": {"version": "3.1.0"},
+                 "lean": {"githash": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9", "version": "4.36.0"}}}
+
+
+class Export:
+    """Writes an export with dense, hash-consed name, level and expression tables."""
+
+    def __init__(self):
+        self.rows = [META]
+        self.names = {(): 0}
+        self.levels = {("zero",): 0}
+        self.exprs = {}
+
+    def name(self, *parts):
+        """Name id for a dotted name given as components, e.g. name("Nat", "mod")."""
+        key = ()
+        for p in parts:
+            parent = self.names[key]
+            key = key + (p,)
+            if key not in self.names:
+                self.names[key] = len(self.names)
+                rec = {"in": self.names[key]}
+                if isinstance(p, int):
+                    rec["num"] = {"pre": parent, "i": p}
+                else:
+                    rec["str"] = {"pre": parent, "str": p}
+                self.rows.append(rec)
+        return self.names[key]
+
+    def _level(self, key, body):
+        if key not in self.levels:
+            self.levels[key] = len(self.levels)
+            self.rows.append({"il": self.levels[key], **body})
+        return self.levels[key]
+
+    def lsucc(self, l):
+        return self._level(("succ", l), {"succ": l})
+
+    def lnum(self, n):
+        l = 0
+        for _ in range(n):
+            l = self.lsucc(l)
+        return l
+
+    def lparam(self, name):
+        return self._level(("param", name), {"param": name})
+
+    def _expr(self, key, body):
+        if key not in self.exprs:
+            self.exprs[key] = len(self.exprs)
+            self.rows.append({"ie": self.exprs[key], **body})
+        return self.exprs[key]
+
+    def sort(self, l):
+        return self._expr(("sort", l), {"sort": l})
+
+    def bvar(self, i):
+        return self._expr(("bvar", i), {"bvar": i})
+
+    def const(self, name, *us):
+        return self._expr(("const", name, us), {"const": {"name": name, "us": list(us)}})
+
+    def app(self, f, *args):
+        for a in args:
+            f = self._expr(("app", f, a), {"app": {"fn": f, "arg": a}})
+        return f
+
+    def pi(self, binder, dom, body, info="default"):
+        return self._expr(("forallE", binder, dom, body, info),
+                          {"forallE": {"binderInfo": info, "body": body, "name": binder, "type": dom}})
+
+    def lam(self, binder, dom, body, info="default"):
+        return self._expr(("lam", binder, dom, body, info),
+                          {"lam": {"binderInfo": info, "body": body, "name": binder, "type": dom}})
+
+    def nat(self, n):
+        return self._expr(("natVal", n), {"natVal": str(n)})
+
+    def axiom(self, name, type_, lps=()):
+        self.rows.append({"axiom": {"isUnsafe": False, "levelParams": list(lps), "name": name, "type": type_}})
+
+    def defn(self, name, type_, value, lps=()):
+        self.rows.append({"def": {"all": [name], "hints": "opaque", "levelParams": list(lps), "name": name,
+                                  "safety": "safe", "type": type_, "value": value}})
+
+    def thm(self, name, type_, value, lps=()):
+        self.rows.append({"thm": {"all": [name], "levelParams": list(lps), "name": name, "type": type_,
+                                  "value": value}})
+
+    def write(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as out:
+            for r in self.rows:
+                out.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    # -- importing declarations from another export ------------------------------------
+
+    def import_closure(self, path, roots):
+        """Copy the declarations named in roots, and everything they depend on, from an export."""
+        src = Prelude(path)
+        for rec in src.closure(roots):
+            self.rows.append(src.remap_decl(rec, self))
+
+
+class Prelude:
+    """An export read into tables, to extract a dependency closure from it."""
+
+    DECL_KINDS = ("axiom", "def", "thm", "opaque", "quot", "inductive")
+
+    def __init__(self, path):
+        self.names = {0: ()}
+        self.levels = {0: None}
+        self.exprs = {}
+        self.decls = []
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                r = json.loads(line)
+                if "in" in r:
+                    node = r.get("str") or r.get("num")
+                    self.names[r["in"]] = self.names[node["pre"]] + (node.get("str", node.get("i")),)
+                elif "il" in r:
+                    self.levels[r["il"]] = r
+                elif "ie" in r:
+                    self.exprs[r["ie"]] = r
+                elif any(k in r for k in self.DECL_KINDS):
+                    self.decls.append(r)
+        self.by_name = {}
+        for r in self.decls:
+            for n in self._declared(r):
+                self.by_name[self.names[n]] = r
+
+    @staticmethod
+    def _declared(r):
+        if "inductive" in r:
+            d = r["inductive"]
+            return [t["name"] for t in d["types"]] + [c["name"] for c in d["ctors"]] + [x["name"] for x in d["recs"]]
+        (kind, body), = r.items()
+        return [body["name"]]
+
+    def _decl_exprs(self, r):
+        if "inductive" in r:
+            d = r["inductive"]
+            out = [t["type"] for t in d["types"]] + [c["type"] for c in d["ctors"]]
+            for x in d["recs"]:
+                out.append(x["type"])
+                out += [rule["rhs"] for rule in x["rules"]]
+            return out
+        (kind, body), = r.items()
+        return [body[k] for k in ("type", "value") if k in body]
+
+    def _consts(self, e, seen, out):
+        stack = [e]
+        while stack:
+            i = stack.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            r = self.exprs[i]
+            if "const" in r:
+                out.add(self.names[r["const"]["name"]])
+            for k in ("app", "lam", "forallE", "letE", "proj", "mdata"):
+                if k in r:
+                    b = r[k]
+                    for f in ("fn", "arg", "type", "body", "value", "struct", "expr"):
+                        if f in b:
+                            stack.append(b[f])
+
+    def closure(self, roots):
+        """The declarations of roots and their dependencies, in export order."""
+        want, todo, seen_e = set(), [tuple(r) for r in roots], set()
+        while todo:
+            n = todo.pop()
+            r = self.by_name[n]
+            if id(r) in want:
+                continue
+            want.add(id(r))
+            used = set()
+            for e in self._decl_exprs(r):
+                self._consts(e, seen_e, used)
+            if "inductive" in r:
+                used |= {self.names[n] for n in self._declared(r)}
+            if "quot" in r:
+                used.add(("Eq",))
+            todo += [u for u in used if u in self.by_name]
+            seen_e = set()  # constants are what matters; recount per declaration
+        return [r for r in self.decls if id(r) in want]
+
+    def remap_decl(self, r, out):
+        """r with every name, level and expression index re-made in the Export `out`."""
+        def name(n):
+            return out.name(*self.names[n])
+
+        def level(l):
+            if l == 0:
+                return 0
+            rec = self.levels[l]
+            if "succ" in rec:
+                return out.lsucc(level(rec["succ"]))
+            if "param" in rec:
+                return out.lparam(name(rec["param"]))
+            kind = "max" if "max" in rec else "imax"
+            a, b = (level(x) for x in rec[kind])
+            return out._level((kind, a, b), {kind: [a, b]})
+
+        memo = {}
+
+        def expr(e):
+            if e in memo:
+                return memo[e]
+            r = self.exprs[e]
+            if "bvar" in r:
+                v = out.bvar(r["bvar"])
+            elif "sort" in r:
+                v = out.sort(level(r["sort"]))
+            elif "const" in r:
+                v = out.const(name(r["const"]["name"]), *(level(u) for u in r["const"]["us"]))
+            elif "app" in r:
+                v = out.app(expr(r["app"]["fn"]), expr(r["app"]["arg"]))
+            elif "lam" in r or "forallE" in r:
+                k = "lam" if "lam" in r else "forallE"
+                b = r[k]
+                v = (out.lam if k == "lam" else out.pi)(name(b["name"]), expr(b["type"]), expr(b["body"]),
+                                                         b["binderInfo"])
+            elif "letE" in r:
+                b = r["letE"]
+                args = (name(b["name"]), expr(b["type"]), expr(b["value"]), expr(b["body"]), b["nondep"])
+                v = out._expr(("letE",) + args, {"letE": {"name": args[0], "type": args[1], "value": args[2],
+                                                          "body": args[3], "nondep": args[4]}})
+            elif "proj" in r:
+                b = r["proj"]
+                args = (name(b["typeName"]), b["idx"], expr(b["struct"]))
+                v = out._expr(("proj",) + args, {"proj": {"typeName": args[0], "idx": args[1], "struct": args[2]}})
+            elif "natVal" in r:
+                v = out.nat(int(r["natVal"]))
+            elif "strVal" in r:
+                v = out._expr(("strVal", r["strVal"]), {"strVal": r["strVal"]})
+            elif "mdata" in r:
+                v = expr(r["mdata"]["expr"])
+            else:
+                raise ValueError(f"unknown expression record {r}")
+            memo[e] = v
+            return v
+
+        def fix(d, names=(), name_lists=(), exprs=()):
+            d = dict(d)
+            for k in names:
+                if k in d:
+                    d[k] = name(d[k])
+            for k in name_lists:
+                if k in d:
+                    d[k] = [name(x) for x in d[k]]
+            for k in exprs:
+                if k in d:
+                    d[k] = expr(d[k])
+            return d
+
+        if "inductive" in r:
+            d = r["inductive"]
+            types = [fix(t, ("name",), ("levelParams", "ctors", "all"), ("type",)) for t in d["types"]]
+            ctors = [fix(c, ("name", "induct"), ("levelParams",), ("type",)) for c in d["ctors"]]
+            recs = []
+            for x in d["recs"]:
+                x2 = fix(x, ("name",), ("levelParams", "all"), ("type",))
+                x2["rules"] = [fix(rule, ("ctor",), (), ("rhs",)) for rule in x["rules"]]
+                recs.append(x2)
+            return {"inductive": {"ctors": ctors, "recs": recs, "types": types}}
+        (kind, body), = r.items()
+        return {kind: fix(body, ("name",), ("levelParams", "all"), ("type", "value"))}
+
+
+# -- the tests ---------------------------------------------------------------------------
+
+def binder_domains(bad):
+    """Pi types are compared with their binder domains: `fun (x : B) => c` is not an `A → C`.
+    The codomain is the same on both sides, so only the domain can tell them apart."""
+    x = Export()
+    A, B, C, c = x.name("A"), x.name("B"), x.name("C"), x.name("c")
+    n, xn = x.name("bad" if bad else "good"), x.name("x")
+    ty = x.sort(x.lnum(1))
+    for t in (A, B, C):
+        x.axiom(t, ty)
+    x.axiom(c, x.const(C))
+    x.defn(n, x.pi(xn, x.const(A), x.const(C)), x.lam(xn, x.const(B if bad else A), x.const(c)))
+    return x
+
+
+def const_levels(bad):
+    """Constants are compared with their universe levels: `C.{0}` is not `C.{1}`."""
+    x = Export()
+    C, c, u, n = x.name("C"), x.name("c"), x.name("u"), x.name("bad" if bad else "good")
+    x.axiom(C, x.sort(x.lnum(1)), [u])
+    x.axiom(c, x.const(C, 0))
+    x.defn(n, x.const(C, x.lnum(1) if bad else 0), x.const(c))
+    return x
+
+
+def nat_mod(bad, prelude):
+    """Nat.mod on literals computes the remainder: `7 % 2` is 1, so `7 % 2 = 3` has no `rfl` proof."""
+    x = Export()
+    x.import_closure(prelude, [("Nat", "mod"), ("Eq",)])
+    one = x.lnum(1)
+    nat = x.const(x.name("Nat"))
+    lhs = x.app(x.const(x.name("Nat", "mod")), x.nat(7), x.nat(2))
+    rhs = x.nat(3 if bad else 1)
+    stmt = x.app(x.const(x.name("Eq"), one), nat, lhs, rhs)
+    proof = x.app(x.const(x.name("Eq", "refl"), one), nat, rhs)
+    x.thm(x.name("bad" if bad else "good"), stmt, proof)
+    return x
+
+
+def prop_structure_eta(bad, prelude):
+    """A recursor on a structure in Prop does not reduce on an opaque major premise: with
+    `h : And p q` an axiom, `And.rec (motive := fun _ => Type) (fun _ _ => A) h` is stuck, not `A`.
+    The good twin applies it to `And.intro hp hq`, where iota reduction gives `A`."""
+    x = Export()
+    x.import_closure(prelude, [("And",)])
+    prop, type_ = x.sort(0), x.sort(x.lnum(1))
+    p, q, A, a = x.name("p"), x.name("q"), x.name("A"), x.name("a")
+    hp, hq, h = x.name("hp"), x.name("hq"), x.name("h")
+    for n in (p, q):
+        x.axiom(n, prop)
+    x.axiom(A, type_)
+    x.axiom(a, x.const(A))
+    P, Q = x.const(p), x.const(q)
+    and_pq = x.app(x.const(x.name("And")), P, Q)
+    if bad:
+        x.axiom(h, and_pq)
+        major = x.const(h)
+    else:
+        x.axiom(hp, P)
+        x.axiom(hq, Q)
+        major = x.app(x.const(x.name("And", "intro")), P, Q, x.const(hp), x.const(hq))
+    t, l, r = x.name("t"), x.name("left"), x.name("right")
+    motive = x.lam(t, and_pq, type_)
+    minor = x.lam(l, P, x.lam(r, Q, x.const(A)))
+    stuck = x.app(x.const(x.name("And", "rec"), x.lnum(2)), P, Q, motive, minor, major)
+    x.defn(x.name("bad" if bad else "good"), stuck, x.const(a))
+    return x
+
+
+TESTS = {
+    "binder-domains": lambda bad, prelude: binder_domains(bad),
+    "const-levels": lambda bad, prelude: const_levels(bad),
+    "nat-mod-literal": nat_mod,
+    "prop-structure-eta": prop_structure_eta,
+}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    prelude = Path(sys.argv[1])
+    for name, make in TESTS.items():
+        for bad in (False, True):
+            path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            make(bad, prelude).write(path)
+            print(f"wrote {path.relative_to(HERE)}")
+
+
+if __name__ == "__main__":
+    main()

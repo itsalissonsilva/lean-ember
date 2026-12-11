@@ -11,3 +11,4 @@ python3 tests/unit/test_bignat.py build/bignat_cli 3000
 python3 tests/unit/test_nat_primitives.py build/mojolean tests/arena/good/init-prelude.ndjson
 mkdir -p results
 python3 tests/run_arena.py --json results/arena-small.json "$@"
+python3 tests/run_arena.py --tests tests/extra

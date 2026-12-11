@@ -81,6 +81,11 @@ scripts/test.sh           # bignum differential tests + every Arena test, scored
 `tests/run_arena.py` prints a table per test group (correct / wrong / declined / error) and
 lists every non-correct test. Its exit status is non-zero if any bad test is accepted.
 
+`tests/extra/` holds a few more tests in the same layout, for kernel rules that no Arena bad
+test exercises (found by the mutation selftest below). Each bad test has a good twin that
+differs only in the point under test, and every test gives the same verdict with the official
+`leanchecker --from-export`. `tests/extra/gen.py` regenerates them.
+
 ### Mutation selftest
 
 ```sh
