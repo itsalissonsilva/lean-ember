@@ -3,7 +3,6 @@ Used by tests/unit/test_bignat.py to compare against Python integers."""
 
 from std.sys import argv
 from mojolean.bignat import (
-    BigNat,
     nat_add,
     nat_sub,
     nat_mul,
