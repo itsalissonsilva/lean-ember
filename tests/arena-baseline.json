@@ -1,5 +1,5 @@
 {
- "tarball_sha256": "c097054b55776139182d9ad4ffcea4ed3777184bb0416a249524f324592725fd",
+ "suite_sha256": "b6f7e70bb287b19eb69cb8ae4a8e1aaaf98f3afa741e0acfae03047948dbfe9e",
  "tarball_url": "https://arena.lean-lang.org/lean-arena-tests.tar.gz",
  "tests": {
   "bad/bugs/closure-level-subst.ndjson": "correct",
@@ -241,5 +241,5 @@
   "good/tutorial/130_quotLiftReduction.ndjson": "correct",
   "good/tutorial/131_quotIndReduction.ndjson": "correct"
  },
- "tests_sha256": "c097054b55776139182d9ad4ffcea4ed3777184bb0416a249524f324592725fd"
+ "tests_sha256": "b6f7e70bb287b19eb69cb8ae4a8e1aaaf98f3afa741e0acfae03047948dbfe9e"
 }

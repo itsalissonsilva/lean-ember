@@ -23,9 +23,9 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
 
-      - name: Pinned Arena tarball checksum
+      - name: Pinned Arena suite hash
         id: pin
-        run: echo "sha=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["tarball_sha256"])')" >> "$GITHUB_OUTPUT"
+        run: echo "sha=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["suite_sha256"])')" >> "$GITHUB_OUTPUT"
 
       - name: Cache the Mojo toolchain
         uses: actions/cache@v6

@@ -34,7 +34,7 @@ class RatchetTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.tmp = Path(self.dir.name)
         self.baseline = self.tmp / "baseline.json"
-        self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests_sha256": "x", "tests": BASE}))
+        self.baseline.write_text(json.dumps({"tarball_url": "u", "suite_sha256": "x", "tests_sha256": "x", "tests": BASE}))
 
     def tearDown(self):
         self.dir.cleanup()
@@ -45,6 +45,7 @@ class RatchetTest(unittest.TestCase):
         out = io.StringIO()
         if "--update" in extra and "--suite" not in extra and isinstance(results, list):
             extra = (*extra, "--suite", str(self.make_suite([r["test"] for r in results if isinstance(r, dict)])))
+        self.before_run = self.baseline.read_text() if self.baseline.exists() else None
         with contextlib.redirect_stdout(out):
             code = check_ratchet.main([str(path), "--baseline", str(self.baseline), *extra])
         return code, out.getvalue()
@@ -130,28 +131,26 @@ class RatchetTest(unittest.TestCase):
         code, out = self.run_gate(self.same_as_baseline(**{"bad/d.ndjson": "correct"}), "--update")
         self.assertEqual(code, 0, out)
         data = json.loads(self.baseline.read_text())
-        self.assertEqual(data["tarball_sha256"], "x")
+        self.assertEqual(data["tarball_url"], "u")
+        self.assertEqual(data["tests_sha256"], data["suite_sha256"])
         self.assertEqual(data["tests"]["bad/d.ndjson"], "correct")
 
     def test_update_refuses_wrong_verdicts(self):
-        before = self.baseline.read_text()
         code, out = self.run_gate(self.same_as_baseline(**{"bad/c.ndjson": "WRONG-ACCEPT"}), "--update")
         self.assertEqual(code, 1, out)
-        self.assertEqual(self.baseline.read_text(), before)
+        self.assertEqual(self.baseline.read_text(), self.before_run)
 
     def test_update_refuses_regressions(self):
-        before = self.baseline.read_text()
         code, out = self.run_gate(self.same_as_baseline(**{"good/a.ndjson": "error"}), "--update")
         self.assertEqual(code, 1, out)
-        self.assertEqual(self.baseline.read_text(), before)
+        self.assertEqual(self.baseline.read_text(), self.before_run)
 
     def test_update_refuses_to_drop_correct_tests(self):
-        before = self.baseline.read_text()
         results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
         code, out = self.run_gate(results, "--update")
         self.assertEqual(code, 1, out)
         self.assertIn("removed from the suite: good/a.ndjson", out)
-        self.assertEqual(self.baseline.read_text(), before)
+        self.assertEqual(self.baseline.read_text(), self.before_run)
 
     def test_update_refuses_renamed_regression(self):
         results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
@@ -161,7 +160,7 @@ class RatchetTest(unittest.TestCase):
 
     def set_pin(self, sha):
         data = json.loads(self.baseline.read_text())
-        data["tarball_sha256"] = sha
+        data["suite_sha256"] = sha
         self.baseline.write_text(json.dumps(data))
 
     def test_update_allow_removed_after_pin_change_drops_tests_and_says_so(self):
@@ -172,23 +171,78 @@ class RatchetTest(unittest.TestCase):
         self.assertIn("removed from the suite: good/a.ndjson", out)
         data = json.loads(self.baseline.read_text())
         self.assertNotIn("good/a.ndjson", data["tests"])
-        self.assertEqual(data["tests_sha256"], "y")
+        self.assertNotEqual(data["tests_sha256"], "x")
+        self.assertEqual(data["tests_sha256"], data["suite_sha256"])
 
     def test_update_allow_removed_on_the_same_suite_is_refused(self):
-        before = self.baseline.read_text()
         for results in ([r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"],
                         [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
                         + [result("good/a2.ndjson", "error")]):
             code, out = self.run_gate(results, "--update", "--allow-removed")
             self.assertEqual(code, 1, out)
-            self.assertEqual(self.baseline.read_text(), before)
+            self.assertEqual(self.baseline.read_text(), self.before_run)
 
-    def make_suite(self, names):
+    def make_suite(self, names, pin=True):
+        """Write a suite; with pin, point the baseline's suite_sha256 at it. If the baseline's tests
+        were recorded from its pinned suite, tests_sha256 follows, so the suite stays 'the same'."""
         suite = self.tmp / f"suite{len(list(self.tmp.glob('suite*')))}"
+        suite.mkdir()
         for n in names:
             (suite / n).parent.mkdir(parents=True, exist_ok=True)
-            (suite / n).write_text("")
+            (suite / n).write_text(n)
+        if pin and self.baseline.exists():
+            try:
+                data = json.loads(self.baseline.read_text())
+            except ValueError:
+                data = None  # a test of a malformed baseline: leave it as it is
+            if isinstance(data, dict):
+                sha = check_ratchet.suite_sha256(suite)
+                if data.get("suite_sha256") == data.get("tests_sha256"):
+                    data["tests_sha256"] = sha
+                data["suite_sha256"] = sha
+                self.baseline.write_text(json.dumps(data))
         return suite
+
+    def verify(self, suite):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check_ratchet.main(["--verify-suite", str(suite), "--baseline", str(self.baseline)])
+        return code, out.getvalue()
+
+    def test_suite_not_matching_the_pin_fails(self):
+        suite = self.make_suite(BASE)
+        (suite / "good/a.ndjson").write_text("changed")
+        code, out = self.run_gate(self.same_as_baseline(), "--suite", str(suite))
+        self.assertEqual(code, 1, out)
+        self.assertIn("pins", out)
+        code, out = self.verify(suite)
+        self.assertEqual(code, 1, out)
+
+    def test_verify_suite_passes_on_the_pinned_suite(self):
+        code, out = self.verify(self.make_suite(BASE))
+        self.assertEqual(code, 0, out)
+        self.assertIn("4 tests", out)
+
+    def test_verify_suite_refuses_extra_arguments(self):
+        suite = self.make_suite(BASE)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check_ratchet.main([str(self.tmp / "r.json"), "--verify-suite", str(suite),
+                                       "--baseline", str(self.baseline)])
+        self.assertEqual(code, 1, out.getvalue())
+
+    def test_suite_hash_depends_on_tests_only(self):
+        a = self.make_suite(BASE, pin=False)
+        b = self.make_suite(reversed(list(BASE)), pin=False)  # other creation order
+        (b / "README").write_text("not a test")
+        (b / "other").mkdir()
+        (b / "other/x.ndjson").write_text("outside good/ and bad/")
+        self.assertEqual(check_ratchet.suite_sha256(a), check_ratchet.suite_sha256(b))
+        (b / "good/a.ndjson").write_text("changed")
+        self.assertNotEqual(check_ratchet.suite_sha256(a), check_ratchet.suite_sha256(b))
+        (b / "good/a.ndjson").write_text("good/a.ndjson")
+        (b / "good/a.ndjson").rename(b / "good/z.ndjson")
+        self.assertNotEqual(check_ratchet.suite_sha256(a), check_ratchet.suite_sha256(b))
 
     def test_suite_matching_results_passes(self):
         suite = self.make_suite(BASE)
@@ -222,7 +276,7 @@ class RatchetTest(unittest.TestCase):
     def test_baseline_with_unknown_outcome_fails(self):
         for bad in ("Correct", True, None, "wrong", "WRONG-ACCEPT"):
             with self.subTest(bad=bad):
-                self.baseline.write_text(json.dumps({"tarball_url": "u", "tarball_sha256": "x", "tests_sha256": "x",
+                self.baseline.write_text(json.dumps({"tarball_url": "u", "suite_sha256": "x", "tests_sha256": "x",
                                                      "tests": dict(BASE, **{"good/b.ndjson": bad})}))
                 code, out = self.run_gate(self.same_as_baseline(**{"good/b.ndjson": "error"}))
                 self.assertEqual(code, 1, out)

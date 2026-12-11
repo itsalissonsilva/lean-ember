@@ -5,8 +5,9 @@
 #  1. Python unit tests: the ratchet gate itself and the mutation selftest tooling;
 #  2. build;
 #  3. bignat differential test;
-#  4. the small Arena suite, from the tarball pinned (URL + sha256) in tests/arena-baseline.json,
-#     extracted fresh into build/arena-pinned/, and the Nat primitive checks on its init-prelude;
+#  4. the small Arena suite, downloaded from the URL in tests/arena-baseline.json, extracted
+#     fresh into build/arena-pinned/ and checked against the pinned content hash; then the Nat
+#     primitive checks on its init-prelude;
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py).
 # Any step that fails, or cannot run, fails the script.
@@ -37,31 +38,37 @@ mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
 python3 tests/unit/test_bignat.py build/bignat_cli 3000
 
 echo "== pinned Arena suite"
-PIN_FIELDS=$(python3 -c '
+URL=$(python3 -c '
 import json, sys
 d = json.load(open("tests/arena-baseline.json"))
-if not d.get("tarball_url") or not d.get("tarball_sha256"):
-    sys.exit("tests/arena-baseline.json lacks tarball_url or tarball_sha256")
-print(d["tarball_url"], d["tarball_sha256"])')
-read -r URL SHA <<< "$PIN_FIELDS"
+if not d.get("tarball_url") or not d.get("suite_sha256"):
+    sys.exit("tests/arena-baseline.json lacks tarball_url or suite_sha256")
+print(d["tarball_url"])')
 PIN=build/arena-pinned
 TARBALL=$PIN/lean-arena-tests.tar.gz
 mkdir -p "$PIN"
-if [ ! -f "$TARBALL" ] || ! echo "$SHA  $TARBALL" | sha256sum --check --status; then
+# The pin is on the extracted tests' content (tests/check_ratchet.py --verify-suite), so a
+# tarball repacked upstream with the same tests still matches.
+extract() {
+  rm -rf "$PIN/suite"
+  mkdir -p "$PIN/suite"
+  tar -xzf "$TARBALL" -C "$PIN/suite" --no-same-owner
+}
+fetch() {
   curl -fsSL -o "$TARBALL.part" "$URL"
   mv "$TARBALL.part" "$TARBALL"
+}
+if [ -f "$TARBALL" ] && extract && python3 tests/check_ratchet.py --verify-suite "$PIN/suite"; then
+  :
+else
+  echo "downloading $URL"
+  fetch
+  if ! { extract && python3 tests/check_ratchet.py --verify-suite "$PIN/suite"; }; then
+    echo "The tests at $URL no longer match the suite pinned in tests/arena-baseline.json." >&2
+    rm -f "$TARBALL"  # never leave (or let CI cache) a tarball that is not the pinned suite
+    exit 1
+  fi
 fi
-if ! echo "$SHA  $TARBALL" | sha256sum --check --status; then
-  echo "The Arena tarball at $URL no longer matches the pinned sha256 $SHA." >&2
-  echo "The suite has changed upstream. To move to the new suite: put its sha256 in" >&2
-  echo "tests/arena-baseline.json, rerun, and record the new results with" >&2
-  echo "  python3 tests/check_ratchet.py build/arena-results.json --suite $PIN/suite --update --allow-removed" >&2
-  rm -f "$TARBALL"  # never leave (or let CI cache) a tarball that is not the pinned one
-  exit 1
-fi
-rm -rf "$PIN/suite"
-mkdir -p "$PIN/suite"
-tar -xzf "$TARBALL" -C "$PIN/suite"
 
 echo "== Nat primitive checks"
 python3 tests/unit/test_nat_primitives.py build/mojolean "$PIN/suite/good/init-prelude.ndjson"
