@@ -4,8 +4,6 @@ Linear probing over parallel key/value arrays, power-of-two capacity, at most 50
 The all-ones key is reserved as the empty marker.
 """
 
-from std.collections import List
-
 comptime EMPTY32: UInt32 = 0xFFFFFFFF
 
 

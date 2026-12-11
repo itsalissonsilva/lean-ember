@@ -5,9 +5,8 @@ mapped to internal ids. Each declaration is checked when its line is reached, ag
 the environment of the declarations before it.
 """
 
-from std.collections import List, Dict
 from std.time import perf_counter_ns
-from mojolean.store import NONE, L_SUCC, L_MAX, L_IMAX, L_PARAM
+from mojolean.store import NONE
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -30,7 +29,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel
 from mojolean.json import Json, J_STR, J_OBJ
-from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
+from mojolean.tc import reject, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import nat_from_decimal
 from mojolean.pp import pp

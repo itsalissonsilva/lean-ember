@@ -6,7 +6,6 @@ port of the C++ kernel. Function names follow Lean4Lean so the two can be read s
 by side.
 """
 
-from std.collections import List, Dict
 from mojolean.store import (
     NONE,
     E_BVAR,
@@ -22,11 +21,7 @@ from mojolean.store import (
     E_PROJ,
 )
 from mojolean.env import (
-    C_AXIOM,
     C_DEFN,
-    C_THM,
-    C_OPAQUE,
-    C_QUOT,
     C_INDUCT,
     C_CTOR,
     C_REC,
@@ -39,7 +34,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel
 from mojolean.pp import pp
-from mojolean.hashmap import U32Map, U64Map, EMPTY32
+from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
     nat_add,
@@ -55,7 +50,6 @@ from mojolean.bignat import (
     nat_shl,
     nat_shr,
     nat_cmp,
-    nat_log2,
 )
 
 comptime LFALSE: Int = 0
