@@ -2,11 +2,11 @@
 # Everything the CI workflow checks, runnable locally:
 #   scripts/ci.sh [--jobs N] [--timeout SECONDS]
 #
-#  1. unit tests of the ratchet gate itself;
+#  1. Python unit tests: the ratchet gate itself and the mutation selftest tooling;
 #  2. build;
 #  3. bignat differential test;
 #  4. the small Arena suite, from the tarball pinned (URL + sha256) in tests/arena-baseline.json,
-#     extracted fresh into build/arena-pinned/;
+#     extracted fresh into build/arena-pinned/, and the Nat primitive checks on its init-prelude;
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py).
 # Any step that fails, or cannot run, fails the script.
@@ -24,8 +24,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-echo "== ratchet gate unit tests"
+echo "== Python unit tests"
 python3 tests/unit/test_check_ratchet.py
+python3 tests/unit/test_mutation_selftest.py
 
 echo "== build"
 bash scripts/build.sh
@@ -61,6 +62,9 @@ fi
 rm -rf "$PIN/suite"
 mkdir -p "$PIN/suite"
 tar -xzf "$TARBALL" -C "$PIN/suite"
+
+echo "== Nat primitive checks"
+python3 tests/unit/test_nat_primitives.py build/mojolean "$PIN/suite/good/init-prelude.ndjson"
 
 echo "== Arena suite ($JOBS jobs, ${TIMEOUT}s per test)"
 rm -f build/arena-results.json
