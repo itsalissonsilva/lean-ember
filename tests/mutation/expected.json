@@ -141,15 +141,19 @@
  },
  "drop-reject:loader:_get:reference-to-undefined": {
   "status": "survived",
-  "why": "loader.mojo _get: removes raise Error(\"REJECT: reference to undefined \" + what + \" #\" + String(i))"
+  "why": "loader.mojo _get: removes reject(\"reference to undefined \" + what + \" #\" + String(i))"
+ },
+ "drop-reject:loader:check_type_header:invalid-declaration-for-nat-primitive": {
+  "status": "survived",
+  "why": "loader.mojo check_type_header: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
  },
  "drop-reject:loader:process_line:export-record-is-not-an-object": {
   "status": "survived",
-  "why": "loader.mojo process_line: removes raise Error(\"REJECT: export record is not an object\")"
+  "why": "loader.mojo process_line: removes reject(\"export record is not an object\")"
  },
  "drop-reject:loader:read_expr:natval-must-be-a-string": {
   "status": "survived",
-  "why": "loader.mojo read_expr: removes raise Error(\"REJECT: natVal must be a string\")"
+  "why": "loader.mojo read_expr: removes reject(\"natVal must be a string\")"
  },
  "drop-reject:loader:read_inductive:constructor-listed-but-not-exported": {
   "status": "survived",
@@ -195,13 +199,33 @@
   "status": "masked",
   "why": "loader.mojo read_inductive: removes reject(\"number of exported recursors disagrees with the derived declaration\")"
  },
+ "drop-reject:nat_primitives:check:invalid-definition-for-nat-primitive": {
+  "status": "masked",
+  "why": "nat_primitives.mojo check: removes reject(\"invalid definition for Nat primitive \" + k.name_str(ci.name))"
+ },
+ "drop-reject:nat_primitives:check:invalid-dependency": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check: removes reject(\"invalid dependency \" + k.name_str(name) + \" for Nat primitive \" + k.name_str(ci.name))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-constructor-for-nat-primitive": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid constructor for Nat primitive \" + k.name_str(ctor))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-declaration-for-nat-primitive": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-primitive-inductive-nat": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid primitive inductive Nat\")"
+ },
  "drop-reject:tc:ensure_pi:function-expected": {
   "status": "masked",
   "why": "tc.mojo ensure_pi: removes reject(\"function expected\")"
  },
- "drop-reject:tc:infer:nat-literal-used-without-nat-in-the-environment": {
+ "drop-reject:tc:infer:nat-literal-used-without-a-validated-nat-declaration": {
   "status": "survived",
-  "why": "tc.mojo infer: removes reject(\"Nat literal used without Nat in the environment\")"
+  "why": "tc.mojo infer: removes reject(\"Nat literal used without a validated Nat declaration\")"
  },
  "drop-reject:tc:infer:string-literal-used-without-string-in-the-environment": {
   "status": "survived",

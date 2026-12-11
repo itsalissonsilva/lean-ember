@@ -7,8 +7,6 @@ Knuth algorithm D for division); they are part of the trusted base and are
 tested against Python integers in tests/unit/test_bignat.py.
 """
 
-from std.collections import List
-
 
 @fieldwise_init
 struct BigNat(Copyable, Movable):

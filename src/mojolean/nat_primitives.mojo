@@ -1,0 +1,86 @@
+"""Validate the declarations that the native Nat reducer depends on."""
+
+from std.collections import Dict, List
+from mojolean.env import ConstInfo, Env, C_DEFN, C_INDUCT, C_CTOR, C_REC
+from mojolean.inductive import IndSpec
+from mojolean.kernel import Kernel
+from mojolean.tc import is_nat_bin_op, reject
+
+
+def is_nat_type_name(k: Kernel, name: UInt32) -> Bool:
+    return name == k.n_Nat or name == k.n_Nat_zero or name == k.n_Nat_succ
+
+
+def check_nat_inductives(
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], is_unsafe: Bool
+) raises -> Bool:
+    var declares_nat = False
+    for i in range(len(types)):
+        var name = types[i].name
+        if name == k.n_Nat:
+            var one = k.levels.succ(0)
+            var nat_sort = k.mk_sort(one)
+            var succ_type = k.exprs.pi(k.e_nat, k.e_nat)
+            if (
+                is_unsafe or len(types) != 1 or len(lparams) != 0
+                or types[i].num_params != 0 or types[i].type != nat_sort
+                or len(types[i].ctor_names) != 2
+                or types[i].ctor_names[0] != k.n_Nat_zero or types[i].ctor_types[0] != k.e_nat
+                or types[i].ctor_names[1] != k.n_Nat_succ or types[i].ctor_types[1] != succ_type
+            ):
+                reject("invalid primitive inductive Nat")
+            declares_nat = True
+        else:
+            if is_nat_type_name(k, name) or is_nat_bin_op(k, name):
+                reject("invalid declaration for Nat primitive " + k.name_str(name))
+            for ctor in types[i].ctor_names:
+                if is_nat_type_name(k, ctor) or is_nat_bin_op(k, ctor):
+                    reject("invalid constructor for Nat primitive " + k.name_str(ctor))
+    return declares_nat
+
+
+def _same_ids(a: List[UInt32], b: List[UInt32]) -> Bool:
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return False
+    return True
+
+
+def _matches(expected: ConstInfo, actual: ConstInfo) -> Bool:
+    if expected.kind != actual.kind or expected.safety != actual.safety:
+        return False
+    if expected.kind == C_REC:
+        # Recursors are derived from the matched inductive block, not imported.
+        return expected.induct == actual.induct
+    if expected.type != actual.type or not _same_ids(expected.lparams, actual.lparams):
+        return False
+    if expected.kind == C_DEFN:
+        return expected.value == actual.value
+    if expected.kind == C_INDUCT:
+        return (
+            expected.num_params == actual.num_params
+            and _same_ids(expected.all, actual.all) and _same_ids(expected.ctors, actual.ctors)
+        )
+    if expected.kind == C_CTOR:
+        return expected.induct == actual.induct
+    return True
+
+
+struct NatReference(Movable):
+    var env: Env
+    var requires: Dict[UInt32, List[UInt32]]
+
+    def __init__(out self):
+        self.env = Env()
+        self.requires = Dict[UInt32, List[UInt32]]()
+
+    def check(self, k: Kernel, ci: ConstInfo) raises:
+        var expected = self.env.find(ci.name)
+        if not k.nat_validated or expected < 0 or not _matches(self.env.consts[expected], ci):
+            reject("invalid definition for Nat primitive " + k.name_str(ci.name))
+        for name in self.requires[ci.name]:
+            var actual = k.env.find(name)
+            if actual < 0 or not _matches(self.env.consts[self.env.find(name)], k.env.consts[actual]):
+                reject("invalid dependency " + k.name_str(name) + " for Nat primitive " + k.name_str(ci.name))

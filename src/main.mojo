@@ -1,4 +1,4 @@
-"""mojolean command-line checker.
+"""Command-line entry point of mojolean.
 
     mojolean FILE.ndjson
 

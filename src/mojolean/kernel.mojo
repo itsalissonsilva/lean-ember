@@ -7,28 +7,21 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 `Error("DECLINE: ...")` when the input uses something this checker does not support.
 """
 
-from std.collections import List, Dict
 from mojolean.store import (
     NONE,
     NameTable,
     LevelStore,
     LevelLists,
     ExprStore,
-    E_BVAR,
-    E_FVAR,
     E_SORT,
     E_CONST,
     E_APP,
     E_LAM,
     E_PI,
     E_LET,
-    E_NAT,
-    E_STR,
     E_PROJ,
     L_PARAM,
     L_SUCC,
-    L_MAX,
-    L_IMAX,
 )
 from mojolean.env import Env
 from mojolean.bignat import BigNat
@@ -41,6 +34,8 @@ struct Kernel(Movable):
     var lls: LevelLists
     var exprs: ExprStore
     var env: Env
+    var nat_validated: Bool
+    var native_nat_ops: U32Map
     var nats: List[BigNat]
     var nat_index: U64Map
     var strs: List[String]
@@ -121,6 +116,8 @@ struct Kernel(Movable):
         self.lls = LevelLists()
         self.exprs = ExprStore()
         self.env = Env()
+        self.nat_validated = False
+        self.native_nat_ops = U32Map()
         self.nats = List[BigNat]()
         self.nat_index = U64Map()
         self.strs = List[String]()

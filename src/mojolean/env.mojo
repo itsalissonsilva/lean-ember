@@ -1,6 +1,5 @@
 """The environment: checked constants, indexed by name id."""
 
-from std.collections import List
 from mojolean.store import NONE
 from mojolean.hashmap import U32Map
 
