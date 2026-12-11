@@ -6,7 +6,6 @@ Expressions are kept as a structure of arrays (kind, a, b, c columns) together w
 two cached attributes: the loose bound-variable range and a flag byte.
 """
 
-from std.collections import List, Dict
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
 comptime NONE: UInt32 = 0xFFFFFFFF

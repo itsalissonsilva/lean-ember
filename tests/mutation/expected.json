@@ -1,0 +1,310 @@
+{
+ "check-uses-infer-only-cache": {
+  "status": "masked",
+  "why": "checking reuses results computed without checking"
+ },
+ "defeq-binder-skip-domains": {
+  "status": "survived",
+  "why": "lambdas/pis are compared without comparing binder domains"
+ },
+ "defeq-const-ignore-levels": {
+  "status": "survived",
+  "why": "constants with the same name are equal at any universe levels"
+ },
+ "drop-reject:inductive:_add_inductive_core:constructor-does-not-match-inductive-datatype-parameters": {
+  "status": "masked",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"constructor does not match inductive datatype parameters\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:duplicate-constructor-name": {
+  "status": "masked",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"duplicate constructor name\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:exported-number-of-indices-disagrees-with-the-derived-one": {
+  "status": "survived",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"exported number of indices disagrees with the derived one\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:invalid-return-type-for-constructor": {
+  "status": "survived",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"invalid return type for constructor\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:invalid-return-type-for-constructor#2": {
+  "status": "crashes",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"invalid return type for constructor\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:mutually-inductive-types-must-live-in-the-same-universe": {
+  "status": "survived",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"mutually inductive types must live in the same universe\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:number-of-parameters-mismatch-in-inductive-datatype-declarat": {
+  "status": "survived",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"number of parameters mismatch in inductive datatype declaration\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:parameters-of-all-inductive-datatypes-must-match": {
+  "status": "survived",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"parameters of all inductive datatypes must match\")"
+ },
+ "drop-reject:inductive:_add_inductive_core:universe-level-of-constructor-argument-is-too-big-for-the-in": {
+  "status": "masked",
+  "why": "inductive.mojo _add_inductive_core: removes reject(\"universe level of constructor argument is too big for the inductive datatype\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-metadata-disagrees-with-the-derived-recursor": {
+  "status": "masked",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor metadata disagrees with the derived recursor\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-missing-from-the-export": {
+  "status": "crashes",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor missing from the export: \" + k.name_str(ours.name))"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-rule-disagrees-with-the-derived-rule": {
+  "status": "masked",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor rule disagrees with the derived rule\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-rules-disagree": {
+  "status": "survived",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor rules disagree\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-rules-disagree#2": {
+  "status": "masked",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor rules disagree\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-type-disagrees-with-the-derived-recursor": {
+  "status": "survived",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor type disagrees with the derived recursor\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-universe-parameters-disagree": {
+  "status": "masked",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor universe parameters disagree\")"
+ },
+ "drop-reject:inductive:_compare_rec:recursor-universe-parameters-disagree#2": {
+  "status": "masked",
+  "why": "inductive.mojo _compare_rec: removes reject(\"recursor universe parameters disagree\")"
+ },
+ "drop-reject:inductive:_inst_forall_params:invalid-nested-inductive-datatype-ill-formed-declaration": {
+  "status": "survived",
+  "why": "inductive.mojo _inst_forall_params: removes reject(\"invalid nested inductive datatype, ill-formed declaration\")"
+ },
+ "drop-reject:inductive:_is_nested_app:invalid-nested-inductive-datatype-nested-inductive-datatypes": {
+  "status": "survived",
+  "why": "inductive.mojo _is_nested_app: removes reject(\"invalid nested inductive datatype, nested inductive datatypes parameters cannot contain local variables\")"
+ },
+ "drop-reject:inductive:_open_params:invalid-inductive-datatype-declaration-incorrect-number-of-p": {
+  "status": "survived",
+  "why": "inductive.mojo _open_params: removes reject(\"invalid inductive datatype declaration, incorrect number of parameters\")"
+ },
+ "drop-reject:inductive:_replace_if_nested:invalid-nested-inductive-datatype": {
+  "status": "survived",
+  "why": "inductive.mojo _replace_if_nested: removes reject(\"invalid nested inductive datatype\")"
+ },
+ "drop-reject:inductive:add_inductive:exported-numnested-disagrees-with-the-derived-value": {
+  "status": "survived",
+  "why": "inductive.mojo add_inductive: removes reject(\"exported numNested disagrees with the derived value\")"
+ },
+ "drop-reject:inductive:add_inductive:invalid-declaration-it-uses-the-reserved-prefix-nested": {
+  "status": "survived",
+  "why": "inductive.mojo add_inductive: removes reject(\"invalid declaration, it uses the reserved prefix '_nested'\")"
+ },
+ "drop-reject:inductive:add_quot:unexpected-quotient-declaration-name": {
+  "status": "survived",
+  "why": "inductive.mojo add_quot: removes reject(\"unexpected quotient declaration name\")"
+ },
+ "drop-reject:inductive:add_quot:unexpected-universe-parameters-for-quotient-declaration": {
+  "status": "survived",
+  "why": "inductive.mojo add_quot: removes reject(\"unexpected universe parameters for quotient declaration\")"
+ },
+ "drop-reject:inductive:check_eq_type:failed-to-initialize-quot-module-environment-does-not-have-e": {
+  "status": "survived",
+  "why": "inductive.mojo check_eq_type: removes reject(\"failed to initialize quot module, environment does not have 'Eq' type\")"
+ },
+ "drop-reject:inductive:check_eq_type:failed-to-initialize-quot-module-eq-has-an-unexpected-type": {
+  "status": "survived",
+  "why": "inductive.mojo check_eq_type: removes reject(\"failed to initialize quot module, 'Eq' has an unexpected type\")"
+ },
+ "drop-reject:inductive:check_eq_type:failed-to-initialize-quot-module-unexpected-eq-constructor": {
+  "status": "survived",
+  "why": "inductive.mojo check_eq_type: removes reject(\"failed to initialize quot module, unexpected 'Eq' constructor\")"
+ },
+ "drop-reject:inductive:check_eq_type:failed-to-initialize-quot-module-unexpected-eq-type": {
+  "status": "survived",
+  "why": "inductive.mojo check_eq_type: removes reject(\"failed to initialize quot module, unexpected 'Eq' type\")"
+ },
+ "drop-reject:inductive:check_eq_type:failed-to-initialize-quot-module-unexpected-type-for-eq-cons": {
+  "status": "survived",
+  "why": "inductive.mojo check_eq_type: removes reject(\"failed to initialize quot module, unexpected type for 'Eq' constructor\")"
+ },
+ "drop-reject:inductive:check_positivity:non-positive-occurrence-of-the-datatypes-being-declared": {
+  "status": "masked",
+  "why": "inductive.mojo check_positivity: removes reject(\"non positive occurrence of the datatypes being declared\")"
+ },
+ "drop-reject:inductive:check_positivity:non-valid-occurrence-of-the-datatypes-being-declared": {
+  "status": "survived",
+  "why": "inductive.mojo check_positivity: removes reject(\"non valid occurrence of the datatypes being declared\")"
+ },
+ "drop-reject:loader:_get:reference-to-undefined": {
+  "status": "survived",
+  "why": "loader.mojo _get: removes reject(\"reference to undefined \" + what + \" #\" + String(i))"
+ },
+ "drop-reject:loader:check_type_header:invalid-declaration-for-nat-primitive": {
+  "status": "survived",
+  "why": "loader.mojo check_type_header: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
+ },
+ "drop-reject:loader:process_line:export-record-is-not-an-object": {
+  "status": "survived",
+  "why": "loader.mojo process_line: removes reject(\"export record is not an object\")"
+ },
+ "drop-reject:loader:read_expr:natval-must-be-a-string": {
+  "status": "survived",
+  "why": "loader.mojo read_expr: removes reject(\"natVal must be a string\")"
+ },
+ "drop-reject:loader:read_inductive:constructor-listed-but-not-exported": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"constructor listed but not exported\")"
+ },
+ "drop-reject:loader:read_inductive:constructor-universe-parameters-disagree-with-the-inductive-": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"constructor universe parameters disagree with the inductive type\")"
+ },
+ "drop-reject:loader:read_inductive:constructor-universe-parameters-disagree-with-the-inductive-#2": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"constructor universe parameters disagree with the inductive type\")"
+ },
+ "drop-reject:loader:read_inductive:empty-inductive-declaration": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"empty inductive declaration\")"
+ },
+ "drop-reject:loader:read_inductive:exported-constructor-does-not-belong-to-the-inductive-block": {
+  "status": "crashes",
+  "why": "loader.mojo read_inductive: removes reject(\"exported constructor does not belong to the inductive block\")"
+ },
+ "drop-reject:loader:read_inductive:exported-constructor-metadata-disagrees-with-the-derived-val": {
+  "status": "masked",
+  "why": "loader.mojo read_inductive: removes reject(\"exported constructor metadata disagrees with the derived value\")"
+ },
+ "drop-reject:loader:read_inductive:exported-isrec-isreflexive-disagrees-with-the-derived-value": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"exported isRec/isReflexive disagrees with the derived value\")"
+ },
+ "drop-reject:loader:read_inductive:inconsistent-inductive-declaration-block": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"inconsistent inductive declaration block\")"
+ },
+ "drop-reject:loader:read_inductive:inconsistent-universe-parameters-in-inductive-block": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"inconsistent universe parameters in inductive block\")"
+ },
+ "drop-reject:loader:read_inductive:inconsistent-universe-parameters-in-inductive-block#2": {
+  "status": "survived",
+  "why": "loader.mojo read_inductive: removes reject(\"inconsistent universe parameters in inductive block\")"
+ },
+ "drop-reject:loader:read_inductive:number-of-exported-recursors-disagrees-with-the-derived-decl": {
+  "status": "masked",
+  "why": "loader.mojo read_inductive: removes reject(\"number of exported recursors disagrees with the derived declaration\")"
+ },
+ "drop-reject:nat_primitives:check:invalid-definition-for-nat-primitive": {
+  "status": "masked",
+  "why": "nat_primitives.mojo check: removes reject(\"invalid definition for Nat primitive \" + k.name_str(ci.name))"
+ },
+ "drop-reject:nat_primitives:check:invalid-dependency": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check: removes reject(\"invalid dependency \" + k.name_str(name) + \" for Nat primitive \" + k.name_str(ci.name))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-constructor-for-nat-primitive": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid constructor for Nat primitive \" + k.name_str(ctor))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-declaration-for-nat-primitive": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
+ },
+ "drop-reject:nat_primitives:check_nat_inductives:invalid-primitive-inductive-nat": {
+  "status": "survived",
+  "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid primitive inductive Nat\")"
+ },
+ "drop-reject:tc:ensure_pi:function-expected": {
+  "status": "masked",
+  "why": "tc.mojo ensure_pi: removes reject(\"function expected\")"
+ },
+ "drop-reject:tc:infer:nat-literal-used-without-a-validated-nat-declaration": {
+  "status": "survived",
+  "why": "tc.mojo infer: removes reject(\"Nat literal used without a validated Nat declaration\")"
+ },
+ "drop-reject:tc:infer:string-literal-used-without-string-in-the-environment": {
+  "status": "survived",
+  "why": "tc.mojo infer: removes reject(\"String literal used without String in the environment\")"
+ },
+ "drop-reject:tc:infer:type-checker-does-not-support-loose-bound-variables": {
+  "status": "masked",
+  "why": "tc.mojo infer: removes reject(\"type checker does not support loose bound variables\")"
+ },
+ "drop-reject:tc:infer:unexpected-expression": {
+  "status": "survived",
+  "why": "tc.mojo infer: removes reject(\"unexpected expression\")"
+ },
+ "drop-reject:tc:infer_constant:invalid-reference-to-undefined-universe-level-parameter": {
+  "status": "survived",
+  "why": "tc.mojo infer_constant: removes reject(\"invalid reference to undefined universe level parameter\")"
+ },
+ "drop-reject:tc:infer_constant:unknown-constant": {
+  "status": "crashes",
+  "why": "tc.mojo infer_constant: removes reject(\"unknown constant '\" + k.name_str(name) + \"'\")"
+ },
+ "drop-reject:tc:infer_let:let-value-type-mismatch": {
+  "status": "masked",
+  "why": "tc.mojo infer_let: removes reject(\"let value type mismatch\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection": {
+  "status": "survived",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-index-out-of-range": {
+  "status": "survived",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: index out of range\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-index-out-of-range#2": {
+  "status": "masked",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: index out of range\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-structure-type-mismatch": {
+  "status": "masked",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: structure type mismatch\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-unknown-constructor": {
+  "status": "survived",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: unknown constructor\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-wrong-number-of-arguments": {
+  "status": "survived",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: wrong number of arguments\")"
+ },
+ "eta-skip-type": {
+  "status": "survived",
+  "why": "function eta without checking that the other side is a function"
+ },
+ "eta-struct-skip-type": {
+  "status": "masked",
+  "why": "structure eta without checking that both sides have the same type"
+ },
+ "eta-struct-whnf-in-prop": {
+  "status": "survived",
+  "why": "structure eta expansion in whnf for structures in Prop"
+ },
+ "lambda-domain-unchecked": {
+  "status": "masked",
+  "why": "lambda binder domains are not checked to be types"
+ },
+ "level-geq-always": {
+  "status": "masked",
+  "why": "every universe level is >= every other"
+ },
+ "nat-mod-is-div": {
+  "status": "survived",
+  "why": "Nat.mod literal reduction computes division"
+ },
+ "proof-irrel-skip-type-compare": {
+  "status": "survived",
+  "why": "two proofs are equal even when they prove different propositions"
+ },
+ "unit-like-skip-type": {
+  "status": "masked",
+  "why": "unit-like equality without checking the other side's type"
+ }
+}

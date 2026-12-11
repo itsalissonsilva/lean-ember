@@ -6,7 +6,6 @@ port of the C++ kernel. Function names follow Lean4Lean so the two can be read s
 by side.
 """
 
-from std.collections import List, Dict
 from mojolean.store import (
     NONE,
     E_BVAR,
@@ -22,11 +21,7 @@ from mojolean.store import (
     E_PROJ,
 )
 from mojolean.env import (
-    C_AXIOM,
     C_DEFN,
-    C_THM,
-    C_OPAQUE,
-    C_QUOT,
     C_INDUCT,
     C_CTOR,
     C_REC,
@@ -39,7 +34,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel
 from mojolean.pp import pp
-from mojolean.hashmap import U32Map, U64Map, EMPTY32
+from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
     nat_add,
@@ -55,7 +50,6 @@ from mojolean.bignat import (
     nat_shl,
     nat_shr,
     nat_cmp,
-    nat_log2,
 )
 
 comptime LFALSE: Int = 0
@@ -371,8 +365,8 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     elif kind == E_LET:
         r = infer_let(k, e, infer_only)
     elif kind == E_NAT:
-        if not infer_only and not k.env.contains(k.n_Nat):
-            reject("Nat literal used without Nat in the environment")
+        if not infer_only and not k.nat_validated:
+            reject("Nat literal used without a validated Nat declaration")
         r = k.e_nat
     elif kind == E_STR:
         if not infer_only and not k.env.contains(k.n_String):
@@ -528,6 +522,8 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var m = whnf(k, major)
     var mk = k.exprs.kind[Int(m)]
     if mk == E_NAT:
+        if not k.nat_validated:
+            return NONE
         major = nat_lit_to_ctor(k, m)
     elif mk == E_STR:
         major = whnf(k, str_lit_to_ctor(k, m))
@@ -789,7 +785,7 @@ def is_nat_bin_op(k: Kernel, n: UInt32) -> Bool:
 
 
 def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
-    if k.exprs.kind[Int(e)] != E_APP:
+    if not k.nat_validated or k.exprs.kind[Int(e)] != E_APP:
         return NONE
     var nargs = k.exprs.app_nargs(e)
     if nargs == 1:
@@ -805,7 +801,7 @@ def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.kind[Int(f)] != E_CONST:
             return NONE
         var n = k.exprs.ga(f)
-        if is_nat_bin_op(k, n):
+        if is_nat_bin_op(k, n) and k.exprs.gb(f) == 0 and k.native_nat_ops.get(n) != EMPTY32:
             return reduce_bin_nat(k, n, k.exprs.gb(fa), k.exprs.gb(e))
     return NONE
 
@@ -1081,12 +1077,14 @@ def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
         if v.is_zero():
             return NONE
         return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
-    if k.exprs.kind[Int(t)] == E_APP and k.is_const_of(k.exprs.ga(t), k.n_Nat_succ):
+    if k.exprs.kind[Int(t)] == E_APP and k.exprs.ga(t) == k.e_nat_succ:
         return k.exprs.gb(t)
     return NONE
 
 
 def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if not k.nat_validated:
+        return LUNDEF
     if is_nat_zero(k, t) and is_nat_zero(k, s):
         return LTRUE
     var tp = nat_succ_of(k, t)
