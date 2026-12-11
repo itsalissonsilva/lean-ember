@@ -44,6 +44,113 @@ Unsafe and partial definitions are added to the environment before their bodies 
 checked (they may be mutually recursive) and their bodies are checked at the end of the
 file.
 
+### Example: one definition, accepted and rejected
+
+The Arena test `good/tutorial/004_dependentType` contains one definition:
+
+```lean
+def dependentType : Prop := ∀ (p : Prop), p
+```
+
+The value is the statement "every proposition is true". It is false, but well formed: the
+definition only names the statement, it does not prove it, and the checker only has to see
+that the statement is a `Prop`. (Proving it would be `theorem t : ∀ (p : Prop), p := …`,
+which has no valid proof.)
+
+The example uses three universes. A universe is a type whose members are types: `Sort n` is
+the universe at level `n`, and each one is a member of the next, `Sort n : Sort (n+1)`:
+
+| Universe | Usual name | Contains, for example |
+| --- | --- | --- |
+| `Sort 0` | `Prop` | propositions: `2 + 2 = 4`, `False`, `∀ (p : Prop), p` |
+| `Sort 1` | `Type` | data types: `Nat`, `List Nat`, and `Prop` itself |
+| `Sort 2` | `Type 1` | `Type`, `Nat → Type` |
+
+No universe contains itself: `Type : Type` would make the logic inconsistent (Girard's
+paradox). `Prop` is impredicative: a `∀` whose body is a proposition is a proposition, even
+when it quantifies over all of `Prop`. Above `Prop` this does not hold: `∀ (α : Type), α`
+is in `Type 1`. In the export, levels are built from zero with `succ`: in
+`002_badDef` below, `{"il":1,"succ":0}` is level 1 and `{"ie":1,"sort":1}` is `Sort 1`.
+
+An export has one JSON record per line. Names, universe levels and expressions are not
+nested: each one is a numbered entry in its own table, and later records refer to it by
+number. `in`, `il` and `ie` give the entry's index in the name, level and expression table.
+Name #0 (the anonymous name) and level #0 (zero) exist without being declared. Which table a
+reference points into depends on the field: in `{"ie":1,"sort":1}` the `sort` field is level
+#1, and in a `forallE` record `type` and `body` are expressions while `name` is a name. The
+record kinds `loader.mojo` reads are:
+
+- names: `str` and `num`, each a component on top of the prefix `pre`, so `Nat.add` is
+  `str` "add" on the name `Nat`;
+- levels: `succ`, `max`, `imax`, `param`;
+- expressions: `bvar`, `sort`, `const`, `app`, `lam`, `forallE`, `letE`, `proj`, `natVal`,
+  `strVal`, `mdata`.
+
+Records without an index are the leading `meta` record and declarations (`axiom`, `def`,
+`thm`, `opaque`, `quot`, `inductive`), which are what the checker checks. Each value is
+written once and then cited by number, so the export stays small despite heavy repetition.
+
+The export marks the definition's reducibility hints `opaque`; the checker reads them but
+does not use them here. After `scripts/fetch-tests.sh`, the export is in
+`tests/arena/good/tutorial/004_dependentType.ndjson`. Here it is line by line, each record
+followed by what it means:
+
+```
+{"meta":{…,"format":{"version":"3.1.0"},…}}
+    format version, checked
+{"in":1,"str":{"pre":0,"str":"dependentType"}}
+    name #1 = dependentType (#0 is the anonymous name)
+{"ie":0,"sort":0}
+    expr #0 = Sort 0 = Prop (level #0 is zero)
+{"in":2,"str":{"pre":0,"str":"p"}}
+    name #2 = p
+{"bvar":0,"ie":1}
+    expr #1 = bound variable 0
+{"forallE":{"binderInfo":"default","body":1,"name":2,"type":0},"ie":2}
+    expr #2 = ∀ (p : #0), #1
+{"def":{"all":[1],"hints":"opaque","levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}
+    declaration: name #1, type expr #0, value expr #2
+```
+
+`fast_record` in `loader.mojo` decodes the name, level and expression records and interns
+each one in the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
+`ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
+appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
+(`p`) and binder info, since they do not affect the kernel.
+
+The `def` record goes through `process_line` to `read_decl`, which checks the declaration as
+follows.
+
+1. `check_type_header`:
+   - `dependentType` is not already declared, and the universe parameters have no
+     duplicates;
+   - `infer(Prop)` is `Sort 1`, so `ensure_sort` accepts the declared type as a type.
+2. `check_value` infers the type of the value. `infer_pi` in `tc.mojo` handles the binder:
+   - the domain `Prop` has type `Sort 1`, so it lives at level 1;
+   - `p` becomes a free variable of type `Prop` (`Kernel.mk_local`), and
+     `instantiate_rev` replaces bound variable 0 with it;
+   - the body `p` has type `Prop`, so it lives at level 0;
+   - the level of the whole `∀` is `imax 1 0`. `imax u v` is 0 when `v` is 0 and
+     `max u v` otherwise, so `imax_simp` computes 0 and the result is `Sort 0`. That is
+     impredicativity: a `∀` whose body is a proposition is itself a proposition.
+3. `is_def_eq(Sort 0, Sort 0)` compares the inferred type with the declared one. Both are
+   the same hash-consed id, so `quick_is_def_eq` answers at once.
+4. The definition is added to the `Env` as a `C_DEFN` constant, for later declarations to
+   use. `main.mojo` prints `accepted 1 declarations …` and exits with 0.
+
+`bad/tutorial/002_badDef` declares `def badDef : Prop := Type`, which Lean's elaborator
+would refuse, but the export format can still express it. Its `il` 1 is `succ 0`, so
+`sort 1` is `Type`. The value has type `Sort 2`, which is not definitionally equal to
+`Sort 0`, so `check_value` rejects:
+
+```
+rejected: badDef (line 6): REJECT: declaration type mismatch: value has type Sort 2 but is declared as Sort 0
+```
+
+The exit status is 1. Here the line number is the export line of the failing declaration.
+Unsafe and partial definitions are an exception: their bodies are checked at the end of the
+file, so a failure in one reports the last line.
+
 ## Soundness-relevant behaviour
 
 - Declarations are checked in file order; a name may not be declared twice.
