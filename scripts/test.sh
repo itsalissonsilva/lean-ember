@@ -8,5 +8,6 @@ cd "$MOJO_LEAN_ROOT"
 bash scripts/build.sh
 mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
 python3 tests/unit/test_bignat.py build/bignat_cli 3000
+python3 tests/unit/test_nat_primitives.py build/mojolean tests/arena/good/init-prelude.ndjson
 mkdir -p results
 python3 tests/run_arena.py --json results/arena-small.json "$@"

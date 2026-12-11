@@ -5,7 +5,6 @@ The all-ones key is reserved as the empty marker.
 """
 
 comptime EMPTY32: UInt32 = 0xFFFFFFFF
-comptime EMPTY64: UInt64 = 0xFFFFFFFFFFFFFFFF
 
 
 @always_inline
@@ -14,10 +13,12 @@ def _h64(k: UInt64) -> UInt64:
     return h ^ (h >> 29)
 
 
-struct U32Map(Movable):
-    """UInt32 -> UInt32. `get` returns EMPTY32 for absent keys."""
+struct IntMap[dt: DType](Movable):
+    """Scalar[dt] -> UInt32. `get` returns EMPTY32 for absent keys; the all-ones key is reserved."""
 
-    var keys: List[UInt32]
+    comptime EMPTY: Scalar[Self.dt] = ~Scalar[Self.dt](0)
+
+    var keys: List[Scalar[Self.dt]]
     var vals: List[UInt32]
     var mask: Int
     var count: Int
@@ -26,33 +27,44 @@ struct U32Map(Movable):
         var c = 16
         while c < cap:
             c *= 2
-        self.keys = List[UInt32](length=c, fill=EMPTY32)
+        self.keys = List[Scalar[Self.dt]](length=c, fill=Self.EMPTY)
         self.vals = List[UInt32](length=c, fill=0)
         self.mask = c - 1
         self.count = 0
 
     @always_inline
-    def get(self, k: UInt32) -> UInt32:
-        var i = Int(_h64(UInt64(k))) & self.mask
+    def _slot(self, k: Scalar[Self.dt]) -> Int:
+        return Int(_h64(k.cast[DType.uint64]())) & self.mask
+
+    @always_inline
+    def get(self, k: Scalar[Self.dt]) -> UInt32:
+        var i = self._slot(k)
         while True:
-            var kk = self.keys[i]
-            if kk == k:
+            var slot_key = self.keys[i]
+            if slot_key == k:
                 return self.vals[i]
-            if kk == EMPTY32:
+            if slot_key == Self.EMPTY:
                 return EMPTY32
             i = (i + 1) & self.mask
 
-    def contains(self, k: UInt32) -> Bool:
-        return self.get(k) != EMPTY32
-
-    def put(mut self, k: UInt32, v: UInt32):
-        var i = Int(_h64(UInt64(k))) & self.mask
+    def contains(self, k: Scalar[Self.dt]) -> Bool:
+        var i = self._slot(k)
         while True:
-            var kk = self.keys[i]
-            if kk == k:
+            var slot_key = self.keys[i]
+            if slot_key == k:
+                return True
+            if slot_key == Self.EMPTY:
+                return False
+            i = (i + 1) & self.mask
+
+    def put(mut self, k: Scalar[Self.dt], v: UInt32):
+        var i = self._slot(k)
+        while True:
+            var slot_key = self.keys[i]
+            if slot_key == k:
                 self.vals[i] = v
                 return
-            if kk == EMPTY32:
+            if slot_key == Self.EMPTY:
                 self.keys[i] = k
                 self.vals[i] = v
                 self.count += 1
@@ -65,27 +77,33 @@ struct U32Map(Movable):
         var old_k = self.keys^
         var old_v = self.vals^
         var c = (self.mask + 1) * 2
-        self.keys = List[UInt32](length=c, fill=EMPTY32)
+        self.keys = List[Scalar[Self.dt]](length=c, fill=Self.EMPTY)
         self.vals = List[UInt32](length=c, fill=0)
         self.mask = c - 1
         for j in range(len(old_k)):
             var k = old_k[j]
-            if k != EMPTY32:
-                var i = Int(_h64(UInt64(k))) & self.mask
-                while self.keys[i] != EMPTY32:
+            if k != Self.EMPTY:
+                var i = self._slot(k)
+                while self.keys[i] != Self.EMPTY:
                     i = (i + 1) & self.mask
                 self.keys[i] = k
                 self.vals[i] = old_v[j]
 
     def clear(mut self):
         if self.mask + 1 > 1 << 16:
-            self.keys = List[UInt32](length=16, fill=EMPTY32)
+            self.keys = List[Scalar[Self.dt]](length=16, fill=Self.EMPTY)
             self.vals = List[UInt32](length=16, fill=0)
             self.mask = 15
         else:
             for i in range(self.mask + 1):
-                self.keys[i] = EMPTY32
+                self.keys[i] = Self.EMPTY
         self.count = 0
+
+
+comptime U32Map = IntMap[DType.uint32]
+"""UInt32 -> UInt32."""
+comptime U64Map = IntMap[DType.uint64]
+"""UInt64 -> UInt32."""
 
 
 struct GenMap(Movable):
@@ -158,84 +176,3 @@ struct GenMap(Movable):
                 self.keys[i] = old_k[j]
                 self.vals[i] = old_v[j]
                 self.gens[i] = self.gen
-
-
-struct U64Map(Movable):
-    """UInt64 -> UInt32. `get` returns EMPTY32 for absent keys."""
-
-    var keys: List[UInt64]
-    var vals: List[UInt32]
-    var mask: Int
-    var count: Int
-
-    def __init__(out self, cap: Int = 16):
-        var c = 16
-        while c < cap:
-            c *= 2
-        self.keys = List[UInt64](length=c, fill=EMPTY64)
-        self.vals = List[UInt32](length=c, fill=0)
-        self.mask = c - 1
-        self.count = 0
-
-    @always_inline
-    def get(self, k: UInt64) -> UInt32:
-        var i = Int(_h64(k)) & self.mask
-        while True:
-            var kk = self.keys[i]
-            if kk == k:
-                return self.vals[i]
-            if kk == EMPTY64:
-                return EMPTY32
-            i = (i + 1) & self.mask
-
-    def contains(self, k: UInt64) -> Bool:
-        var i = Int(_h64(k)) & self.mask
-        while True:
-            var kk = self.keys[i]
-            if kk == k:
-                return True
-            if kk == EMPTY64:
-                return False
-            i = (i + 1) & self.mask
-
-    def put(mut self, k: UInt64, v: UInt32):
-        var i = Int(_h64(k)) & self.mask
-        while True:
-            var kk = self.keys[i]
-            if kk == k:
-                self.vals[i] = v
-                return
-            if kk == EMPTY64:
-                self.keys[i] = k
-                self.vals[i] = v
-                self.count += 1
-                if self.count * 2 > self.mask + 1:
-                    self._grow()
-                return
-            i = (i + 1) & self.mask
-
-    def _grow(mut self):
-        var old_k = self.keys^
-        var old_v = self.vals^
-        var c = (self.mask + 1) * 2
-        self.keys = List[UInt64](length=c, fill=EMPTY64)
-        self.vals = List[UInt32](length=c, fill=0)
-        self.mask = c - 1
-        for j in range(len(old_k)):
-            var k = old_k[j]
-            if k != EMPTY64:
-                var i = Int(_h64(k)) & self.mask
-                while self.keys[i] != EMPTY64:
-                    i = (i + 1) & self.mask
-                self.keys[i] = k
-                self.vals[i] = old_v[j]
-
-    def clear(mut self):
-        if self.mask + 1 > 1 << 16:
-            self.keys = List[UInt64](length=16, fill=EMPTY64)
-            self.vals = List[UInt32](length=16, fill=0)
-            self.mask = 15
-        else:
-            for i in range(self.mask + 1):
-                self.keys[i] = EMPTY64
-        self.count = 0
