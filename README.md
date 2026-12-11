@@ -84,12 +84,13 @@ lists every non-correct test. Its exit status is non-zero if any bad test is acc
 ### Continuous integration
 
 `scripts/ci.sh` runs what the CI workflow (`.github/workflows/ci.yml`) runs: the unit tests, the
-build, the bignum test, and the small Arena suite pinned in `tests/arena-baseline.json`. The pin is
-a hash of the tests' content, not of the tarball, so a repacked tarball with the same tests still
-matches. `tests/check_ratchet.py` then gates the run against that baseline. The run fails on any wrong verdict, on any test the baseline records as correct that is no
-longer correct (timeouts included), and on any change to the set of tests. When a test becomes
-correct, or the Arena publishes different tests (set `suite_sha256` to the hash the failing
-run prints), record it with
+build, the bignum test, the Nat primitive checks, and the small Arena suite pinned in
+`tests/arena-baseline.json`. The pin is a hash of the tests' content, not of the tarball, so a
+repacked tarball with the same tests still matches. `tests/check_ratchet.py` then gates the run
+against that baseline. The run fails on any wrong verdict, on any test the baseline records as
+correct that is no longer correct (timeouts included), and on any change to the set of tests.
+When a test becomes correct, or the Arena publishes different tests (set `suite_sha256` to the
+hash the failing run prints), record it with
 
 ```sh
 python3 tests/check_ratchet.py build/arena-results.json --suite build/arena-pinned/suite --update

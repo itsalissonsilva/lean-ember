@@ -5,9 +5,9 @@
 #  1. Python unit tests: the ratchet gate itself and the mutation selftest tooling;
 #  2. build;
 #  3. bignat differential test;
-#  4. the small Arena suite, downloaded from the URL in tests/arena-baseline.json, extracted
-#     fresh into build/arena-pinned/ and checked against the pinned content hash; then the Nat
-#     primitive checks on its init-prelude;
+#  4. the small Arena suite from the tarball at the URL in tests/arena-baseline.json (cached in
+#     build/arena-pinned/), extracted fresh and checked against the pinned content hash; then
+#     the Nat primitive checks on its init-prelude;
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py).
 # Any step that fails, or cannot run, fails the script.
@@ -48,26 +48,30 @@ PIN=build/arena-pinned
 TARBALL=$PIN/lean-arena-tests.tar.gz
 mkdir -p "$PIN"
 # The pin is on the extracted tests' content (tests/check_ratchet.py --verify-suite), so a
-# tarball repacked upstream with the same tests still matches.
-extract() {
+# tarball repacked upstream with the same tests still matches. A download is extracted and
+# verified before it replaces $TARBALL, so CI never caches a tarball that failed the check.
+extract() {  # extract() TARBALL: a fresh $PIN/suite from it
   rm -rf "$PIN/suite"
   mkdir -p "$PIN/suite"
-  tar -xzf "$TARBALL" -C "$PIN/suite" --no-same-owner
+  tar -xzf "$1" -C "$PIN/suite" --no-same-owner
 }
-fetch() {
-  curl -fsSL -o "$TARBALL.part" "$URL"
-  mv "$TARBALL.part" "$TARBALL"
-}
-if [ -f "$TARBALL" ] && extract && python3 tests/check_ratchet.py --verify-suite "$PIN/suite"; then
-  :
+if [ -f "$TARBALL" ] && extract "$TARBALL" 2> /dev/null && python3 tests/check_ratchet.py --verify-suite "$PIN/suite" > /dev/null; then
+  echo "cached tarball matches the pin"
 else
+  [ -f "$TARBALL" ] && echo "cached tarball does not match the pin"
+  rm -f "$TARBALL" "$TARBALL.part"
   echo "downloading $URL"
-  fetch
-  if ! { extract && python3 tests/check_ratchet.py --verify-suite "$PIN/suite"; }; then
-    echo "The tests at $URL no longer match the suite pinned in tests/arena-baseline.json." >&2
-    rm -f "$TARBALL"  # never leave (or let CI cache) a tarball that is not the pinned suite
+  curl -fsSL -o "$TARBALL.part" "$URL"
+  if ! extract "$TARBALL.part"; then
+    echo "The tarball at $URL could not be extracted." >&2
+    rm -f "$TARBALL.part"
     exit 1
   fi
+  if ! python3 tests/check_ratchet.py --verify-suite "$PIN/suite"; then
+    rm -f "$TARBALL.part"
+    exit 1
+  fi
+  mv "$TARBALL.part" "$TARBALL"
 fi
 
 echo "== Nat primitive checks"

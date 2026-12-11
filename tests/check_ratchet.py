@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gate an Arena run (the JSON written by tests/run_arena.py --json) against a committed baseline.
 
-    python3 tests/check_ratchet.py RESULTS.json --suite DIR [--baseline tests/arena-baseline.json] [--update]
+    python3 tests/check_ratchet.py RESULTS.json [--suite DIR] [--baseline tests/arena-baseline.json] [--update]
     python3 tests/check_ratchet.py --verify-suite DIR
 
 The run fails when:
@@ -13,9 +13,10 @@ The run fails when:
   * the results file is missing, empty or malformed.
 
 Tests that became correct are reported; rerun with --update to record them. --update
-refuses to write a baseline from a run with wrong verdicts or regressions. It drops tests
-only with --allow-removed, and only when the pinned suite_sha256 differs from tests_sha256,
-the suite the 'tests' map was recorded from (that is, after moving the pin to a new suite).
+refuses to write a baseline from a run with wrong verdicts or regressions. It drops a
+test that was correct only with --allow-removed, and only when the pinned suite_sha256
+differs from tests_sha256, the suite the 'tests' map was recorded from (that is, after
+moving the pin to a new suite).
 
 The pin is on the suite's content, not on the tarball's bytes: suite_sha256 hashes the path
 and sha256 of every .ndjson file under good/ and bad/, so a repacked tarball with the same
@@ -49,14 +50,18 @@ def suite_sha256(suite: Path) -> str:
     return h.hexdigest()
 
 
-def verify_suite(suite: Path, baseline: dict) -> bool:
-    if not suite_files(suite):
-        print(f"ratchet: FAIL: no tests under {suite}/good or {suite}/bad")
+def verify_suite(suite: Path, baseline: dict, baseline_path: Path) -> bool:
+    try:
+        if not suite_files(suite):
+            print(f"ratchet: FAIL: no tests under {suite}/good or {suite}/bad")
+            return False
+        sha = suite_sha256(suite)
+    except (OSError, UnicodeError) as e:
+        print(f"ratchet: FAIL: cannot read the suite in {suite}: {e}")
         return False
-    sha = suite_sha256(suite)
     if sha != baseline["suite_sha256"]:
         print(f"ratchet: FAIL: the suite in {suite} has content sha256 {sha},")
-        print(f"  but tests/arena-baseline.json pins {baseline['suite_sha256']}.")
+        print(f"  but {baseline_path} pins {baseline['suite_sha256']}.")
         print("  The Arena published different tests. To move to them, set suite_sha256 to the new")
         print("  value, rerun, and record the results with --update (--allow-removed if tests were dropped).")
         return False
@@ -139,7 +144,7 @@ def main(argv=None) -> int:
         except (OSError, ValueError) as e:
             print(f"ratchet: FAIL: cannot read baseline: {e}")
             return 1
-        if not verify_suite(Path(args.verify_suite), baseline):
+        if not verify_suite(Path(args.verify_suite), baseline, baseline_path):
             return 1
         print(f"ratchet: suite matches the pin ({len(suite_files(Path(args.verify_suite)))} tests)")
         return 0
@@ -159,7 +164,7 @@ def main(argv=None) -> int:
         except (OSError, ValueError) as e:
             print(f"ratchet: FAIL: cannot read baseline: {e}")
             return 1
-        if not verify_suite(Path(args.suite), pinned):
+        if not verify_suite(Path(args.suite), pinned, baseline_path):
             return 1
         on_disk = set(suite_files(Path(args.suite)))
         if not on_disk or on_disk != set(results):
@@ -213,6 +218,9 @@ def main(argv=None) -> int:
         print(f"ratchet: FAIL: cannot read baseline: {e}")
         return 1
     failures, improvements = check(results, baseline)
+    if baseline["suite_sha256"] != baseline["tests_sha256"]:
+        failures.append("the pin was moved to a new suite but the baseline was not recorded from it; "
+                        "rerun with --suite DIR --update")
     for line in failures:
         print(f"  {line}")
     for line in improvements:

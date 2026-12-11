@@ -231,6 +231,31 @@ class RatchetTest(unittest.TestCase):
                                        "--baseline", str(self.baseline)])
         self.assertEqual(code, 1, out.getvalue())
 
+    def test_update_on_a_suite_that_does_not_match_the_pin_is_refused(self):
+        self.make_suite(BASE)  # pin the baseline to the real suite
+        before = self.baseline.read_text()
+        other = self.make_suite([n for n in BASE if n != "good/a.ndjson"], pin=False)
+        results = [r for r in self.same_as_baseline() if r["test"] != "good/a.ndjson"]
+        for extra in ((), ("--allow-removed",)):
+            with self.subTest(extra=extra):
+                code, out = self.run_gate(results, "--update", "--suite", str(other), *extra)
+                self.assertEqual(code, 1, out)
+                self.assertIn("pins", out)
+                self.assertEqual(self.baseline.read_text(), before)
+
+    def test_pin_moved_without_update_fails(self):
+        self.set_pin("y")
+        code, out = self.run_gate(self.same_as_baseline())
+        self.assertEqual(code, 1, out)
+        self.assertIn("pin was moved", out)
+
+    def test_unreadable_suite_fails_cleanly(self):
+        suite = self.make_suite(BASE, pin=False)
+        (suite / "good/dir.ndjson").mkdir()
+        code, out = self.verify(suite)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot read the suite", out)
+
     def test_suite_hash_depends_on_tests_only(self):
         a = self.make_suite(BASE, pin=False)
         b = self.make_suite(reversed(list(BASE)), pin=False)  # other creation order
