@@ -14,7 +14,9 @@ from mojolean.env import (
     C_DEFN,
     C_THM,
     C_OPAQUE,
+    C_INDUCT,
     C_CTOR,
+    C_REC,
     H_OPAQUE,
     H_ABBREV,
     H_REGULAR,
@@ -28,10 +30,12 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel
 from mojolean.json import Json, J_STR, J_OBJ
-from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop
+from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import nat_from_decimal
 from mojolean.pp import pp
+from mojolean.nat_primitives import NatReference, is_nat_type_name, check_nat_inductives
+from mojolean.nat_reference import nat_reference
 
 
 struct Pending(Copyable, Movable):
@@ -48,6 +52,7 @@ struct Loader(Movable):
     var level_map: List[UInt32]
     var expr_map: List[UInt32]
     var pending: List[Pending]
+    var nat_refs: NatReference
     var decls: Int
     var line_no: Int
     var current: String
@@ -60,6 +65,7 @@ struct Loader(Movable):
         self.level_map.append(0)
         self.expr_map = List[UInt32]()
         self.pending = List[Pending]()
+        self.nat_refs = NatReference()
         self.decls = 0
         self.line_no = 0
         self.current = String("")
@@ -355,6 +361,57 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     ld.check_ns += Int(perf_counter_ns() - t0)
 
 
+def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
+    # Intern the trusted expressions into the same stores, so structural comparison
+    # uses exact ids and is independent of the expression numbering in the input.
+    var source = nat_reference()
+    var bytes = List[UInt8]()
+    for b in source.as_bytes():
+        bytes.append(b)
+    var j = Json(bytes^)
+    var refs = Loader()
+    var start = 0
+    while start < j.size():
+        var end = j.line_end(start)
+        if not fast_record(k, refs, j, start, end):
+            var root = j.parse(start, end)
+            var node = j.get(root, "reference")
+            var name = _name(refs, j, j.get(node, "name"))
+            var kind = j.str_at(node, "kind")
+            var tag: UInt8
+            if kind == "def":
+                tag = C_DEFN
+            elif kind == "ind":
+                tag = C_INDUCT
+            elif kind == "ctor":
+                tag = C_CTOR
+            elif kind == "rec":
+                tag = C_REC
+            elif kind == "thm":
+                tag = C_THM
+            elif kind == "opaque":
+                tag = C_OPAQUE
+            elif kind == "axiom":
+                tag = C_AXIOM
+            else:
+                raise Error("invalid built-in Nat reference")
+            var ci = ConstInfo(tag, name, _names(refs, j, j.get(node, "levelParams")), _expr(refs, j, node, "type"))
+            ci.safety = UNSAFE if j.bool_at(node, "unsafe") else SAFE
+            if tag == C_DEFN:
+                ci.value = _expr(refs, j, node, "value")
+            elif tag == C_INDUCT:
+                ci.num_params = j.int_at(node, "numParams")
+                ci.ctors = _names(refs, j, j.get(node, "ctors"))
+                ci.all = _names(refs, j, j.get(node, "all"))
+            elif tag == C_CTOR or tag == C_REC:
+                ci.induct = _name(refs, j, j.get(node, "induct"))
+            ld.nat_refs.env.add(ci^)
+            var deps = j.get(node, "requires")
+            if deps >= 0:
+                ld.nat_refs.requires[name] = _names(refs, j, deps)
+        start = end + 1
+
+
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     var v = j.get(root, "bvar")
     if v >= 0:
@@ -409,7 +466,11 @@ def _hints(j: Json, v: Int) raises -> Tuple[UInt8, UInt32]:
     return (H_REGULAR, UInt32(j.int_at(h, "regular")))
 
 
-def check_type_header(mut k: Kernel, name: UInt32, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
+def check_type_header(
+    mut k: Kernel, name: UInt32, lparams: List[UInt32], type: UInt32, safety: UInt8, definition: Bool = False
+) raises:
+    if is_nat_type_name(k, name) or (not definition and is_nat_bin_op(k, name)):
+        reject("invalid declaration for Nat primitive " + k.name_str(name))
     check_name(k, name)
     check_dup_lparams(k, lparams)
     k.reset(lparams.copy(), safety)
@@ -446,15 +507,20 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var sf = j.str_at(v, "safety")
         var safety = UNSAFE if sf == "unsafe" else (PARTIAL if sf == "partial" else SAFE)
         var hints = _hints(j, v)
-        check_type_header(k, name, lps, type, safety)
+        check_type_header(k, name, lps, type, safety, definition=True)
         var ci = ConstInfo(C_DEFN, name, lps.copy(), type)
         ci.value = value
         ci.safety = safety
         ci.hint_kind = hints[0]
         ci.hint_height = hints[1]
+        var native_nat = is_nat_bin_op(k, name)
+        if native_nat:
+            ld.nat_refs.check(k, ci)
         if safety == SAFE:
             check_value(k, type, value)
             k.env.add(ci^)
+            if native_nat:
+                k.native_nat_ops.put(name, 1)
         else:
             # unsafe and partial definitions may be (mutually) recursive: add first, check later
             var idx = k.env.size()
@@ -591,6 +657,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     var num_nested = types[0].num_nested
     if len(recs) != len(types) + num_nested:
         reject("number of exported recursors disagrees with the derived declaration")
+    var declares_nat = check_nat_inductives(k, types, lparams, is_unsafe)
     add_inductive(k, lparams, nparams, types, recs, is_unsafe)
     # the exported metadata must agree with what the checker derived
     for t in range(len(types)):
@@ -606,6 +673,9 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
             or k.env.consts[ci].num_fields != ctor_nfields[i]
         ):
             reject("exported constructor metadata disagrees with the derived value")
+    if declares_nat:
+        load_nat_reference(k, ld)
+        k.nat_validated = True
 
 
 def finish(mut k: Kernel, mut ld: Loader) raises:

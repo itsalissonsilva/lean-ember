@@ -48,10 +48,13 @@ file.
 
 - Declarations are checked in file order; a name may not be declared twice.
 - Theorem types must be propositions; safe declarations may not use unsafe or partial ones.
-- Nat literal operations are computed natively (`Nat.add`, `sub`, `mul`, `div`, `mod`,
-  `gcd`, `beq`, `ble`, `land`, `lor`, `xor`, `pow`, `shiftLeft`, `shiftRight`), as in the
-  official kernel. **Not yet implemented:** the official kernel's check that these
-  constants (and `Nat`, `String`, etc.) have their expected definitions when declared.
-  The Arena guarantees an official prelude, so this does not affect Arena results, but it
-  must be added before the checker is trusted on adversarial input (see ROADMAP.md).
+- The checker requires the standard `Nat` inductive type with `Nat.zero` and `Nat.succ`.
+  Each of the 14 native `Nat` operations is enabled only after its definition and its
+  transitive dependencies match the reference prelude and the definition passes ordinary
+  type checking. The comparison uses interned expression structure and accepts any
+  type-checked theorem proof of the same proposition. Recursors are derived from the
+  matched inductive declarations.
+- The native Nat reference comes from the pinned Lean 4.36.0 `Init` export. To regenerate
+  it from a trusted toolchain, run `scripts/fetch-large.sh init`, then run
+  `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson > src/mojolean/nat_reference.mojo`.
 - Resource limits (huge `Nat.pow` exponents, fuel exhaustion) decline instead of rejecting.
