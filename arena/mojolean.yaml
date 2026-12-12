@@ -2,25 +2,37 @@
 # It follows schemas/checker.json of leanprover/lean-kernel-arena as of 0702640 (2026-12-11).
 #
 # Before submitting:
-#  * make this repository public and set `rev` to the commit to submit (`ref` is its branch;
-#    `rev` is quoted so that YAML always reads it as a string);
+#  * make this repository public: the arena fetches `rev` by hash (it does not use `ref` once
+#    `rev` is set), so set `rev` to the commit to submit, quoted so that YAML reads a string;
 #  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
 #    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
-#    (one pull request to leanprover/lean-kernel-arena, or part of the submission's).
+#    (one pull request to leanprover/lean-kernel-arena, or part of the submission's);
+#  * confirm the build in the arena's Nix shell (`nix develop`, or the CI of that pull
+#    request): it has not been tried there.
 #
-# The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell
-# (python3 and a C compiler included) on Ubuntu 22.04 (glibc 2.35; the Mojo wheel needs
-# glibc >= 2.34). Exit codes: 0 accept, 1 reject, 2 decline; anything else is an error.
+# The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell, on
+# an Ubuntu 22.04 runner with 16 GB. Exit codes: 0 accept, 1 reject, 2 decline; anything
+# else (mojolean uses 3 for usage and internal errors) is recorded as an error.
 #
-# The binary loads Mojo's runtime libraries from .venv through its rpath, so the build must
-# keep .venv in place.
+# Linking: Mojo links with the first `cc` on PATH and ignores $CC. In the Nix shell that is
+# Nix's gcc wrapper, which would make the binary use Nix's glibc loader; that loader does not
+# find Ubuntu's libstdc++, which Mojo's runtime libraries need. So the build puts /usr/bin
+# (the runner's gcc) first. The binary loads Mojo's runtime libraries from .venv through a
+# RUNPATH holding the checkout's absolute path, so build and run must use the same checkout
+# and .venv must stay. The build ends by running the binary without arguments: exit 3 (usage)
+# shows that it starts and finds its libraries, so a broken link fails the build instead of
+# every test.
+#
+# mathlib is declined: the whole export is read into memory, and std (584 MB) peaks at
+# about 1.9 GB, so mathlib (5.9 GB) would need about 19 GB at that ratio, more than the
+# runner's 16 GB.
 description: |
   **mojolean** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
   Its type checker and inductive-declaration code are a port of
   [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
   term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and
   inductive metadata are derived by the checker and only compared with the export.
-  Single-threaded; the whole export is held in memory.
+  Single-threaded; the whole export is held in memory, so it declines mathlib.
 version: "0.1.0"
 language: mojo
 url: https://github.com/itsalissonsilva/mojo-lean
@@ -30,7 +42,9 @@ build: |
   python3 -m venv .venv
   .venv/bin/pip install -q --disable-pip-version-check mojo==1.2.0
   mkdir -p build
-  .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
+  PATH=/usr/bin:$PATH .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
+  ./build/mojolean > /dev/null; test $? -eq 3
+declines: [mathlib]
 run: |
-  ulimit -s unlimited
+  ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
   ./build/mojolean "$IN"
