@@ -1,26 +1,34 @@
 # Draft Lean Kernel Arena checker definition (checkers/mojolean.yaml in the arena repo).
+# It follows schemas/checker.json of leanprover/lean-kernel-arena as of 0702640 (2026-12-11).
 #
 # Before submitting:
-#  * publish this repository and fill in url/rev;
+#  * make this repository public and set `rev` to the commit to submit (`ref` is its branch;
+#    `rev` is quoted so that YAML always reads it as a string);
 #  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
 #    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
-#    (one pull request to leanprover/lean-kernel-arena);
-#  * confirm the arena runner can pip-install Mojo (Linux x86-64-v3, glibc >= 2.34).
+#    (one pull request to leanprover/lean-kernel-arena, or part of the submission's).
+#
+# The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell
+# (python3 and a C compiler included) on Ubuntu 22.04 (glibc 2.35; the Mojo wheel needs
+# glibc >= 2.34). Exit codes: 0 accept, 1 reject, 2 decline; anything else is an error.
+#
+# The binary loads Mojo's runtime libraries from .venv through its rpath, so the build must
+# keep .venv in place.
 description: |
   **mojolean** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
   Its type checker and inductive-declaration code are a port of
   [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
   term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and
   inductive metadata are derived by the checker and only compared with the export.
-  Single-threaded.
+  Single-threaded; the whole export is held in memory.
 version: "0.1.0"
 language: mojo
-url: https://github.com/OWNER/mojo-lean
+url: https://github.com/itsalissonsilva/mojo-lean
 ref: main
-rev: 0000000
+rev: "e3f7a1b0b2813b0c25177391206737996588d0fd"
 build: |
   python3 -m venv .venv
-  .venv/bin/pip install -q mojo==1.2.0
+  .venv/bin/pip install -q --disable-pip-version-check mojo==1.2.0
   mkdir -p build
   .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
 run: |
