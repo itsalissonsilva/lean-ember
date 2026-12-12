@@ -1,11 +1,12 @@
 # Results
 
-All numbers are measured, not projected. Machine: Windows 11 laptop, WSL 2 Ubuntu 24.04,
-8 logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from Lean
+All numbers are measured, not projected. Machine: Windows 11 laptop, WSL 2 Ubuntu 24.04, 8
+logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from Lean
 v4.36.0 (the Arena round's Lean version), on the same machine and files. This machine is
 about 5× slower than the Arena runner (official `init`: 233.7 s here, 46.7 s on the Arena),
-so only same-machine ratios are meaningful. Background load varied between runs; treat
-small differences as noise.
+so only same-machine ratios are meaningful. Background load varied between runs; treat small
+differences as noise. One later measurement, marked as such, comes from a second machine
+(native Linux).
 
 ## Correctness: Arena suite (all tests under 10 MB: 140 good + 98 bad)
 
@@ -43,7 +44,24 @@ correct, 0 wrong, 0 declined**; only `perf/magma-list-deep-n36` timed out (300 s
 | mojolean, flat hash maps build | accept | 330.7 s (checking 260 s, reading 44 s) | 2.14 GB |
 | mojolean, + zero-copy reader and scratch maps | accept | **211.2 s** (checking 176 s, reading 17 s) | 2.22 GB |
 
-The store-rollback build (lower memory) has not yet been measured on `init`.
+The store-rollback build (lower memory) has not yet been measured on `init` on this machine.
+
+**Current `main` on a second machine** (commit 480357f, with store rollback and the Nat
+primitive checks): native Linux, Intel i7-8750H (6 cores, 12 threads), 15 GB RAM. Single
+runs, one after the other, with nothing else heavy running; peak RSS in MiB.
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 68.7 s | 598 MiB |
+| mojolean 480357f | accept | 84.0 s (checking 78.5 s, reading 5.6 s) | 1006 MiB |
+
+Here mojolean takes 1.22× the official time. That ratio cannot be compared with the 0.90× of
+the table above: the official checker ran 3.4× faster on this machine but mojolean only 2.5×
+faster, and these single runs cannot tell whether WSL 2 penalised the official checker more or
+mojolean has slowed down since. Reading is under 7% of the run, so the time is in checking.
+Peak memory is 1006 MiB (1.05 GB), against 2.2 GB in the last measurement above. The official
+checker's peak is close on both machines: 610 MB there (unit as recorded), 598 MiB (627 MB)
+here.
 
 ## Optimization history (same files, single runs)
 
