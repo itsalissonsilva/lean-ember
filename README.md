@@ -81,6 +81,12 @@ scripts/test.sh           # bignum differential tests + every Arena test, scored
 `tests/run_arena.py` prints a table per test group (correct / wrong / declined / error) and
 lists every non-correct test. Its exit status is non-zero if any bad test is accepted.
 
+`tests/extra/` holds a few more tests in the same layout, for kernel rules that no Arena bad
+test exercises (found by the mutation selftest below). Each bad test has a good twin that
+differs only in the point under test, and every test gives the same verdict with the official
+`leanchecker --from-export`. `python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson`
+regenerates them.
+
 ### Continuous integration
 
 `scripts/ci.sh` runs what the CI workflow (`.github/workflows/ci.yml`) runs: the unit tests, the
@@ -110,8 +116,9 @@ python3 tests/mutation/selftest.py --list     # the mutants, without running the
 The selftest weakens one kernel rule at a time and checks whether a bad Arena test notices. It
 removes each `reject(...)` call in turn, and also applies the hand-written mutants in
 `tests/mutation/mutants.py`: proof irrelevance, eta, level comparison, Nat literal reduction and
-so on. Each mutant is built and run on every bad test and on the quick good tests listed in
-`tests/mutation/quick-good.txt`. It is reported as one of:
+so on. Each mutant is built and run on every bad test (the Arena's and `tests/extra`'s), on the
+quick good tests listed in `tests/mutation/quick-good.txt` and on the good tests in
+`tests/extra`. It is reported as one of:
 
 - *killed*: some bad test is accepted;
 - *breaks-good*: some good test is rejected or crashes;

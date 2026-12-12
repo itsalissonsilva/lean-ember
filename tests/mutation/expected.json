@@ -3,14 +3,6 @@
   "status": "masked",
   "why": "checking reuses results computed without checking"
  },
- "defeq-binder-skip-domains": {
-  "status": "survived",
-  "why": "lambdas/pis are compared without comparing binder domains"
- },
- "defeq-const-ignore-levels": {
-  "status": "survived",
-  "why": "constants with the same name are equal at any universe levels"
- },
  "drop-reject:inductive:_add_inductive_core:constructor-does-not-match-inductive-datatype-parameters": {
   "status": "masked",
   "why": "inductive.mojo _add_inductive_core: removes reject(\"constructor does not match inductive datatype parameters\")"
@@ -54,10 +46,6 @@
  "drop-reject:inductive:_compare_rec:recursor-missing-from-the-export": {
   "status": "crashes",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor missing from the export: \" + k.name_str(ours.name))"
- },
- "drop-reject:inductive:_compare_rec:recursor-rule-disagrees-with-the-derived-rule": {
-  "status": "masked",
-  "why": "inductive.mojo _compare_rec: removes reject(\"recursor rule disagrees with the derived rule\")"
  },
  "drop-reject:inductive:_compare_rec:recursor-rules-disagree": {
   "status": "survived",
@@ -277,15 +265,11 @@
  },
  "eta-skip-type": {
   "status": "survived",
-  "why": "function eta without checking that the other side is a function"
+  "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
  },
  "eta-struct-skip-type": {
   "status": "masked",
   "why": "structure eta without checking that both sides have the same type"
- },
- "eta-struct-whnf-in-prop": {
-  "status": "survived",
-  "why": "structure eta expansion in whnf for structures in Prop"
  },
  "lambda-domain-unchecked": {
   "status": "masked",
@@ -294,14 +278,6 @@
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"
- },
- "nat-mod-is-div": {
-  "status": "survived",
-  "why": "Nat.mod literal reduction computes division"
- },
- "proof-irrel-skip-type-compare": {
-  "status": "survived",
-  "why": "two proofs are equal even when they prove different propositions"
  },
  "unit-like-skip-type": {
   "status": "masked",
