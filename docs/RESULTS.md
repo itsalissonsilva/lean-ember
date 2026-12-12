@@ -63,6 +63,21 @@ Peak memory is 1006 MiB (1.05 GB), against 2.2 GB in the last measurement above.
 checker's peak is close on both machines: 610 MB there (unit as recorded), 598 MiB (627 MB)
 here.
 
+## Large test: `std` (Lean core and Std, 101,146 declarations, 584 MB, 10.6 M lines)
+
+Second machine only (same as the `init` run above), same kernel source as 480357f (later
+merges changed tests and scripts, not `.mojo` files). Export built with
+`scripts/fetch-large.sh std`. Single runs, one after the other; peak RSS in MiB.
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 111.3 s | 951 MiB |
+| mojolean 480357f | accept | 145.8 s (checking 136.4 s, reading 9.3 s) | 1886 MiB |
+
+mojolean accepts all 101,146 declarations, as the official checker does. It takes 1.31× the
+official time (1.22× on `init` on this machine) and 1.98× its peak memory (1.68× on
+`init`). As on `init`, reading is under 7% of the run.
+
 ## Optimization history (same files, single runs)
 
 | Change | `grind-ring-5` (10 MB) | `init-prelude` (3.6 MB) |
