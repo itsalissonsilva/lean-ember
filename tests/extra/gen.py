@@ -13,12 +13,13 @@ The tests of the Bool, Char.ofNat and String.ofList primitives follow Lean4Lean,
 their shapes; their good twin is one unbroken environment, and the two that prove
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
-Every test here must be rejected (bad) or accepted (good) by the official kernel too:
-    leanchecker --from-export FILE
+Every test here must be rejected (bad) or accepted (good) by the official kernel too,
 except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives and
-accepts them.
+accepts them. To check that against leanchecker:
+    python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -533,7 +534,26 @@ TESTS = {
 OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name"}
 
 
+def check_official(leanchecker):
+    """Run leanchecker on every test; exit non-zero if a verdict is not the documented one."""
+    wrong = []
+    for name in TESTS:
+        for bad in (False, True):
+            path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            code = subprocess.run([leanchecker, "--from-export", str(path)], capture_output=True).returncode
+            if code not in (0, 1):
+                sys.exit(f"leanchecker exited with {code} on {path.relative_to(HERE)}")
+            accepts = code == 0
+            if accepts != (not bad or name in OFFICIAL_ACCEPTS):
+                wrong.append(str(path.relative_to(HERE)))
+            print(f"{'accept' if accepts else 'reject'}  {path.relative_to(HERE)}")
+    if wrong:
+        sys.exit(f"official verdicts differ from the documented ones: {wrong}")
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-official":
+        return check_official(sys.argv[2])
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     prelude = Path(sys.argv[1])

@@ -83,12 +83,14 @@ lists every non-correct test. Its exit status is non-zero if any bad test is acc
 
 `tests/extra/` holds a few more tests in the same layout, for kernel rules that no Arena bad
 test exercises (found by the mutation selftest below). Each bad test has a good twin that
-differs only in the point under test, and every test gives the same verdict with the official
-`leanchecker --from-export`, except the bad tests of the `Bool`, `Char.ofNat` and
-`String.ofList` primitives. Those follow Lean4Lean, which checks the primitives' shapes. The
-official C++ kernel checks none of them and accepts these tests, including two that prove
-`∀ p : Prop, p` from a string literal with no axioms (`OFFICIAL_ACCEPTS` in the generator).
-`python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson` regenerates them.
+differs only in the point under test (with the exceptions noted in the generator), and every
+test gives the same verdict with the official `leanchecker --from-export`, except the bad tests
+of the `Bool`, `Char.ofNat` and `String.ofList` primitives. Those follow Lean4Lean, which checks
+the primitives' shapes. The official C++ kernel checks none of them and accepts these tests,
+including two that prove `∀ p : Prop, p` from a string literal without using any axiom
+(`OFFICIAL_ACCEPTS` in the generator). `python3 tests/extra/gen.py
+tests/arena/good/init-prelude.ndjson` regenerates them; `python3 tests/extra/gen.py
+--check-official LEANCHECKER` checks the official verdicts.
 
 ### Continuous integration
 
