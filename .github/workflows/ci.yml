@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseded pull request runs are cancelled; every push to main gets a full run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Pinned Arena suite hash
+        id: pin
+        run: echo "sha=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["suite_sha256"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Mojo toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/mojo-lean-venv
+          key: mojo-venv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      # Keeps the pinned suite available after arena.lean-lang.org moves to a new round
+      # (while the cache entry lives: GitHub evicts entries unused for 7 days).
+      - name: Restore the pinned Arena tarball
+        id: arena-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/arena-pinned/lean-arena-tests.tar.gz
+          key: arena-tests-${{ steps.pin.outputs.sha }}
+
+      - name: Set up Mojo
+        run: bash scripts/setup.sh
+
+      - name: Build, unit tests, Arena suite and ratchet
+        run: bash scripts/ci.sh --timeout 900
+
+      - name: Save the pinned Arena tarball
+        if: always() && steps.arena-cache.outputs.cache-hit != 'true' && hashFiles('build/arena-pinned/lean-arena-tests.tar.gz') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: build/arena-pinned/lean-arena-tests.tar.gz
+          key: arena-tests-${{ steps.pin.outputs.sha }}
+
+      - name: Upload Arena results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: arena-results
+          path: build/arena-results.json
+          if-no-files-found: warn

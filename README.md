@@ -87,6 +87,24 @@ differs only in the point under test, and every test gives the same verdict with
 `leanchecker --from-export`. `python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson`
 regenerates them.
 
+### Continuous integration
+
+`scripts/ci.sh` runs what the CI workflow (`.github/workflows/ci.yml`) runs: the unit tests, the
+build, the bignum test, the Nat primitive checks, and the small Arena suite pinned in
+`tests/arena-baseline.json`. The pin is a hash of the tests' content, not of the tarball, so a
+repacked tarball with the same tests still matches. `tests/check_ratchet.py` then gates the run
+against that baseline. The run fails on any wrong verdict, on any test the baseline records as
+correct that is no longer correct (timeouts included), and on any change to the set of tests.
+When a test becomes correct, or the Arena publishes different tests (set `suite_sha256` to the
+hash the failing run prints), record it with
+
+```sh
+python3 tests/check_ratchet.py build/arena-results.json --suite build/arena-pinned/suite --update
+```
+
+adding `--allow-removed` when a new suite drops tests. `--update` refuses to write a baseline
+with wrong verdicts or regressions.
+
 ### Mutation selftest
 
 ```sh
