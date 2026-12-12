@@ -5,7 +5,7 @@ logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from
 v4.36.0 (the Arena round's Lean version), on the same machine and files. This machine is
 about 5× slower than the Arena runner (official `init`: 233.7 s here, 46.7 s on the Arena),
 so only same-machine ratios are meaningful. Background load varied between runs; treat small
-differences as noise. One later measurement, marked as such, comes from a second machine
+differences as noise. Later measurements, marked as such, come from a second machine
 (native Linux).
 
 ## Correctness: Arena suite (all tests under 10 MB: 140 good + 98 bad)
@@ -65,9 +65,9 @@ here.
 
 ## Large test: `std` (Lean core and Std, 101,146 declarations, 584 MB, 10.6 M lines)
 
-Second machine only (same as the `init` run above), same kernel source as 480357f (later
-merges changed tests and scripts, not `.mojo` files). Export built with
-`scripts/fetch-large.sh std`. Single runs, one after the other; peak RSS in MiB.
+Second machine only (the i7-8750H of the second `init` table), with the same binary as that
+run, built at 480357f; later merges touched no `.mojo` files or build scripts. Export built
+with `scripts/fetch-large.sh std`. Single runs, one after the other; peak RSS in MiB.
 
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
