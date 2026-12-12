@@ -99,7 +99,8 @@ The selftest weakens one kernel rule at a time and checks whether a bad Arena te
 removes each `reject(...)` call in turn, and also applies the hand-written mutants in
 `tests/mutation/mutants.py`: proof irrelevance, eta, level comparison, Nat literal reduction and
 so on. Each mutant is built and run on every bad test (the Arena's and `tests/extra`'s), on the
-quick good tests listed in `tests/mutation/quick-good.txt` and on the good tests in `tests/extra`. It is reported as one of:
+quick good tests listed in `tests/mutation/quick-good.txt` and on the good tests in
+`tests/extra`. It is reported as one of:
 
 - *killed*: some bad test is accepted;
 - *breaks-good*: some good test is rejected or crashes;

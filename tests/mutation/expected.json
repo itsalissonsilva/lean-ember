@@ -47,10 +47,6 @@
   "status": "crashes",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor missing from the export: \" + k.name_str(ours.name))"
  },
- "drop-reject:inductive:_compare_rec:recursor-rule-disagrees-with-the-derived-rule": {
-  "status": "masked",
-  "why": "inductive.mojo _compare_rec: removes reject(\"recursor rule disagrees with the derived rule\")"
- },
  "drop-reject:inductive:_compare_rec:recursor-rules-disagree": {
   "status": "survived",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor rules disagree\")"
