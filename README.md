@@ -90,9 +90,9 @@ regenerates them.
 ### Continuous integration
 
 `scripts/ci.sh` runs what the CI workflow (`.github/workflows/ci.yml`) runs: the unit tests, the
-build, the bignum test, the Nat primitive checks, and the small Arena suite pinned in
-`tests/arena-baseline.json`. The pin is a hash of the tests' content, not of the tarball, so a
-repacked tarball with the same tests still matches. `tests/check_ratchet.py` then gates the run
+build, the bignum test, the hash map test, the Nat primitive checks, and the small Arena suite
+pinned in `tests/arena-baseline.json`. The pin is a hash of the tests' content, not of the
+tarball, so a repacked tarball with the same tests still matches. `tests/check_ratchet.py` then gates the run
 against that baseline. The run fails on any wrong verdict, on any test the baseline records as
 correct that is no longer correct (timeouts included), and on any change to the set of tests.
 When a test becomes correct, or the Arena publishes different tests (set `suite_sha256` to the
@@ -148,7 +148,7 @@ prints its own split between reading the export and checking declarations.
 src/main.mojo            command line
 src/mojolean/            the checker (see docs/ARCHITECTURE.md)
 tests/run_arena.py       Arena-style scoring
-tests/unit/              bignum differential test
+tests/unit/              bignum differential test, hash map test
 scripts/                 setup, build, test, benchmark, data fetching
 docs/                    architecture, results, roadmap
 ```
