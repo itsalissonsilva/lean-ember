@@ -631,6 +631,31 @@ def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
     return h
 
 
+comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
+"""An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
+
+
+@always_inline
+def _etag(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt32:
+    """The low 32 bits of a node's hash: its home slot is `tag & mask`, and the slot keeps it."""
+    return _ehash(k, a, b, c).cast[DType.uint32]()
+
+
+@always_inline
+def _slot(tag: UInt32, id: UInt32) -> UInt64:
+    return (UInt64(tag) << 32) | UInt64(id)
+
+
+@always_inline
+def _slot_tag(s: UInt64) -> UInt32:
+    return (s >> 32).cast[DType.uint32]()
+
+
+@always_inline
+def _slot_id(s: UInt64) -> UInt32:
+    return s.cast[DType.uint32]()
+
+
 struct ExprStore(Movable):
     var kind: List[UInt8]
     var a: List[UInt32]
@@ -638,7 +663,10 @@ struct ExprStore(Movable):
     var c: List[UInt32]
     var lbr: List[UInt32]
     var flags: List[UInt8]
-    var slots: List[UInt32]
+    # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
+    # probe skips other nodes, and growing or deleting finds home slots, without reading
+    # the node columns. The tag fixes the home slot, so the table has at most 2^32 slots.
+    var slots: List[UInt64]
     var mask: Int
     var inst_map: GenMap
     var lift_map: GenMap
@@ -656,7 +684,7 @@ struct ExprStore(Movable):
         self.c = List[UInt32]()
         self.lbr = List[UInt32]()
         self.flags = List[UInt8]()
-        self.slots = List[UInt32](length=1 << 16, fill=NONE)
+        self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.inst_map = GenMap()
         self.lift_map = GenMap()
@@ -685,13 +713,16 @@ struct ExprStore(Movable):
 
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
-        self.slots = List[UInt32](length=cap, fill=NONE)
+        var old = self.slots^
+        self.slots = List[UInt64](length=cap, fill=SLOT_EMPTY)
         self.mask = cap - 1
-        for id in range(len(self.kind)):
-            var h = Int(_ehash(self.kind[id], self.a[id], self.b[id], self.c[id])) & self.mask
-            while self.slots[h] != NONE:
-                h = (h + 1) & self.mask
-            self.slots[h] = UInt32(id)
+        for j in range(len(old)):
+            var s = old[j]
+            if s != SLOT_EMPTY:
+                var h = Int(_slot_tag(s)) & self.mask
+                while self.slots[h] != SLOT_EMPTY:
+                    h = (h + 1) & self.mask
+                self.slots[h] = s
 
     def truncate(mut self, n: Int):
         """Forget every node with id >= n (the newest ones), as if they were never created.
@@ -710,18 +741,17 @@ struct ExprStore(Movable):
     def _unslot(mut self, id: UInt32):
         """Remove `id` from the open-addressing table (backward-shift deletion)."""
         var ii = Int(id)
-        var h = Int(_ehash(self.kind[ii], self.a[ii], self.b[ii], self.c[ii])) & self.mask
-        while self.slots[h] != id:
+        var h = Int(_etag(self.kind[ii], self.a[ii], self.b[ii], self.c[ii])) & self.mask
+        while _slot_id(self.slots[h]) != id:
             h = (h + 1) & self.mask
         var hole = h
         var j = h
         while True:
             j = (j + 1) & self.mask
             var s = self.slots[j]
-            if s == NONE:
+            if s == SLOT_EMPTY:
                 break
-            var si = Int(s)
-            var home = Int(_ehash(self.kind[si], self.a[si], self.b[si], self.c[si])) & self.mask
+            var home = Int(_slot_tag(s)) & self.mask
             # move s into the hole if its home position is not cyclically in (hole, j]
             var in_range: Bool
             if hole <= j:
@@ -731,18 +761,21 @@ struct ExprStore(Movable):
             if not in_range:
                 self.slots[hole] = s
                 hole = j
-        self.slots[hole] = NONE
+        self.slots[hole] = SLOT_EMPTY
 
     def intern(mut self, k: UInt8, a: UInt32, b: UInt32, c: UInt32, lbr: UInt32, flags: UInt8) -> UInt32:
         self.n_intern += 1
-        var h = Int(_ehash(k, a, b, c)) & self.mask
+        var tag = _etag(k, a, b, c)
+        var h = Int(tag) & self.mask
         while True:
             var s = self.slots[h]
-            if s == NONE:
+            if s == SLOT_EMPTY:
                 break
-            var si = Int(s)
-            if self.kind[si] == k and self.a[si] == a and self.b[si] == b and self.c[si] == c:
-                return s
+            if _slot_tag(s) == tag:
+                var sid = _slot_id(s)
+                var si = Int(sid)
+                if self.kind[si] == k and self.a[si] == a and self.b[si] == b and self.c[si] == c:
+                    return sid
             h = (h + 1) & self.mask
         var id = UInt32(len(self.kind))
         self.kind.append(k)
@@ -751,7 +784,7 @@ struct ExprStore(Movable):
         self.c.append(c)
         self.lbr.append(lbr)
         self.flags.append(flags)
-        self.slots[h] = id
+        self.slots[h] = _slot(tag, id)
         if len(self.kind) * 2 > self.mask + 1:
             self._grow()
         return id
