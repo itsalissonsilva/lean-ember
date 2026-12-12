@@ -269,7 +269,7 @@
  },
  "eta-skip-type": {
   "status": "survived",
-  "why": "function eta without checking that the other side is a function. Believed unobservable: a lambda is only compared with a term of the same (Pi) type, never with a type, so the other side is always a function; the check is defence in depth, as in the official kernel"
+  "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
  },
  "eta-struct-skip-type": {
   "status": "masked",
@@ -282,10 +282,6 @@
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"
- },
- "proof-irrel-skip-type-compare": {
-  "status": "survived",
-  "why": "two proofs are equal even when they prove different propositions. Believed unobservable: is_def_eq is only called on two types, or on two terms of the same type, and a type is never a proof; the type comparison is defence in depth, as in the official kernel"
  },
  "unit-like-skip-type": {
   "status": "masked",

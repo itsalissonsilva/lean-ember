@@ -14,9 +14,9 @@ Mutants:
     not a single rejection (definitional equality, reduction, universe levels).
 
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
-tests listed in tests/mutation/quick-good.txt, and is classed as below. The tests in
-tests/extra (written for rules no Arena bad test reaches; see tests/extra/gen.py) join the
-suite as extra/bad/... and extra/good/...; their good tests are always among the quick ones.
+tests listed in tests/mutation/quick-good.txt and the good tests in tests/extra. The tests in
+tests/extra, written for rules no Arena bad test reaches (see tests/extra/gen.py), join the
+suite as extra/bad/... and extra/good/.... Each mutant is classed as:
   * killed:      some bad test is accepted (exit 0): the suite depends on the rule;
   * breaks-good: some quick good test is rejected or crashes: the mutant is caught, but by
                  the good tests; no bad test pins the rule (it is not a pure weakening);
@@ -181,6 +181,13 @@ def read_sources(src_dir: Path) -> dict:
     return {p.name: p.read_text() for p in sorted((src_dir / PKG).glob("*.mojo"))}
 
 
+def discover(root: Path, prefix: str = "") -> dict:
+    """The .ndjson tests under root/bad and root/good, as sorted (name, path) lists keyed by kind;
+    names are prefix + 'bad/...' or prefix + 'good/...'."""
+    return {kind: sorted((f"{prefix}{kind}/{p.relative_to(root / kind).as_posix()}", p)
+                         for p in (root / kind).rglob("*.ndjson")) for kind in ("bad", "good")}
+
+
 def build(work: Path, files: dict, mojo: str) -> tuple:
     if work.exists():
         shutil.rmtree(work)
@@ -298,7 +305,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tests", default=str(ROOT / "tests" / "arena"))
     ap.add_argument("--extra-tests", default=str(ROOT / "tests" / "extra"),
-                    help="more good/ and bad/ tests, named extra/...; skipped if the directory is missing")
+                    help="more good/ and bad/ tests, named extra/... (default tests/extra); '' for none")
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 3),
                     help="mutants at a time (default 3; each can use up to ~2 GB of memory)")
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per test")
@@ -335,13 +342,16 @@ def main(argv=None) -> int:
         print(f"selftest: FAIL: cannot read {args.expected}: {e}")
         return 1
     stale = sorted(set(expected) - {m["id"] for m in muts})
-    suite = {kind: sorted((f"{kind}/{p.relative_to(Path(args.tests, kind))}", p)
-                          for p in Path(args.tests, kind).rglob("*.ndjson")) for kind in ("bad", "good")}
+    suite = discover(Path(args.tests))
     if not suite["bad"] or not suite["good"]:
         print(f"selftest: FAIL: no bad or no good tests under {args.tests} (run scripts/fetch-tests.sh)")
         return 1
-    extra = {kind: sorted((f"extra/{kind}/{p.relative_to(Path(args.extra_tests, kind))}", p)
-                          for p in Path(args.extra_tests, kind).rglob("*.ndjson")) for kind in ("bad", "good")}
+    extra = {"bad": [], "good": []}
+    if args.extra_tests:
+        extra = discover(Path(args.extra_tests), "extra/")
+        if not extra["bad"] or not extra["good"]:
+            print(f"selftest: FAIL: no bad or no good tests under {args.extra_tests} (--extra-tests '' for none)")
+            return 1
     for kind in ("bad", "good"):
         suite[kind] += extra[kind]
     try:

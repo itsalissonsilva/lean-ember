@@ -4,8 +4,9 @@
     python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson
 
 Each bad test targets a kernel rule that no Arena bad test exercised (see
-tests/mutation/expected.json), and has a good twin that differs only in the point under test,
-so a rejection of the bad test can only come from that rule. Tests that need Nat, Eq or And
+tests/mutation/expected.json), and has a good twin that differs only in the point under test
+(prop-structure-eta needs a different major premise in its twin; see there), so a rejection of
+the bad test can only come from that rule. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too:
@@ -114,11 +115,15 @@ class Export:
 
     # -- importing declarations from another export ------------------------------------
 
-    def import_closure(self, path, roots):
-        """Copy the declarations named in roots, and everything they depend on, from an export."""
+    def import_closure(self, path, roots, patch=None):
+        """Copy the declarations named in roots, and everything they depend on, from an export.
+        patch(record) may change each remapped declaration record before it is written."""
         src = Prelude(path)
         for rec in src.closure(roots):
-            self.rows.append(src.remap_decl(rec, self))
+            rec = src.remap_decl(rec, self)
+            if patch:
+                patch(rec)
+            self.rows.append(rec)
 
 
 class Prelude:
@@ -177,6 +182,12 @@ class Prelude:
             r = self.exprs[i]
             if "const" in r:
                 out.add(self.names[r["const"]["name"]])
+            elif "proj" in r:
+                out.add(self.names[r["proj"]["typeName"]])
+            elif "natVal" in r:
+                out.add(("Nat",))
+            elif "strVal" in r:
+                out.add(("String",))
             for k in ("app", "lam", "forallE", "letE", "proj", "mdata"):
                 if k in r:
                     b = r[k]
@@ -200,7 +211,10 @@ class Prelude:
                 used |= {self.names[n] for n in self._declared(r)}
             if "quot" in r:
                 used.add(("Eq",))
-            todo += [u for u in used if u in self.by_name]
+            missing = [u for u in used if u not in self.by_name]
+            if missing:
+                raise ValueError(f"{'.'.join(map(str, n))} depends on undeclared {missing}")
+            todo += list(used)
             seen_e = set()  # constants are what matters; recount per declaration
         return [r for r in self.decls if id(r) in want]
 
@@ -357,11 +371,34 @@ def prop_structure_eta(bad, prelude):
     return x
 
 
+def rec_rule_proof(bad, prelude):
+    """The recursor rules in the export are compared with the derived ones, and a proof is not
+    equal to a rule just because it is a proof. The bad test replaces the first rule of
+    Bool.rec (the derived `fun motive false true => false`) with `hp : p`, an axiom proving a
+    proposition. Both tests declare `p` and `hp`; only the bad one uses `hp` as the rule."""
+    x = Export()
+    p, hp = x.name("p"), x.name("hp")
+    x.axiom(p, x.sort(0))
+    x.axiom(hp, x.const(p))
+    proof = x.const(hp)
+    bool_rec = x.name("Bool", "rec")
+
+    def patch(rec):
+        if bad and "inductive" in rec:
+            for r in rec["inductive"]["recs"]:
+                if r["name"] == bool_rec:
+                    r["rules"][0]["rhs"] = proof
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
+    "rec-rule-proof": rec_rule_proof,
 }
 
 

@@ -77,6 +77,31 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(len({m["id"] for m in muts}), len(muts))
 
 
+class SuiteDiscoveryTest(unittest.TestCase):
+    def test_names_are_prefixed_and_sorted_and_only_ndjson(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for n in ("bad/b.ndjson", "bad/sub/a.ndjson", "good/g.ndjson", "good/notes.txt", "other/x.ndjson"):
+                (root / n).parent.mkdir(parents=True, exist_ok=True)
+                (root / n).write_text("")
+            found = selftest.discover(root, "extra/")
+            self.assertEqual([n for n, _ in found["bad"]], ["extra/bad/b.ndjson", "extra/bad/sub/a.ndjson"])
+            self.assertEqual([n for n, _ in found["good"]], ["extra/good/g.ndjson"])
+            self.assertEqual(selftest.discover(root)["good"][0][0], "good/g.ndjson")
+
+    def test_missing_directory_finds_nothing(self):
+        found = selftest.discover(Path("/nonexistent/mojolean-tests"), "extra/")
+        self.assertEqual(found, {"bad": [], "good": []})
+
+    def test_committed_extra_tests_have_twins(self):
+        found = selftest.discover(ROOT / "tests" / "extra")
+        bad = {n.split("/", 1)[1] for n, _ in found["bad"]}
+        good = {n.split("/", 1)[1] for n, _ in found["good"]}
+        self.assertTrue(bad)
+        self.assertEqual(bad, good)
+
+
 class SummaryLineTest(unittest.TestCase):
     def test_crash_keeps_the_error_not_the_stack_frame(self):
         out = "At: tc.mojo:186:31: Assert Error: index -1 is out of bounds\n#0 0x55d9 foo\n#14 0x55d9 _start (/x/mojolean+0x13a5)\n"
