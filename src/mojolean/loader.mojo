@@ -35,6 +35,9 @@ from mojolean.bignat import nat_from_decimal
 from mojolean.pp import pp
 from mojolean.nat_primitives import NatReference, is_nat_type_name, check_nat_inductives
 from mojolean.nat_reference import nat_reference
+from mojolean.primitives import (
+    check_reserved_name, check_bool_inductives, is_string_primitive, check_string_primitive
+)
 
 
 struct Pending(Copyable, Movable):
@@ -472,6 +475,7 @@ def check_type_header(
 ) raises:
     if is_nat_type_name(k, name) or (not definition and is_nat_bin_op(k, name)):
         reject("invalid declaration for Nat primitive " + k.name_str(name))
+    check_reserved_name(k, name, definition)
     check_name(k, name)
     check_dup_lparams(k, lparams)
     k.reset(lparams.copy(), safety)
@@ -517,8 +521,13 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var native_nat = is_nat_bin_op(k, name)
         if native_nat:
             ld.nat_refs.check(k, ci)
+        var string_prim = is_string_primitive(k, name)
+        if string_prim and safety != SAFE:
+            reject("invalid definition for primitive " + k.name_str(name))
         if safety == SAFE:
             check_value(k, type, value)
+            if string_prim:
+                check_string_primitive(k, ci)
             k.env.add(ci^)
             if native_nat:
                 k.native_nat_ops.put(name, 1)
@@ -659,6 +668,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     if len(recs) != len(types) + num_nested:
         reject("number of exported recursors disagrees with the derived declaration")
     var declares_nat = check_nat_inductives(k, types, lparams, is_unsafe)
+    check_bool_inductives(k, types, lparams, is_unsafe)
     add_inductive(k, lparams, nparams, types, recs, is_unsafe)
     # the exported metadata must agree with what the checker derived
     for t in range(len(types)):

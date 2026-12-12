@@ -215,10 +215,6 @@
   "status": "survived",
   "why": "tc.mojo infer: removes reject(\"Nat literal used without a validated Nat declaration\")"
  },
- "drop-reject:tc:infer:string-literal-used-without-string-in-the-environment": {
-  "status": "survived",
-  "why": "tc.mojo infer: removes reject(\"String literal used without String in the environment\")"
- },
  "drop-reject:tc:infer:type-checker-does-not-support-loose-bound-variables": {
   "status": "masked",
   "why": "tc.mojo infer: removes reject(\"type checker does not support loose bound variables\")"

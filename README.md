@@ -18,7 +18,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [x] Definitional equality: proof irrelevance, eta, structure eta, unit-like types, lazy delta, Nat offsets
 - [x] Every small Arena test (`tutorial/`, `bugs/`, `other/`, `corner-cases/`, `perf/`, `init-prelude`) correct or timed out; no wrong verdicts
 - [x] Verify `Nat` and the declarations used by native Nat arithmetic, including their dependencies.
-- [ ] Finish primitive checks for `Bool`, `String`, `Char`, and `Eq` wherever the kernel relies on their expected forms.
+- [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean; `Eq` is checked when the quotient module is initialised.
 - [ ] Large Arena tests: `init`, `std`, `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
 - [ ] Streaming input (the whole export is currently held in memory; Mathlib is 5.9 GB)
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
@@ -84,8 +84,11 @@ lists every non-correct test. Its exit status is non-zero if any bad test is acc
 `tests/extra/` holds a few more tests in the same layout, for kernel rules that no Arena bad
 test exercises (found by the mutation selftest below). Each bad test has a good twin that
 differs only in the point under test, and every test gives the same verdict with the official
-`leanchecker --from-export`. `python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson`
-regenerates them.
+`leanchecker --from-export`, except the bad tests of the `Bool`, `Char.ofNat` and
+`String.ofList` primitives. Those follow Lean4Lean, which checks the primitives' shapes. The
+official C++ kernel checks none of them and accepts these tests, including two that prove
+`∀ p : Prop, p` from a string literal with no axioms (`OFFICIAL_ACCEPTS` in the generator).
+`python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson` regenerates them.
 
 ### Continuous integration
 

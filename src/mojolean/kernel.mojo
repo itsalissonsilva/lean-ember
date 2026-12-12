@@ -89,6 +89,7 @@ struct Kernel(Movable):
     var n_String_ofList: UInt32
     var n_Char: UInt32
     var n_Char_ofNat: UInt32
+    var n_List: UInt32
     var n_List_nil: UInt32
     var n_List_cons: UInt32
     var n_Eq: UInt32
@@ -164,6 +165,7 @@ struct Kernel(Movable):
         self.n_String_ofList = self.names.intern_dotted("String.ofList")
         self.n_Char = self.names.intern_dotted("Char")
         self.n_Char_ofNat = self.names.intern_dotted("Char.ofNat")
+        self.n_List = self.names.intern_dotted("List")
         self.n_List_nil = self.names.intern_dotted("List.nil")
         self.n_List_cons = self.names.intern_dotted("List.cons")
         self.n_Eq = self.names.intern_dotted("Eq")
