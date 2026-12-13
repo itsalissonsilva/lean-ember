@@ -29,6 +29,7 @@ declarations before it. The first failure rejects the file.
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
+| `primitives.mojo` | Shape checks of the `Bool`, `Char.ofNat` and `String.ofList` primitives |
 | `loader.mojo` | Export decoding, declaration checks (axiom, definition, theorem, opaque, quotient, inductive) |
 | `pp.mojo` | Expression printer for rejection messages |
 | `../main.mojo` | Command line, exit codes |
@@ -164,4 +165,14 @@ file, so a failure in one reports the last line.
 - The native Nat reference comes from the pinned Lean 4.36.0 `Init` export. To regenerate
   it from a trusted toolchain, run `scripts/fetch-large.sh init`, then run
   `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson > src/mojolean/nat_reference.mojo`.
+- `Bool`, `Char.ofNat` and `String.ofList` are checked as in Lean4Lean (`primitives.mojo`):
+  `Bool` must be the inductive type with `Bool.false` and `Bool.true`; `Char.ofNat` must be a
+  safe definition of type `Nat → Char`, and `String.ofList` one of type `List Char → String`,
+  with `List.nil.{0} Char` and `List.cons.{0} Char` well typed. These names are reserved for
+  those forms. A string literal in a safe declaration is accepted only once both definitions
+  exist, so it always stands for the well-typed term `String.ofList [Char.ofNat c, ...]`. The
+  C++ kernel checks none of this (only `Eq`, when the quotient module is initialised). Unsafe
+  and partial bodies are checked at the end of the file, against the whole environment, so they
+  may use a literal before the definitions appear (Lean4Lean checks them in place); they carry
+  no logical content.
 - Resource limits (huge `Nat.pow` exponents, fuel exhaustion) decline instead of rejecting.
