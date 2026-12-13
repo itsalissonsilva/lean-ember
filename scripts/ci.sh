@@ -37,6 +37,9 @@ echo "== bignat"
 mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
 python3 tests/unit/test_bignat.py build/bignat_cli 3000
 
+echo "== hash maps"
+mojo run -I src tests/unit/test_scratchmap.mojo
+
 echo "== pinned Arena suite"
 URL=$(python3 -c '
 import json, sys

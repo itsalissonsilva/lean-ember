@@ -369,8 +369,10 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
             reject("Nat literal used without a validated Nat declaration")
         r = k.e_nat
     elif kind == E_STR:
-        if not infer_only and not k.env.contains(k.n_String):
-            reject("String literal used without String in the environment")
+        # As Lean4Lean: both are checked primitives (primitives.mojo), so the literal stands for
+        # `String.ofList [Char.ofNat c, ...]`, a well-typed term of type `String`.
+        if not infer_only and not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):
+            reject("String literal used without Char.ofNat and String.ofList in the environment")
         r = k.mk_const(k.n_String, List[UInt32]())
     elif kind == E_PROJ:
         var st = infer(k, k.exprs.gc(e), infer_only)
@@ -407,20 +409,17 @@ def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
 
 
 def string_ctor_name(k: Kernel) -> UInt32:
-    """The head a string literal expands to: `String.ofList` (Lean >= 4.2x), else the
-    constructor of `String`."""
+    """The head a string literal expands to: `String.ofList`, as in the C++ kernel and Lean4Lean.
+    Only its checked definition can be in the environment (primitives.mojo)."""
     if k.env.contains(k.n_String_ofList):
         return k.n_String_ofList
-    var i = k.env.find(k.n_String)
-    if i < 0 or k.env.consts[i].kind != C_INDUCT or len(k.env.consts[i].ctors) != 1:
-        return NONE
-    return k.env.consts[i].ctors[0]
+    return NONE
 
 
 def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     var mk = string_ctor_name(k)
     if mk == NONE:
-        decline("String literal without a String structure in the environment")
+        decline("String literal without String.ofList in the environment")
     var s = k.strs[Int(k.exprs.ga(e))].copy()
     var no_levels = List[UInt32]()
     var lz = List[UInt32]()

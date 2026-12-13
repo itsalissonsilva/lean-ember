@@ -25,7 +25,7 @@ from mojolean.store import (
 )
 from mojolean.env import Env
 from mojolean.bignat import BigNat
-from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
+from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
 struct Kernel(Movable):
@@ -49,13 +49,13 @@ struct Kernel(Movable):
     var lparams: List[UInt32]
     var safety: UInt8
     var eager_reduce: Bool
-    var infer_i: U32Map
-    var infer_c: U32Map
-    var whnf_core_c: U32Map
-    var whnf_c: U32Map
-    var unfold_c: U32Map
-    var eqv: U32Map
-    var failure: U64Map
+    var infer_i: U32Scratch
+    var infer_c: U32Scratch
+    var whnf_core_c: U32Scratch
+    var whnf_c: U32Scratch
+    var unfold_c: U32Scratch
+    var eqv: U32Scratch
+    var failure: U64Scratch
     var lp_map: GenMap
     # work counters (printed with --stats)
     var n_whnf: Int
@@ -89,6 +89,7 @@ struct Kernel(Movable):
     var n_String_ofList: UInt32
     var n_Char: UInt32
     var n_Char_ofNat: UInt32
+    var n_List: UInt32
     var n_List_nil: UInt32
     var n_List_cons: UInt32
     var n_Eq: UInt32
@@ -127,13 +128,13 @@ struct Kernel(Movable):
         self.lparams = List[UInt32]()
         self.safety = 0
         self.eager_reduce = False
-        self.infer_i = U32Map()
-        self.infer_c = U32Map()
-        self.whnf_core_c = U32Map()
-        self.whnf_c = U32Map()
-        self.unfold_c = U32Map()
-        self.eqv = U32Map()
-        self.failure = U64Map()
+        self.infer_i = U32Scratch()
+        self.infer_c = U32Scratch()
+        self.whnf_core_c = U32Scratch()
+        self.whnf_c = U32Scratch()
+        self.unfold_c = U32Scratch()
+        self.eqv = U32Scratch()
+        self.failure = U64Scratch()
         self.lp_map = GenMap()
         self.n_whnf = 0
         self.n_whnf_core = 0
@@ -164,6 +165,7 @@ struct Kernel(Movable):
         self.n_String_ofList = self.names.intern_dotted("String.ofList")
         self.n_Char = self.names.intern_dotted("Char")
         self.n_Char_ofNat = self.names.intern_dotted("Char.ofNat")
+        self.n_List = self.names.intern_dotted("List")
         self.n_List_nil = self.names.intern_dotted("List.nil")
         self.n_List_cons = self.names.intern_dotted("List.cons")
         self.n_Eq = self.names.intern_dotted("Eq")

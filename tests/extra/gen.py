@@ -9,10 +9,17 @@ tests/mutation/expected.json), and has a good twin that differs only in the poin
 the bad test can only come from that rule. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
-Every test here must be rejected (bad) or accepted (good) by the official kernel too:
-    leanchecker --from-export FILE
+The tests of the Bool, Char.ofNat and String.ofList primitives follow Lean4Lean, which checks
+their shapes; their good twin is one unbroken environment, and the two that prove
+`∀ p : Prop, p` from a string literal break it in more than one place (see there).
+
+Every test here must be rejected (bad) or accepted (good) by the official kernel too,
+except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives and
+accepts them. To check that against leanchecker:
+    python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -393,16 +400,160 @@ def rec_rule_proof(bad, prelude):
     return x
 
 
+# -- the Bool, Char.ofNat and String.ofList primitives -------------------------------------
+# The C++ kernel (leanchecker) checks none of these, and accepts the bad tests below (see
+# OFFICIAL_ACCEPTS); Lean4Lean, which this checker ports, rejects them (Primitive.lean). Each
+# builds the smallest environment that passes Lean4Lean's checks -- Nat from the prelude,
+# `Char := Nat`, `String := Nat`, List as three axioms -- and breaks one thing.
+
+def _str(x, s):
+    return x._expr(("strVal", s), {"strVal": s})
+
+
+def _rename(x, prelude, root, renames):
+    """root's closure from the prelude, with name components renamed: {(old_pre, old): (new_pre,
+    new)}, where a pre is a name tuple (() for the root)."""
+    pres = {pre: x.name(*pre) if pre else 0 for pair in renames.items() for pre, _ in pair}
+    x.import_closure(prelude, [root])
+    for r in x.rows:
+        if "str" in r:
+            for (old_pre, old), (new_pre, new) in renames.items():
+                if r["str"] == {"pre": pres[old_pre], "str": old}:
+                    r["str"] = {"pre": pres[new_pre], "str": new}
+
+
+def _string_env(x, prelude, broken=None):
+    """Nat, `Char := Nat`, `Char.ofNat := fun n => n`, List.{u} with List.nil and List.cons as
+    axioms, `String := Nat` and `String.ofList := fun _ => 0`; broken names the part to break."""
+    x.import_closure(prelude, [("Nat",)])
+    nat, type_ = x.const(x.name("Nat")), x.sort(x.lnum(1))
+    n, l, a, h, t = (x.name(s) for s in ("n", "l", "a", "h", "t"))
+    char = x.name("Char")
+    x.defn(char, type_, nat)
+    ofnat_type = x.pi(n, nat, nat if broken == "char-of-nat-type" else x.const(char))
+    ofnat_value = x.lam(n, nat, x.bvar(0))
+    of_nat = x.name("Char", "ofNat")
+    if broken == "char-of-nat-axiom":
+        x.axiom(of_nat, ofnat_type)
+    else:
+        x.defn(of_nat, ofnat_type, ofnat_value, [x.name("u")] if broken == "char-of-nat-levels" else [])
+        if broken == "char-of-nat-unsafe":
+            x.rows[-1]["def"]["safety"] = "unsafe"
+    u = x.name("u")
+    tu = x.sort(x.lsucc(x.lparam(u)))
+    lst = x.name("List")
+    x.axiom(lst, x.pi(a, tu, tu), [u])
+    list_a = lambda i: x.app(x.const(lst, x.lparam(u)), x.bvar(i))  # noqa: E731
+    x.axiom(x.name("List", "nil"), x.pi(a, tu, nat if broken == "list-nil-type" else list_a(0)), [u])
+    cons_end = nat if broken == "list-cons-type" else list_a(2)
+    x.axiom(x.name("List", "cons"), x.pi(a, tu, x.pi(h, x.bvar(0), x.pi(t, list_a(1), cons_end))), [u])
+    string = x.name("String")
+    if broken in ("string-literal-needs-primitives", "string-of-list-type"):
+        _rename(x, prelude, ("False",), {((), "False"): ((), "String")})
+    else:
+        x.defn(string, type_, nat)
+    list_char = x.app(x.const(lst, 0), x.const(char))
+    if broken != "string-literal-needs-primitives":
+        codomain = nat if broken == "string-of-list-type" else x.const(string)
+        x.defn(x.name("String", "ofList"), x.pi(l, list_char, codomain), x.lam(l, list_char, x.nat(0)))
+    if broken in ("string-literal-needs-primitives", "string-of-list-type"):
+        # String is an empty Prop: `∀ p : Prop, p := fun p => String.rec (fun _ => p) "a"`
+        prop, p = x.sort(0), x.name("p")
+        motive = x.lam(h, x.const(string), x.bvar(1))
+        rec = x.app(x.const(x.name("String", "rec"), 0), motive, _str(x, "a"))
+        x.thm(x.name("bad"), x.pi(p, prop, x.bvar(0)), x.lam(p, prop, rec))
+    elif broken is None:
+        x.defn(x.name("good"), x.const(string), _str(x, "a"))
+    return x
+
+
+PRIMITIVE_DOCS = {
+    "string-literal-needs-primitives": "A string literal needs Char.ofNat and String.ofList: the bad test "
+        "declares neither, names an empty Prop `String`, and proves `∀ p : Prop, p` from \"a\".",
+    "string-of-list-type": "String.ofList must have type `List Char → String`: the bad test declares it "
+        "into Nat, names an empty Prop `String`, and proves `∀ p : Prop, p` from \"a\".",
+    "char-of-nat-axiom": "Char.ofNat may only be declared as a definition, not as an axiom.",
+    "char-of-nat-unsafe": "Char.ofNat must be a safe definition.",
+    "char-of-nat-levels": "Char.ofNat must have no universe parameters.",
+    "char-of-nat-type": "Char.ofNat must have type `Nat → Char` exactly (here `Nat → Nat`, with `Char := Nat`).",
+    "list-nil-type": "String.ofList needs `List.nil.{0} Char : List Char`.",
+    "list-cons-type": "String.ofList needs `List.cons.{0} Char : Char → List Char → List Char`.",
+}
+
+
+def primitive_test(broken):
+    def make(bad, prelude):
+        return _string_env(Export(), prelude, broken if bad else None)
+    make.__doc__ = PRIMITIVE_DOCS[broken] + " The good twin is the unbroken environment with `\"a\" : String`."
+    return make
+
+
+def bool_shape(bad, prelude):
+    """Bool must be the inductive type with constructors `false` and `true`: an empty Prop
+    named `Bool` is rejected. The good twin is the prelude's Bool."""
+    x = Export()
+    if bad:
+        _rename(x, prelude, ("False",), {((), "False"): ((), "Bool")})
+    else:
+        x.import_closure(prelude, [("Bool",)])
+    return x
+
+
+def primitive_inductive_name(bad, prelude):
+    """An inductive type may not take a primitive's name: an empty Prop named `Char.ofNat` (good
+    twin: `Char.other`)."""
+    x = Export()
+    _rename(x, prelude, ("False",), {((), "False"): (("Char",), "ofNat" if bad else "other")})
+    return x
+
+
+def primitive_ctor_name(bad, prelude):
+    """A constructor may not take a primitive's name: True renamed to `String`, with its
+    constructor `String.ofList` (good twin: `String.intro`)."""
+    x = Export()
+    renames = {((), "True"): ((), "String")}
+    if bad:
+        renames[(("True",), "intro")] = (("True",), "ofList")
+    _rename(x, prelude, ("True",), renames)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
     "rec-rule-proof": rec_rule_proof,
+    **{name: primitive_test(name) for name in PRIMITIVE_DOCS},
+    "bool-shape": bool_shape,
+    "primitive-inductive-name": primitive_inductive_name,
+    "primitive-ctor-name": primitive_ctor_name,
 }
+
+# Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).
+OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name"}
+
+
+def check_official(leanchecker):
+    """Run leanchecker on every test; exit non-zero if a verdict is not the documented one."""
+    wrong = []
+    for name in TESTS:
+        for bad in (False, True):
+            path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            code = subprocess.run([leanchecker, "--from-export", str(path)], capture_output=True).returncode
+            if code not in (0, 1):
+                sys.exit(f"leanchecker exited with {code} on {path.relative_to(HERE)}")
+            accepts = code == 0
+            if accepts != (not bad or name in OFFICIAL_ACCEPTS):
+                wrong.append(str(path.relative_to(HERE)))
+            print(f"{'accept' if accepts else 'reject'}  {path.relative_to(HERE)}")
+    if wrong:
+        sys.exit(f"official verdicts differ from the documented ones: {wrong}")
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-official":
+        return check_official(sys.argv[2])
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     prelude = Path(sys.argv[1])
