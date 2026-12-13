@@ -15,7 +15,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [ ] Large Arena tests: `init`, `std`, `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
 - [ ] Streaming input (the whole export is currently held in memory; Mathlib is 5.9 GB)
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
-- [ ] Arena checker YAML (`checkers/mojolean.yaml`) and submission
+- [ ] Arena checker YAML and submission: the definition is ready in `arena/mojolean.yaml` (current schema, not yet built in the Arena's Nix shell); submitting needs a public repository and Mojo in the Arena's language list
 
 ## 2. CPU performance (measured, in order of expected payoff)
 
