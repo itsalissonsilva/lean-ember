@@ -5,7 +5,7 @@ logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from
 v4.36.0 (the Arena round's Lean version), on the same machine and files. This machine is
 about 5× slower than the Arena runner (official `init`: 233.7 s here, 46.7 s on the Arena),
 so only same-machine ratios are meaningful. Background load varied between runs; treat small
-differences as noise. One later measurement, marked as such, comes from a second machine
+differences as noise. Later measurements, marked as such, come from a second machine
 (native Linux).
 
 ## Correctness: Arena suite (all tests under 10 MB: 140 good + 98 bad)
@@ -46,7 +46,7 @@ correct, 0 wrong, 0 declined**; only `perf/magma-list-deep-n36` timed out (300 s
 
 The store-rollback build (lower memory) has not yet been measured on `init` on this machine.
 
-**Current `main` on a second machine** (commit 480357f, with store rollback and the Nat
+**Build 480357f on a second machine** (with store rollback and the Nat
 primitive checks): native Linux, Intel i7-8750H (6 cores, 12 threads), 15 GB RAM. Single
 runs, one after the other, with nothing else heavy running; peak RSS in MiB.
 
@@ -62,6 +62,21 @@ mojolean has slowed down since. Reading is under 7% of the run, so the time is i
 Peak memory is 1006 MiB (1.05 GB), against 2.2 GB in the last measurement above. The official
 checker's peak is close on both machines: 610 MB there (unit as recorded), 598 MiB (627 MB)
 here.
+
+## Large test: `std` (Lean core and Std, 101,146 declarations, 584 MB, 10.6 M lines)
+
+Second machine only (the i7-8750H of the second `init` table), with the same binary from
+commit 480357f as that run. The export was built with `scripts/fetch-large.sh std`.
+Single runs, one after the other; peak RSS in MiB.
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 111.3 s | 951 MiB |
+| mojolean 480357f | accept | 145.8 s (checking 136.4 s, reading 9.3 s) | 1886 MiB |
+
+mojolean accepts all 101,146 declarations, as the official checker does. It takes 1.31× the
+official time (1.22× on `init` on this machine) and 1.98× its peak memory (1.68× on
+`init`). As on `init`, reading is under 7% of the run.
 
 ## Optimization history (same files, single runs)
 

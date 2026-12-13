@@ -19,7 +19,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [x] Every small Arena test (`tutorial/`, `bugs/`, `other/`, `corner-cases/`, `perf/`, `init-prelude`) correct or timed out; no wrong verdicts
 - [x] Verify `Nat` and the declarations used by native Nat arithmetic, including their dependencies.
 - [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean; `Eq` is checked when the quotient module is initialised.
-- [ ] Large Arena tests: `init`, `std`, `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
+- [ ] Large Arena tests: `init` and `std` accepted, as by the official checker (see [the benchmark results](docs/RESULTS.md)); still to run: `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
 - [ ] Streaming input (the whole export is currently held in memory; Mathlib is 5.9 GB)
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
 - [ ] Arena checker YAML and submission: the definition is ready in `arena/mojolean.yaml` (current schema, not yet built in the Arena's Nix shell); submitting needs a public repository and Mojo in the Arena's language list
