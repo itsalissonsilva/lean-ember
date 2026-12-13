@@ -6,6 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$MOJO_LEAN_ROOT"
 [ -d tests/arena/good ] || bash scripts/fetch-tests.sh
 bash scripts/build.sh
+python3 tests/unit/test_streaming.py build/mojolean
 mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
 python3 tests/unit/test_bignat.py build/bignat_cli 3000
 mojo run -I src tests/unit/test_scratchmap.mojo

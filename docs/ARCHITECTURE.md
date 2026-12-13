@@ -45,6 +45,10 @@ Unsafe and partial definitions are added to the environment before their bodies 
 checked (they may be mutually recursive) and their bodies are checked at the end of the
 file.
 
+The CLI reads NDJSON into a reusable 1 MiB buffer. It carries an incomplete record into
+the next read and grows the buffer when a single record needs more space. The loader and
+term stores retain their state across reads, including export indices and line numbers.
+
 ### Example: one definition, accepted and rejected
 
 The Arena test `good/tutorial/004_dependentType` contains one definition:

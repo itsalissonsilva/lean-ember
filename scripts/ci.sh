@@ -32,6 +32,7 @@ python3 tests/unit/test_mutation_selftest.py
 echo "== build"
 bash scripts/build.sh
 test -x build/mojolean
+python3 tests/unit/test_streaming.py build/mojolean
 
 echo "== bignat"
 mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli

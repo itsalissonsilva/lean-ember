@@ -1,7 +1,7 @@
 """A zero-copy JSON parser for lean4export NDJSON.
 
-The whole export is held in one byte buffer. Each record (line) is parsed in place into
-flat node arrays that are reused from line to line: strings and object keys are byte
+Each record (line) is parsed in place from the current input buffer into flat node arrays
+that are reused from line to line: strings and object keys are byte
 ranges into the buffer, so parsing allocates nothing per record. Strings are decoded
 (escapes resolved) only when a caller asks for their value.
 """
@@ -47,11 +47,10 @@ struct Json(Movable):
     def size(self) -> Int:
         return len(self.buf)
 
-    def line_end(self, start: Int) -> Int:
-        """Index of the newline ending the line that starts at `start` (or the buffer end)."""
+    def line_end(self, start: Int, limit: Int) -> Int:
+        """Find the next newline between `start` and `limit`, or return `limit`."""
         var i = start
-        var n = len(self.buf)
-        while i < n and self.buf[i] != 10:
+        while i < limit and self.buf[i] != 10:
             i += 1
         return i
 
@@ -265,6 +264,8 @@ struct Json(Movable):
     def c_skip(mut self) raises:
         """Skip one JSON value of any kind."""
         self._ws()
+        if self.pos >= self.end:
+            raise Error("expected JSON value")
         var c = self.buf[self.pos]
         if c == 34:
             _ = self._scan_string()
@@ -273,7 +274,7 @@ struct Json(Movable):
             var close: UInt8 = 125 if c == 123 else 93
             self.pos += 1
             self._ws()
-            if self.buf[self.pos] == close:
+            if self.pos < self.end and self.buf[self.pos] == close:
                 self.pos += 1
                 return
             while True:
@@ -316,10 +317,10 @@ struct Json(Movable):
             elif x == 102:
                 out.append(12)
             elif x == 117:
-                var cp = _hex4(self.buf, i)
+                var cp = _hex4(self.buf, i, e)
                 i += 4
                 if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
-                    var lo = _hex4(self.buf, i + 2)
+                    var lo = _hex4(self.buf, i + 2, e)
                     i += 6
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
                 _utf8(out, cp)
@@ -406,10 +407,10 @@ struct Json(Movable):
             elif x == 102:
                 out.append(12)
             elif x == 117:
-                var cp = _hex4(self.buf, i)
+                var cp = _hex4(self.buf, i, e)
                 i += 4
                 if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
-                    var lo = _hex4(self.buf, i + 2)
+                    var lo = _hex4(self.buf, i + 2, e)
                     i += 6
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
                 _utf8(out, cp)
@@ -435,7 +436,9 @@ struct Json(Movable):
         return out^
 
 
-def _hex4(buf: List[UInt8], i: Int) -> UInt32:
+def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
+    if end - i < 4:
+        raise Error("incomplete Unicode escape in JSON string")
     var r: UInt32 = 0
     for j in range(4):
         var c = buf[i + j]
