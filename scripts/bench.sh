@@ -6,10 +6,16 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$MOJO_LEAN_ROOT"
 export PATH="$HOME/.elan/bin:$PATH"
-OFFICIAL=""
-if command -v elan >/dev/null 2>&1 && [ -d "${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}/work/init" ]; then
-  OFFICIAL=$(cd "${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}/work/init" && elan which leanchecker 2>/dev/null || true)
-fi
+DATA="${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}"
+
+official_checker() (
+  name="${1##*/}"
+  dir="$DATA/work/${name%.ndjson}"
+  if [ ! -f "$dir/lean-toolchain" ]; then
+    dir="$DATA/work/init"
+  fi
+  cd "$dir" 2>/dev/null && elan which leanchecker 2>/dev/null
+)
 measure() {
   local label=$1; shift
   if /usr/bin/time -f '' true 2> /dev/null; then  # GNU time (BSD time has no -f)
@@ -31,7 +37,7 @@ PY
 for f in "$@"; do
   echo "== $f ($(du -h "$f" | cut -f1))"
   measure "mojolean" ./build/mojolean "$f"
-  if [ -n "$OFFICIAL" ]; then
+  if command -v elan >/dev/null 2>&1 && OFFICIAL="$(official_checker "$f")"; then
     measure "official" "$OFFICIAL" --from-export "$f"
   fi
 done

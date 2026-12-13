@@ -143,6 +143,11 @@ scripts/fetch-large.sh init std     # builds the large exports with Lean 4.36.0 
 scripts/bench.sh ~/mojo-lean-data/init.ndjson
 ```
 
+For the full CSLib export, run `scripts/fetch-large.sh cslib` and then
+`scripts/bench.sh ~/mojo-lean-data/cslib.ndjson`. The fetch script uses the
+[Arena's pinned CSLib revision](https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml)
+and downloads the Mathlib build cache. Allow several gigabytes for the cache and export.
+
 `bench.sh` times mojolean and, when the toolchain is installed, the official
 `leanchecker --from-export` on the same file (wall time, peak RSS, verdict). mojolean also
 prints its own split between reading the export and checking declarations.
