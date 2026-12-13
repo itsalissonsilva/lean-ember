@@ -169,7 +169,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                 elif j.c_is(ck, "us"):
                     j.c_expect(91)
                     j._ws()
-                    if j.buf[j.pos] == 93:
+                    if j.pos < j.end and j.buf[j.pos] == 93:
                         j.pos += 1
                     else:
                         while True:
@@ -374,8 +374,9 @@ def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
     var j = Json(bytes^)
     var refs = Loader()
     var start = 0
-    while start < j.size():
-        var end = j.line_end(start)
+    var limit = j.size()
+    while start < limit:
+        var end = j.line_end(start, limit)
         if not fast_record(k, refs, j, start, end):
             var root = j.parse(start, end)
             var node = j.get(root, "reference")

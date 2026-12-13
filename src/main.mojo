@@ -13,16 +13,45 @@ from mojolean.loader import Loader, process_line, finish
 from mojolean.json import Json
 
 
+comptime INPUT_BUFFER_SIZE = 1 << 20
+
+
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
-    var j = Json(open(path, "r").read_bytes())
-    var start = 0
-    var n = j.size()
-    while start < n:
-        var end = j.line_end(start)
-        ld.line_no += 1
-        if end > start:
-            process_line(k, ld, j, start, end)
-        start = end + 1
+    var file = open(path, "r")
+    var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
+    var pending = 0
+    while True:
+        # Only grow when a single record fills the buffer.
+        if pending == j.size():
+            var larger = List[UInt8](length=2 * pending, fill=0)
+            for i in range(pending):
+                larger[i] = j.buf[i]
+            j.buf = larger^
+        var count = file.read(Span(j.buf)[pending:])
+        if count == 0:
+            if pending > 0:
+                ld.line_no += 1
+                process_line(k, ld, j, 0, pending)
+            break
+
+        var limit = pending + count
+        var start = 0
+        # The retained bytes have already been scanned for a newline.
+        var scan = pending
+        while scan < limit:
+            var end = j.line_end(scan, limit)
+            if end == limit:
+                break
+            ld.line_no += 1
+            if end > start:
+                process_line(k, ld, j, start, end)
+            start = end + 1
+            scan = start
+
+        pending = limit - start
+        if start > 0:
+            for i in range(pending):
+                j.buf[i] = j.buf[start + i]
     finish(k, ld)
 
 
