@@ -656,6 +656,14 @@ def _slot_id(s: UInt64) -> UInt32:
     return s.cast[DType.uint32]()
 
 
+# The node columns and the slot table are read with unsafe_get/unsafe_set. Slot indices
+# are masked by `mask`. Expression ids are below `size()` because: the loader rejects
+# references to undefined expressions; a node's children have smaller ids than the node, so
+# `truncate(n)` never drops a node still referenced by one below n; and every cache that
+# holds expression ids is emptied after a `truncate` before it is read again (the kernel's
+# per-declaration caches by `reset`, the traversal maps here by `begin`). A new cache that
+# outlives a declaration must keep that last property. scripts/ci.sh also runs the suite on a
+# -D ASSERT=all build, where these accesses are bounds-checked.
 struct ExprStore(Movable):
     var kind: List[UInt8]
     var a: List[UInt32]
@@ -699,17 +707,17 @@ struct ExprStore(Movable):
     @always_inline
     def ga(self, i: UInt32) -> UInt32:
         var j = Int(i)
-        return self.a[j]
+        return self.a.unsafe_get(j)
 
     @always_inline
     def gb(self, i: UInt32) -> UInt32:
         var j = Int(i)
-        return self.b[j]
+        return self.b.unsafe_get(j)
 
     @always_inline
     def gc(self, i: UInt32) -> UInt32:
         var j = Int(i)
-        return self.c[j]
+        return self.c.unsafe_get(j)
 
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
@@ -720,9 +728,9 @@ struct ExprStore(Movable):
             var s = old[j]
             if s != SLOT_EMPTY:
                 var h = Int(_slot_tag(s)) & self.mask
-                while self.slots[h] != SLOT_EMPTY:
+                while self.slots.unsafe_get(h) != SLOT_EMPTY:
                     h = (h + 1) & self.mask
-                self.slots[h] = s
+                self.slots.unsafe_set(h, s)
 
     def truncate(mut self, n: Int):
         """Forget every node with id >= n (the newest ones), as if they were never created.
@@ -741,14 +749,14 @@ struct ExprStore(Movable):
     def _unslot(mut self, id: UInt32):
         """Remove `id` from the open-addressing table (backward-shift deletion)."""
         var ii = Int(id)
-        var h = Int(_etag(self.kind[ii], self.a[ii], self.b[ii], self.c[ii])) & self.mask
-        while _slot_id(self.slots[h]) != id:
+        var h = Int(_etag(self.kind.unsafe_get(ii), self.a.unsafe_get(ii), self.b.unsafe_get(ii), self.c.unsafe_get(ii))) & self.mask
+        while _slot_id(self.slots.unsafe_get(h)) != id:
             h = (h + 1) & self.mask
         var hole = h
         var j = h
         while True:
             j = (j + 1) & self.mask
-            var s = self.slots[j]
+            var s = self.slots.unsafe_get(j)
             if s == SLOT_EMPTY:
                 break
             var home = Int(_slot_tag(s)) & self.mask
@@ -759,22 +767,22 @@ struct ExprStore(Movable):
             else:
                 in_range = home > hole or home <= j
             if not in_range:
-                self.slots[hole] = s
+                self.slots.unsafe_set(hole, s)
                 hole = j
-        self.slots[hole] = SLOT_EMPTY
+        self.slots.unsafe_set(hole, SLOT_EMPTY)
 
     def intern(mut self, k: UInt8, a: UInt32, b: UInt32, c: UInt32, lbr: UInt32, flags: UInt8) -> UInt32:
         self.n_intern += 1
         var tag = _etag(k, a, b, c)
         var h = Int(tag) & self.mask
         while True:
-            var s = self.slots[h]
+            var s = self.slots.unsafe_get(h)
             if s == SLOT_EMPTY:
                 break
             if _slot_tag(s) == tag:
                 var sid = _slot_id(s)
                 var si = Int(sid)
-                if self.kind[si] == k and self.a[si] == a and self.b[si] == b and self.c[si] == c:
+                if self.kind.unsafe_get(si) == k and self.a.unsafe_get(si) == a and self.b.unsafe_get(si) == b and self.c.unsafe_get(si) == c:
                     return sid
             h = (h + 1) & self.mask
         var id = UInt32(len(self.kind))
@@ -784,7 +792,7 @@ struct ExprStore(Movable):
         self.c.append(c)
         self.lbr.append(lbr)
         self.flags.append(flags)
-        self.slots[h] = _slot(tag, id)
+        self.slots.unsafe_set(h, _slot(tag, id))
         if len(self.kind) * 2 > self.mask + 1:
             self._grow()
         return id
@@ -804,13 +812,13 @@ struct ExprStore(Movable):
         return self.intern(E_CONST, n, ll, 0, 0, F_LPARAM if has_param else 0)
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
-        var l = max(self.lbr[Int(f)], self.lbr[Int(x)])
-        return self.intern(E_APP, f, x, 0, l, self.flags[Int(f)] | self.flags[Int(x)])
+        var l = max(self.lbr.unsafe_get(Int(f)), self.lbr.unsafe_get(Int(x)))
+        return self.intern(E_APP, f, x, 0, l, self.flags.unsafe_get(Int(f)) | self.flags.unsafe_get(Int(x)))
 
     def _binder(mut self, k: UInt8, t: UInt32, body: UInt32) -> UInt32:
-        var lb = self.lbr[Int(body)]
-        var l = max(self.lbr[Int(t)], lb - 1 if lb > 0 else 0)
-        return self.intern(k, t, body, 0, l, self.flags[Int(t)] | self.flags[Int(body)])
+        var lb = self.lbr.unsafe_get(Int(body))
+        var l = max(self.lbr.unsafe_get(Int(t)), lb - 1 if lb > 0 else 0)
+        return self.intern(k, t, body, 0, l, self.flags.unsafe_get(Int(t)) | self.flags.unsafe_get(Int(body)))
 
     def lam(mut self, t: UInt32, body: UInt32) -> UInt32:
         return self._binder(E_LAM, t, body)
@@ -819,9 +827,9 @@ struct ExprStore(Movable):
         return self._binder(E_PI, t, body)
 
     def let_(mut self, t: UInt32, v: UInt32, body: UInt32) -> UInt32:
-        var lb = self.lbr[Int(body)]
-        var l = max(max(self.lbr[Int(t)], self.lbr[Int(v)]), lb - 1 if lb > 0 else 0)
-        var f = self.flags[Int(t)] | self.flags[Int(v)] | self.flags[Int(body)]
+        var lb = self.lbr.unsafe_get(Int(body))
+        var l = max(max(self.lbr.unsafe_get(Int(t)), self.lbr.unsafe_get(Int(v))), lb - 1 if lb > 0 else 0)
+        var f = self.flags.unsafe_get(Int(t)) | self.flags.unsafe_get(Int(v)) | self.flags.unsafe_get(Int(body))
         return self.intern(E_LET, t, v, body, l, f)
 
     def natlit(mut self, pool_id: UInt32) -> UInt32:
@@ -831,32 +839,32 @@ struct ExprStore(Movable):
         return self.intern(E_STR, pool_id, 0, 0, 0, 0)
 
     def proj(mut self, sname: UInt32, idx: UInt32, e: UInt32) -> UInt32:
-        return self.intern(E_PROJ, sname, idx, e, self.lbr[Int(e)], self.flags[Int(e)])
+        return self.intern(E_PROJ, sname, idx, e, self.lbr.unsafe_get(Int(e)), self.flags.unsafe_get(Int(e)))
 
     # -- accessors --
 
     def k(self, e: UInt32) -> UInt8:
-        return self.kind[Int(e)]
+        return self.kind.unsafe_get(Int(e))
 
     def has_fvar(self, e: UInt32) -> Bool:
-        return (self.flags[Int(e)] & F_FVAR) != 0
+        return (self.flags.unsafe_get(Int(e)) & F_FVAR) != 0
 
     def has_lparam(self, e: UInt32) -> Bool:
-        return (self.flags[Int(e)] & F_LPARAM) != 0
+        return (self.flags.unsafe_get(Int(e)) & F_LPARAM) != 0
 
     def has_loose(self, e: UInt32) -> Bool:
-        return self.lbr[Int(e)] > 0
+        return self.lbr.unsafe_get(Int(e)) > 0
 
     def app_fn(self, e: UInt32) -> UInt32:
         var r = e
-        while self.kind[Int(r)] == E_APP:
+        while self.kind.unsafe_get(Int(r)) == E_APP:
             r = self.ga(r)
         return r
 
     def app_nargs(self, e: UInt32) -> Int:
         var r = e
         var n = 0
-        while self.kind[Int(r)] == E_APP:
+        while self.kind.unsafe_get(Int(r)) == E_APP:
             r = self.ga(r)
             n += 1
         return n
@@ -866,7 +874,7 @@ struct ExprStore(Movable):
         var out = List[UInt32](length=n, fill=0)
         var r = e
         var i = n - 1
-        while self.kind[Int(r)] == E_APP:
+        while self.kind.unsafe_get(Int(r)) == E_APP:
             out[i] = self.gb(r)
             r = self.ga(r)
             i -= 1
@@ -889,19 +897,19 @@ struct ExprStore(Movable):
 
     def lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Add `d` to every loose bound variable with index >= `s`."""
-        if d == 0 or self.lbr[Int(e)] <= s:
+        if d == 0 or self.lbr.unsafe_get(Int(e)) <= s:
             return e
         self.lift_map.begin()
         return self._lift(e, s, d)
 
     def _lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.lbr[Int(e)] <= s:
+        if self.lbr.unsafe_get(Int(e)) <= s:
             return e
         var key = (UInt64(e) << 24) | UInt64(s)
         var hit = self.lift_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
         if k == E_BVAR:
             r = self.bvar(self.ga(e) + d)
@@ -928,19 +936,19 @@ struct ExprStore(Movable):
 
     def lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Subtract `d` from loose bound variables with index >= `s` (they must be >= s + d)."""
-        if d == 0 or self.lbr[Int(e)] <= s:
+        if d == 0 or self.lbr.unsafe_get(Int(e)) <= s:
             return e
         self.lower_map.begin()
         return self._lower(e, s, d)
 
     def _lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.lbr[Int(e)] <= s:
+        if self.lbr.unsafe_get(Int(e)) <= s:
             return e
         var key = (UInt64(e) << 24) | UInt64(s)
         var hit = self.lower_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
         if k == E_BVAR:
             r = self.bvar(self.ga(e) - d)
@@ -967,9 +975,9 @@ struct ExprStore(Movable):
 
     def has_loose_bvar(self, e: UInt32, i: UInt32) -> Bool:
         """Does loose bound variable `i` occur in `e`?"""
-        if self.lbr[Int(e)] <= i:
+        if self.lbr.unsafe_get(Int(e)) <= i:
             return False
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         if k == E_BVAR:
             return self.ga(e) == i
         if k == E_APP:
@@ -988,25 +996,25 @@ struct ExprStore(Movable):
 
     def instantiate(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
         """Replace loose bvar `j` (j < len(vals)) by `vals[j]`; higher bvars drop by len(vals)."""
-        if self.lbr[Int(e)] == 0 or len(vals) == 0:
+        if self.lbr.unsafe_get(Int(e)) == 0 or len(vals) == 0:
             return e
         self.inst_map.begin()
         return self._inst(e, 0, vals, False)
 
     def instantiate1(mut self, e: UInt32, v: UInt32) -> UInt32:
-        if self.lbr[Int(e)] == 0:
+        if self.lbr.unsafe_get(Int(e)) == 0:
             return e
         self.inst_map.begin()
         return self._inst1(e, 0, v)
 
     def _inst1(mut self, e: UInt32, off: UInt32, v: UInt32) -> UInt32:
-        if self.lbr[Int(e)] <= off:
+        if self.lbr.unsafe_get(Int(e)) <= off:
             return e
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
         if k == E_BVAR:
             var i = self.ga(e)
@@ -1037,19 +1045,19 @@ struct ExprStore(Movable):
 
     def instantiate_rev(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
         """Replace loose bvar `j` by `vals[len - 1 - j]` (Lean's instantiateRev)."""
-        if self.lbr[Int(e)] == 0 or len(vals) == 0:
+        if self.lbr.unsafe_get(Int(e)) == 0 or len(vals) == 0:
             return e
         self.inst_map.begin()
         return self._inst(e, 0, vals, True)
 
     def _inst(mut self, e: UInt32, off: UInt32, vals: List[UInt32], rev: Bool) -> UInt32:
-        if self.lbr[Int(e)] <= off:
+        if self.lbr.unsafe_get(Int(e)) <= off:
             return e
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
         if k == E_BVAR:
             var i = self.ga(e)
@@ -1098,7 +1106,7 @@ struct ExprStore(Movable):
         var hit = self.abs_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind[Int(e)]
+        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
         if k == E_FVAR:
             var p = self.abs_pos.get(UInt64(e))
