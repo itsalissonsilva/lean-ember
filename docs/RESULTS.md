@@ -63,11 +63,27 @@ Peak memory is 1006 MiB (1.05 GB), against 2.2 GB in the last measurement above.
 checker's peak is close on both machines: 610 MB there (unit as recorded), 598 MiB (627 MB)
 here.
 
+**Build 46ea711 on the second machine**, with the O(1) per-declaration cache reset (#16), hash
+tags in the expression table (#17) and streaming input (#18). Three runs of `scripts/bench.sh`
+per checker, alternating, with a browser running; the table shows the fastest run of each
+(peak RSS from that run; it varied by under 0.5%). The first mojolean run was the slowest,
+90.2 s, probably on a cold page cache; the medians are 52.8 s (mojolean) and 66.5 s (official),
+0.79×.
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 65.6 s | 601 MiB |
+| mojolean 46ea711 | accept | **51.3 s** | **394 MiB** |
+
+mojolean now takes 0.78× the official time and 0.66× its peak memory, against 1.22× and 1.68×
+for 480357f above (single runs on an idle machine; the official time is close in both, 68.7 s
+and 65.6 s).
+
 ## Large test: `std` (Lean core and Std, 101,146 declarations, 584 MB, 10.6 M lines)
 
-Second machine only (the i7-8750H of the second `init` table), with the same binary from
-commit 480357f as that run. The export was built with `scripts/fetch-large.sh std`.
-Single runs, one after the other; peak RSS in MiB.
+Second machine only (the i7-8750H of the second `init` table). The first table uses the same
+binary from commit 480357f as that run. The export was built with `scripts/fetch-large.sh std`.
+In that table, single runs, one after the other; peak RSS in MiB.
 
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
@@ -77,6 +93,18 @@ Single runs, one after the other; peak RSS in MiB.
 mojolean accepts all 101,146 declarations, as the official checker does. It takes 1.31× the
 official time (1.22× on `init` on this machine) and 1.98× its peak memory (1.68× on
 `init`). As on `init`, reading is under 7% of the run.
+
+**Build 46ea711**, measured as the 46ea711 `init` table above (fastest of three alternating
+runs; the slower runs were up to 1.12× slower for mojolean and 1.11× for the official checker,
+and the medians are 86.9 s and 124.9 s, 0.70×):
+
+| Checker | Verdict | Wall | Peak RSS |
+| --- | --- | ---: | ---: |
+| official `leanchecker` v4.36.0 | accept | 112.4 s | 948 MiB |
+| mojolean 46ea711 | accept | **86.8 s** | **726 MiB** |
+
+mojolean takes 0.77× the official time and 0.77× its peak memory, against 1.31× and 1.98× for
+480357f.
 
 ## Large test: `cslib` (401,985 declarations, 2.50 GB, 44.05 M records)
 
