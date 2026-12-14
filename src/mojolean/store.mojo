@@ -735,16 +735,20 @@ struct ExprStore(Movable):
     def truncate(mut self, n: Int):
         """Forget every node with id >= n (the newest ones), as if they were never created.
         Used to drop the temporaries of a declaration once it has been checked."""
+        # Unslot every node first, then cut the columns once: popping one element at a
+        # time from six lists cost as much as the unslotting itself.
         var i = len(self.kind) - 1
+        if i < n:
+            return
         while i >= n:
             self._unslot(UInt32(i))
-            _ = self.kind.pop()
-            _ = self.a.pop()
-            _ = self.b.pop()
-            _ = self.c.pop()
-            _ = self.lbr.pop()
-            _ = self.flags.pop()
             i -= 1
+        self.kind.shrink(n)
+        self.a.shrink(n)
+        self.b.shrink(n)
+        self.c.shrink(n)
+        self.lbr.shrink(n)
+        self.flags.shrink(n)
 
     def _unslot(mut self, id: UInt32):
         """Remove `id` from the open-addressing table (backward-shift deletion)."""
