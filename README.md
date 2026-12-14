@@ -19,7 +19,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [x] Every small Arena test (`tutorial/`, `bugs/`, `other/`, `corner-cases/`, `perf/`, `init-prelude`) correct or timed out; no wrong verdicts
 - [x] Verify `Nat` and the declarations used by native Nat arithmetic, including their dependencies.
 - [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean; `Eq` is checked when the quotient module is initialised.
-- [ ] Large Arena tests: `init` and `std` accepted, as by the official checker (see [the benchmark results](docs/RESULTS.md)); still to run: `cslib`, `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, `con-leche`
+- [ ] Large Arena tests. Accepted `init`, `std`, and `cslib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, and `con-leche`.
 - [x] Stream NDJSON exports through a reusable input buffer.
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
 - [ ] Arena checker YAML and submission: the definition is ready in `arena/mojolean.yaml` (current schema, not yet built in the Arena's Nix shell); submitting needs a public repository and Mojo in the Arena's language list
@@ -142,6 +142,11 @@ that is now caught.
 scripts/fetch-large.sh init std     # builds the large exports with Lean 4.36.0 (as the Arena does)
 scripts/bench.sh ~/mojo-lean-data/init.ndjson
 ```
+
+For the full CSLib export, run `scripts/fetch-large.sh cslib` and then
+`scripts/bench.sh ~/mojo-lean-data/cslib.ndjson`. The fetch script uses the
+[Arena's pinned CSLib revision](https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml)
+and downloads the Mathlib build cache. Allow several gigabytes for the cache and export.
 
 `bench.sh` times mojolean and, when the toolchain is installed, the official
 `leanchecker --from-export` on the same file (wall time, peak RSS, verdict). mojolean also

@@ -78,6 +78,20 @@ mojolean accepts all 101,146 declarations, as the official checker does. It take
 official time (1.22× on `init` on this machine) and 1.98× its peak memory (1.68× on
 `init`). As on `init`, reading is under 7% of the run.
 
+## Large test: `cslib` (401,985 declarations, 2.50 GB, 44.05 M records)
+
+Built with `scripts/fetch-large.sh cslib` using Lean 4.36.0 and
+[the Arena's pinned CSLib revision](https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml).
+The export contained 44,051,112 records, matching the count reported in
+[the Arena run](https://arena.lean-lang.org/run/con-ron-stream/cslib/).
+
+| Checker | Machine | Verdict | Wall | Peak RSS |
+| --- | --- | --- | ---: | ---: |
+| mojolean `a25b34d` (Mojo 1.2.0) | WSL 2 Ubuntu 24.04 | accept | 75.0 min | 2.63 GiB |
+
+In this single run, the checker reported 67.4 minutes for checking declarations and
+4.5 minutes for reading the export.
+
 ## Optimization history (same files, single runs)
 
 | Change | `grind-ring-5` (10 MB) | `init-prelude` (3.6 MB) |
