@@ -15,7 +15,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [ ] Large Arena tests. Accepted `init`, `std`, and `cslib` (see [the benchmark results](RESULTS.md)). Remaining exports are `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, and `con-leche`.
 - [x] Stream NDJSON exports through a reusable input buffer.
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
-- [ ] Arena checker YAML and submission: the definition is ready in `arena/mojolean.yaml` (current schema, not yet built in the Arena's Nix shell); submitting needs a public repository and Mojo in the Arena's language list
+- [ ] Arena submission. The [draft checker definition](../arena/mojolean.yaml) targets the streaming build. Upstream Mojo registration, a Nix build check, and a public release are pending.
 
 ## 2. CPU performance (measured, in order of expected payoff)
 
