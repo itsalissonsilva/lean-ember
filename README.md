@@ -30,6 +30,7 @@ Each item is measured against the previous build on the same exports; see [the b
 
 - [x] Flat integer hash maps instead of `Dict` for every cache (≈2× overall)
 - [x] Zero-copy JSON and a direct decoder for name/level/expression records
+- [x] Unchecked indexing in the expression table and hash map probes, with every index still checked by a CI build
 - [ ] Reuse scratch buffers in `instantiate`/`abstract`/`app_args` instead of allocating per call
 - [ ] Cache `instantiate` results for repeated (body, argument) pairs; skip caches for small terms
 - [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
@@ -96,7 +97,8 @@ tests/arena/good/init-prelude.ndjson` regenerates them; `python3 tests/extra/gen
 
 `scripts/ci.sh` runs what the CI workflow (`.github/workflows/ci.yml`) runs: the unit tests, the
 build, the bignum test, the hash map test, the Nat primitive checks, and the small Arena suite
-pinned in `tests/arena-baseline.json`. The pin is a hash of the tests' content, not of the
+pinned in `tests/arena-baseline.json`. The last three run again on a `-D ASSERT=all` build,
+which also bounds-checks the `unsafe_get`/`unsafe_set` accesses of the hot paths. The pin is a hash of the tests' content, not of the
 tarball, so a repacked tarball with the same tests still matches. `tests/check_ratchet.py` then gates the run
 against that baseline. The run fails on any wrong verdict, on any test the baseline records as
 correct that is no longer correct (timeouts included), and on any change to the set of tests.

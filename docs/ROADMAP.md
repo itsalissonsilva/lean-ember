@@ -23,6 +23,7 @@ Each item is measured against the previous build on the same exports; see RESULT
 
 - [x] Flat integer hash maps instead of `Dict` for every cache (≈2× overall)
 - [x] Zero-copy JSON and a direct decoder for name/level/expression records
+- [x] Unchecked indexing in the expression table and hash map probes, with every index still checked by a CI build
 - [ ] Reuse scratch buffers in `instantiate`/`abstract`/`app_args` instead of allocating per call
 - [ ] Cache `instantiate` results for repeated (body, argument) pairs; skip caches for small terms
 - [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
