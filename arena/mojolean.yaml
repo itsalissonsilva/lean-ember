@@ -8,8 +8,8 @@
 #  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
 #    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
 #    (one pull request to leanprover/lean-kernel-arena, or part of the submission's);
-#  * confirm the build in the arena's Nix shell (`nix develop`, or the CI of that pull
-#    request): it has not been tried there.
+#  * rerun the Nix build and smoke test if the pinned release commit changes.
+#    This revision passed both in the arena's dev shell on Ubuntu 22.04.
 #
 # The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell, on
 # an Ubuntu 22.04 runner with 16 GB. Exit codes: 0 accept, 1 reject, 2 decline; anything
