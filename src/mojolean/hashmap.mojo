@@ -3,6 +3,8 @@
 Linear probing over parallel key/value arrays, power-of-two capacity, at most 50% load.
 IntMap reserves the all-ones key as its empty marker. ScratchMap (and GenMap, its UInt64
 form) marks empty slots by generation instead, so every key is allowed and clearing is O(1).
+Every slot index is masked by `mask` (capacity - 1), so the probes use unsafe_get/unsafe_set;
+a -D ASSERT=all build still bounds-checks them.
 """
 
 comptime EMPTY32: UInt32 = 0xFFFFFFFF
@@ -41,9 +43,9 @@ struct IntMap[dt: DType](Movable):
     def get(self, k: Scalar[Self.dt]) -> UInt32:
         var i = self._slot(k)
         while True:
-            var slot_key = self.keys[i]
+            var slot_key = self.keys.unsafe_get(i)
             if slot_key == k:
-                return self.vals[i]
+                return self.vals.unsafe_get(i)
             if slot_key == Self.EMPTY:
                 return EMPTY32
             i = (i + 1) & self.mask
@@ -51,7 +53,7 @@ struct IntMap[dt: DType](Movable):
     def contains(self, k: Scalar[Self.dt]) -> Bool:
         var i = self._slot(k)
         while True:
-            var slot_key = self.keys[i]
+            var slot_key = self.keys.unsafe_get(i)
             if slot_key == k:
                 return True
             if slot_key == Self.EMPTY:
@@ -61,13 +63,13 @@ struct IntMap[dt: DType](Movable):
     def put(mut self, k: Scalar[Self.dt], v: UInt32):
         var i = self._slot(k)
         while True:
-            var slot_key = self.keys[i]
+            var slot_key = self.keys.unsafe_get(i)
             if slot_key == k:
-                self.vals[i] = v
+                self.vals.unsafe_set(i, v)
                 return
             if slot_key == Self.EMPTY:
-                self.keys[i] = k
-                self.vals[i] = v
+                self.keys.unsafe_set(i, k)
+                self.vals.unsafe_set(i, v)
                 self.count += 1
                 if self.count * 2 > self.mask + 1:
                     self._grow()
@@ -85,10 +87,10 @@ struct IntMap[dt: DType](Movable):
             var k = old_k[j]
             if k != Self.EMPTY:
                 var i = self._slot(k)
-                while self.keys[i] != Self.EMPTY:
+                while self.keys.unsafe_get(i) != Self.EMPTY:
                     i = (i + 1) & self.mask
-                self.keys[i] = k
-                self.vals[i] = old_v[j]
+                self.keys.unsafe_set(i, k)
+                self.vals.unsafe_set(i, old_v[j])
 
     def clear(mut self):
         if self.mask + 1 > 1 << 16:
@@ -97,7 +99,7 @@ struct IntMap[dt: DType](Movable):
             self.mask = 15
         else:
             for i in range(self.mask + 1):
-                self.keys[i] = Self.EMPTY
+                self.keys.unsafe_set(i, Self.EMPTY)
         self.count = 0
 
 
@@ -139,30 +141,30 @@ struct ScratchMap[dt: DType](Movable):
     @always_inline
     def get(self, k: Scalar[Self.dt]) -> UInt32:
         var i = self._slot(k)
-        while self.gens[i] == self.gen:
-            if self.keys[i] == k:
-                return self.vals[i]
+        while self.gens.unsafe_get(i) == self.gen:
+            if self.keys.unsafe_get(i) == k:
+                return self.vals.unsafe_get(i)
             i = (i + 1) & self.mask
         return EMPTY32
 
     def contains(self, k: Scalar[Self.dt]) -> Bool:
         var i = self._slot(k)
-        while self.gens[i] == self.gen:
-            if self.keys[i] == k:
+        while self.gens.unsafe_get(i) == self.gen:
+            if self.keys.unsafe_get(i) == k:
                 return True
             i = (i + 1) & self.mask
         return False
 
     def put(mut self, k: Scalar[Self.dt], v: UInt32):
         var i = self._slot(k)
-        while self.gens[i] == self.gen:
-            if self.keys[i] == k:
-                self.vals[i] = v
+        while self.gens.unsafe_get(i) == self.gen:
+            if self.keys.unsafe_get(i) == k:
+                self.vals.unsafe_set(i, v)
                 return
             i = (i + 1) & self.mask
-        self.keys[i] = k
-        self.vals[i] = v
-        self.gens[i] = self.gen
+        self.keys.unsafe_set(i, k)
+        self.vals.unsafe_set(i, v)
+        self.gens.unsafe_set(i, self.gen)
         self.count += 1
         if self.count * 2 > self.mask + 1:
             self._grow()
@@ -179,11 +181,11 @@ struct ScratchMap[dt: DType](Movable):
         for j in range(len(old_k)):
             if old_g[j] == self.gen:
                 var i = self._slot(old_k[j])
-                while self.gens[i] == self.gen:
+                while self.gens.unsafe_get(i) == self.gen:
                     i = (i + 1) & self.mask
-                self.keys[i] = old_k[j]
-                self.vals[i] = old_v[j]
-                self.gens[i] = self.gen
+                self.keys.unsafe_set(i, old_k[j])
+                self.vals.unsafe_set(i, old_v[j])
+                self.gens.unsafe_set(i, self.gen)
 
     def begin(mut self):
         """Start a new traversal: the same as `clear` (the name used by GenMap callers)."""
@@ -192,7 +194,7 @@ struct ScratchMap[dt: DType](Movable):
     def clear(mut self):
         if self.gen == 0xFFFFFFFE:
             for i in range(self.mask + 1):
-                self.gens[i] = 0
+                self.gens.unsafe_set(i, 0)
             self.gen = 0
         self.gen += 1
         self.count = 0
