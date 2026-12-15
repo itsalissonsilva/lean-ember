@@ -1,0 +1,116 @@
+name: Arena release validation
+
+on:
+  push:
+    branches: [codex/arena-native-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  nix-smoke:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - name: Build and run the checker entry in the Arena dev shell
+        shell: bash
+        run: |
+          arena="$RUNNER_TEMP/arena"
+          source="$RUNNER_TEMP/checker"
+          mkdir -p "$arena" "$source"
+          git -C "$arena" init -q
+          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena 279d59ddc7170232c45ee3a14d067e11d1fa86e2
+          git -C "$arena" checkout --detach FETCH_HEAD
+          git archive 6d8506b7de72cb2f4666224d116b9c566c0e2462 | tar -xf - -C "$source"
+          export MOJO_ARENA_CHECKER_SOURCE="$source"
+          nix develop --no-write-lock-file "path:$arena" -c python3 -u - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          repo = Path.cwd()
+          source = Path(os.environ["MOJO_ARENA_CHECKER_SOURCE"])
+          entry = yaml.safe_load((repo / "arena/mojolean.yaml").read_text())
+          assert entry["rev"] == "6d8506b7de72cb2f4666224d116b9c566c0e2462"
+          subprocess.run(entry["build"], cwd=source, shell=True, check=True)
+          subprocess.run([source / ".venv/bin/mojo", "--version"], check=True)
+          fixtures = repo / "tests/extra"
+          for group, expected in (("good", 0), ("bad", 1)):
+              env = {**os.environ, "IN": str(fixtures / group / "binder-domains.ndjson")}
+              result = subprocess.run(entry["run"], cwd=source, env=env, shell=True)
+              if result.returncode != expected:
+                  raise RuntimeError(f"{group}: expected {expected}, got {result.returncode}")
+              print(f"{group}: verified exit {expected}")
+          PY
+
+  benchmark:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - export: init
+            limit: 370
+          - export: std
+            limit: 600
+          - export: cslib
+            limit: 1600
+    env:
+      ARENA_EXPORT: ${{ matrix.export }}
+      ARENA_LIMIT: ${{ matrix.limit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the pinned streaming checker
+        run: |
+          bash scripts/setup.sh
+          bash scripts/build.sh
+      - name: Generate the pinned export
+        run: bash scripts/fetch-large.sh "$ARENA_EXPORT"
+      - name: Measure both checkers under the Arena time limit
+        shell: bash
+        run: |
+          source scripts/env.sh
+          export PATH="$HOME/.elan/bin:$PATH"
+          data="${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}"
+          input="$data/$ARENA_EXPORT.ndjson"
+          official="$(cd "$data/work/$ARENA_EXPORT" && elan which leanchecker)"
+          mkdir -p build/arena-validation
+          ulimit -s unlimited
+          summary="build/arena-validation/summary.txt"
+          printf 'Export %s, %s bytes, %s-second limit\n' "$ARENA_EXPORT" "$(stat -c %s "$input")" "$ARENA_LIMIT" | tee "$summary"
+          lscpu | awk '/^Model name:/{print}' | tee -a "$summary"
+          failed=0
+          measure() {
+            local label="$1"
+            shift
+            local status=0
+            local log="build/arena-validation/$label.log"
+            timeout -k 5s "${ARENA_LIMIT}s" /usr/bin/time -f 'wall=%e s peak_rss=%M KiB' "$@" > "$log" 2>&1 || status=$?
+            cat "$log"
+            printf '%s exit=%s\n' "$label" "$status" | tee -a "$summary"
+            tail -n 3 "$log" >> "$summary"
+            if [ "$status" -ne 0 ]; then
+              failed=1
+            fi
+          }
+          measure mojolean ./build/mojolean "$input" --stats
+          measure official "$official" --from-export "$input"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arena-validation-${{ matrix.export }}
+          path: build/arena-validation/
+          if-no-files-found: ignore
+          retention-days: 7
