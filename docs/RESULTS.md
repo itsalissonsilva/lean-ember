@@ -130,9 +130,11 @@ Lean toolchain and the recorded Arena time limits. [Validation run](https://gith
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `init` | 370 s | 47.67 s | 72.19 s | 375.3 MiB | 605.6 MiB |
 | `std` | 600 s | 70.75 s | 96.52 s | 709.6 MiB | 958.3 MiB |
+| `cslib` | 1,600 s | 462.84 s | 686.63 s | 2,697.3 MiB | 3,601.3 MiB |
 
-Both checkers accepted Init and Std. Init ran on an AMD EPYC 7763 VM and Std ran on
-an AMD EPYC 9V74 VM.
+Both checkers accepted all three exports. Init and CSLib ran on AMD EPYC 7763 VMs
+and Std ran on an AMD EPYC 9V74 VM. The CSLib export contained 44,051,112 records,
+and mojolean accepted all 401,985 declarations.
 
 ## Optimization history (same files, single runs)
 
