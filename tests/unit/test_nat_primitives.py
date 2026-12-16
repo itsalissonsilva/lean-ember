@@ -23,6 +23,7 @@ def main(checker, prelude):
     names = {0: ()}
     native = {}
     next_expr = 0
+    next_name = 1
     with prelude.open(encoding="utf-8") as source:
         for line in source:
             row = json.loads(line)
@@ -31,10 +32,16 @@ def main(checker, prelude):
                 names[row["in"]] = (*names[node["pre"]], node.get("str", node.get("i")))
             if "ie" in row:
                 next_expr = max(next_expr, row["ie"] + 1)
+            if "in" in row:
+                next_name = max(next_name, row["in"] + 1)
+            if "il" in row and row.get("succ") == 0:
+                level_one = row["il"]
             if "inductive" in row:
                 for decl in row["inductive"]["types"]:
                     if names[decl["name"]] == ("Nat",):
                         nat, nat_decl = decl["name"], len(rows)
+                    if names[decl["name"]] == ("Eq",):
+                        eq, eq_refl = decl["name"], decl["ctors"][0]
             if "def" in row:
                 name = names[row["def"]["name"]]
                 if name in (("Nat", "add"), ("Nat", "pred"), ("Nat", "sub")):
@@ -54,20 +61,48 @@ def main(checker, prelude):
     identity = {"ie": next_expr + 1, "lam": {"type": nat_type, "body": next_expr}}
     constant = {"ie": next_expr + 2, "lam": {"type": nat_type, "body": next_expr + 1}}
 
+    def rfl_theorem(op, a, b, value):
+        """`theorem natTest : op a b = value := rfl`, accepted only if `op a b` reduces to `value`."""
+        e = next_expr + 3
+        out = [{"in": next_name, "str": {"pre": 0, "str": "natTest"}}]
+        def node(kind, body):
+            nonlocal e
+            out.append({"ie": e, kind: body})
+            e += 1
+            return e - 1
+        lhs = node("app", {"fn": node("app", {"fn": node("const", {"name": op, "us": []}),
+                                              "arg": node("natVal", str(a))}),
+                           "arg": node("natVal", str(b))})
+        rhs = node("natVal", str(value))
+        eq_c = node("const", {"name": eq, "us": [level_one]})
+        ty = node("app", {"fn": node("app", {"fn": node("app", {"fn": eq_c, "arg": nat_type}), "arg": lhs}), "arg": rhs})
+        refl = node("app", {"fn": node("app", {"fn": node("const", {"name": eq_refl, "us": [level_one]}), "arg": nat_type}),
+                            "arg": rhs})
+        out.append({"thm": {"name": next_name, "levelParams": [], "type": ty, "value": refl, "all": [next_name]}})
+        return out
+
+    add_name, sub_name = add["name"], rows[native["sub"]]["def"]["name"]
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        run(checker, directory, "standard-prelude", rows)
+        run(checker, directory, "standard-prelude", [*rows, *rfl_theorem(add_name, 1, 2, 3)])
+        # Only native reduction gets this far: unfolding would run out of fuel and decline.
+        run(checker, directory, "standard-prelude-native", [*rows, *rfl_theorem(add_name, 2**80, 2**80, 2**81)])
         run(checker, directory, "nat-axiom", [*rows[:nat_decl], nat_axiom], 1, "invalid declaration for Nat primitive Nat")
         altered_nat = {**nat_export, "types": [{**nat_export["types"][0], "ctors": nat_export["types"][0]["ctors"][::-1]}]}
         run(checker, directory, "nat-constructors", [*rows[:nat_decl], {"inductive": altered_nat}], 1, "invalid primitive inductive Nat")
         run(checker, directory, "nat-add-axiom", [*rows[:add_index], add_axiom], 1, "invalid declaration for Nat primitive Nat.add")
+        # A primitive that differs from the reference is checked and unfolded, never reduced
+        # natively: with `Nat.add x y := y`, `Nat.add 1 2` is 2, not 3.
         modified_add = {"def": {**add, "value": next_expr + 2}}
-        run(checker, directory, "nat-add-body", [*rows[:add_index], variable, identity, constant, modified_add],
-            1, "invalid definition for Nat primitive Nat.add")
+        altered = [*rows[:add_index], variable, identity, constant, modified_add]
+        run(checker, directory, "nat-add-body", [*altered, *rfl_theorem(add_name, 1, 2, 2)])
+        run(checker, directory, "nat-add-body-native", [*altered, *rfl_theorem(add_name, 1, 2, 3)], 1, "rejected: natTest")
+        # The same holds when only a dependency differs: with `Nat.pred x := x`, `Nat.sub 3 1` is 3.
         modified_pred = {"def": {**pred, "value": next_expr + 1}}
-        run(checker, directory, "nat-sub-helper", [*rows[:pred_index], variable, identity, modified_pred, *rows[pred_index + 1:]],
-            1, "invalid dependency Nat.pred for Nat primitive Nat.sub")
-    print("Nat primitive validation: 6 cases passed")
+        altered = [*rows[:pred_index], variable, identity, modified_pred, *rows[pred_index + 1:]]
+        run(checker, directory, "nat-sub-helper", [*altered, *rfl_theorem(sub_name, 3, 1, 3)])
+        run(checker, directory, "nat-sub-helper-native", [*altered, *rfl_theorem(sub_name, 3, 1, 2)], 1, "rejected: natTest")
+    print("Nat primitive validation: 9 cases passed")
 
 
 if __name__ == "__main__":
