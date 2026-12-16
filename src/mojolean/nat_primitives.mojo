@@ -76,11 +76,20 @@ struct NatReference(Movable):
         self.env = Env()
         self.requires = Dict[UInt32, List[UInt32]]()
 
-    def check(self, k: Kernel, ci: ConstInfo) raises:
+    def matches(self, k: Kernel, ci: ConstInfo) -> Bool:
+        """Whether `ci` and every declaration it requires are the reference ones, so that the
+        native reducer computes what the definition does. A primitive that differs (another Lean
+        version, or a modified definition) is not reduced natively: it is checked and unfolded
+        like any other definition."""
         var expected = self.env.find(ci.name)
         if not k.nat_validated or expected < 0 or not _matches(self.env.consts[expected], ci):
-            reject("invalid definition for Nat primitive " + k.name_str(ci.name))
-        for name in self.requires[ci.name]:
+            return False
+        var deps = self.requires.get(ci.name)
+        if not deps:
+            return False
+        for name in deps.value():
+            var reference = self.env.find(name)
             var actual = k.env.find(name)
-            if actual < 0 or not _matches(self.env.consts[self.env.find(name)], k.env.consts[actual]):
-                reject("invalid dependency " + k.name_str(name) + " for Nat primitive " + k.name_str(ci.name))
+            if reference < 0 or actual < 0 or not _matches(self.env.consts[reference], k.env.consts[actual]):
+                return False
+        return True
