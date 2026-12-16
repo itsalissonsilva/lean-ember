@@ -120,6 +120,20 @@ The export contained 44,051,112 records, matching the count reported in
 In this single run, the checker reported 67.4 minutes for checking declarations and
 4.5 minutes for reading the export.
 
+## Release candidate on hosted Linux
+
+Mojolean `5f92113` (Mojo 1.2.0) and the official Lean 4.36.0 checker ran sequentially
+on the same GitHub-hosted Ubuntu 22.04 VM for each export. The exports used the pinned
+Lean toolchain and the recorded Arena time limits. [Validation run](https://github.com/itsalissonsilva/mojo-lean/actions/runs/49792395720)
+
+| Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `init` | 370 s | 47.67 s | 72.19 s | 375.3 MiB | 605.6 MiB |
+| `std` | 600 s | 70.75 s | 96.52 s | 709.6 MiB | 958.3 MiB |
+
+Both checkers accepted Init and Std. Init ran on an AMD EPYC 7763 VM and Std ran on
+an AMD EPYC 9V74 VM.
+
 ## Optimization history (same files, single runs)
 
 | Change | `grind-ring-5` (10 MB) | `init-prelude` (3.6 MB) |

@@ -1,5 +1,5 @@
 # Draft Lean Kernel Arena checker definition (checkers/mojolean.yaml in the arena repo).
-# Based on leanprover/lean-kernel-arena at 279d59d (2026-12-15). The checker
+# Based on leanprover/lean-kernel-arena at 520f7be (2026-12-16). The checker
 # entry requires the upstream Mojo language registration.
 #
 # Before submitting:
@@ -37,7 +37,7 @@ version: "0.1.0"
 language: mojo
 url: https://github.com/itsalissonsilva/mojo-lean
 ref: main
-rev: "6d8506b7de72cb2f4666224d116b9c566c0e2462"
+rev: "5f92113e7e9f6b31c35e9aef291df56b3647202e"
 build: |
   set -eu
   python3 -m venv .venv
