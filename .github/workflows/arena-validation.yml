@@ -24,9 +24,9 @@ jobs:
           source="$RUNNER_TEMP/checker"
           mkdir -p "$arena" "$source"
           git -C "$arena" init -q
-          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena 279d59ddc7170232c45ee3a14d067e11d1fa86e2
+          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena 520f7be251a71f6e3086c64bc8e22df9698d6cd9
           git -C "$arena" checkout --detach FETCH_HEAD
-          git archive 6d8506b7de72cb2f4666224d116b9c566c0e2462 | tar -xf - -C "$source"
+          git archive 5f92113e7e9f6b31c35e9aef291df56b3647202e | tar -xf - -C "$source"
           export MOJO_ARENA_CHECKER_SOURCE="$source"
           nix develop --no-write-lock-file "path:$arena" -c python3 -u - <<'PY'
           import os
@@ -37,7 +37,7 @@ jobs:
           repo = Path.cwd()
           source = Path(os.environ["MOJO_ARENA_CHECKER_SOURCE"])
           entry = yaml.safe_load((repo / "arena/mojolean.yaml").read_text())
-          assert entry["rev"] == "6d8506b7de72cb2f4666224d116b9c566c0e2462"
+          assert entry["rev"] == "5f92113e7e9f6b31c35e9aef291df56b3647202e"
           subprocess.run(entry["build"], cwd=source, shell=True, check=True)
           subprocess.run([source / ".venv/bin/mojo", "--version"], check=True)
           fixtures = repo / "tests/extra"
@@ -70,6 +70,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
+      - name: Reserve scratch space for the CSLib export
+        if: matrix.export == 'cslib'
+        shell: bash
+        run: |
+          available_kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
+          data="$RUNNER_TEMP/mojolean-data"
+          if (( $(available_kib /mnt) > $(available_kib "$RUNNER_TEMP") )); then
+            data="/mnt/mojolean-$GITHUB_RUN_ID"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$data"
+          fi
+          mkdir -p "$data"
+          if (( $(available_kib "$data") < 22 * 1024 * 1024 )); then
+            # Reclaim unused SDKs preinstalled on this disposable hosted runner.
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet
+          fi
+          df -h "$RUNNER_TEMP" "$data"
+          printf 'MOJO_LEAN_DATA=%s\n' "$data" >> "$GITHUB_ENV"
       - name: Build the pinned streaming checker
         run: |
           bash scripts/setup.sh
@@ -87,7 +104,7 @@ jobs:
           mkdir -p build/arena-validation
           ulimit -s unlimited
           summary="build/arena-validation/summary.txt"
-          printf 'Export %s, %s bytes, %s-second limit\n' "$ARENA_EXPORT" "$(stat -c %s "$input")" "$ARENA_LIMIT" | tee "$summary"
+          printf 'Export %s, %s bytes, %s records, %s-second limit\n' "$ARENA_EXPORT" "$(stat -c %s "$input")" "$(wc -l < "$input")" "$ARENA_LIMIT" | tee "$summary"
           lscpu | awk '/^Model name:/{print}' | tee -a "$summary"
           failed=0
           measure() {
