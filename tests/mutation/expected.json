@@ -187,14 +187,6 @@
   "status": "masked",
   "why": "loader.mojo read_inductive: removes reject(\"number of exported recursors disagrees with the derived declaration\")"
  },
- "drop-reject:nat_primitives:check:invalid-definition-for-nat-primitive": {
-  "status": "masked",
-  "why": "nat_primitives.mojo check: removes reject(\"invalid definition for Nat primitive \" + k.name_str(ci.name))"
- },
- "drop-reject:nat_primitives:check:invalid-dependency": {
-  "status": "survived",
-  "why": "nat_primitives.mojo check: removes reject(\"invalid dependency \" + k.name_str(name) + \" for Nat primitive \" + k.name_str(ci.name))"
- },
  "drop-reject:nat_primitives:check_nat_inductives:invalid-constructor-for-nat-primitive": {
   "status": "survived",
   "why": "nat_primitives.mojo check_nat_inductives: removes reject(\"invalid constructor for Nat primitive \" + k.name_str(ctor))"

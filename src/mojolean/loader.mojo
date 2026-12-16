@@ -519,9 +519,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.safety = safety
         ci.hint_kind = hints[0]
         ci.hint_height = hints[1]
-        var native_nat = is_nat_bin_op(k, name)
-        if native_nat:
-            ld.nat_refs.check(k, ci)
+        var native_nat = is_nat_bin_op(k, name) and ld.nat_refs.matches(k, ci)
         var string_prim = is_string_primitive(k, name)
         if string_prim and safety != SAFE:
             reject("invalid definition for primitive " + k.name_str(name))
