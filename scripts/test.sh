@@ -12,6 +12,7 @@ python3 tests/unit/test_bignat.py build/bignat_cli 3000
 mojo run -I src tests/unit/test_scratchmap.mojo
 mojo run -I src tests/unit/test_truncate.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean tests/arena/good/init-prelude.ndjson
+python3 tests/unit/test_nat_releases.py build/mojolean
 mkdir -p results
 python3 tests/run_arena.py --json results/arena-small.json "$@"
 python3 tests/run_arena.py --tests tests/extra --json results/arena-extra.json

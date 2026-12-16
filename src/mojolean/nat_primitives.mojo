@@ -78,9 +78,9 @@ struct NatReference(Movable):
 
     def matches(self, k: Kernel, ci: ConstInfo) -> Bool:
         """Whether `ci` and every declaration it requires are the reference ones, so that the
-        native reducer computes what the definition does. A primitive that differs (another Lean
-        version, or a modified definition) is not reduced natively: it is checked and unfolded
-        like any other definition."""
+        native reducer computes what the definition does. A primitive that differs from every
+        reference (an unsupported Lean release, or a modified definition) is not reduced natively:
+        it is checked and unfolded like any other definition."""
         var expected = self.env.find(ci.name)
         if not k.nat_validated or expected < 0 or not _matches(self.env.consts[expected], ci):
             return False
@@ -93,3 +93,11 @@ struct NatReference(Movable):
             if reference < 0 or actual < 0 or not _matches(self.env.consts[reference], k.env.consts[actual]):
                 return False
         return True
+
+
+def matches_any(references: List[NatReference], k: Kernel, ci: ConstInfo) -> Bool:
+    """Whether `ci` and its dependencies match the reference of one supported Lean release."""
+    for i in range(len(references)):
+        if references[i].matches(k, ci):
+            return True
+    return False

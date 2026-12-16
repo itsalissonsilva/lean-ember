@@ -33,8 +33,8 @@ from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop,
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import nat_from_decimal
 from mojolean.pp import pp
-from mojolean.nat_primitives import NatReference, is_nat_type_name, check_nat_inductives
-from mojolean.nat_reference import nat_reference
+from mojolean.nat_primitives import NatReference, matches_any, is_nat_type_name, check_nat_inductives
+from mojolean.nat_reference import nat_references
 from mojolean.primitives import (
     check_reserved_name, check_bool_inductives, is_string_primitive, check_string_primitive
 )
@@ -54,7 +54,7 @@ struct Loader(Movable):
     var level_map: List[UInt32]
     var expr_map: List[UInt32]
     var pending: List[Pending]
-    var nat_refs: NatReference
+    var nat_refs: List[NatReference]
     var decls: Int
     var line_no: Int
     var current: String
@@ -67,7 +67,7 @@ struct Loader(Movable):
         self.level_map.append(0)
         self.expr_map = List[UInt32]()
         self.pending = List[Pending]()
-        self.nat_refs = NatReference()
+        self.nat_refs = List[NatReference]()
         self.decls = 0
         self.line_no = 0
         self.current = String("")
@@ -367,7 +367,12 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
 def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
     # Intern the trusted expressions into the same stores, so structural comparison
     # uses exact ids and is independent of the expression numbering in the input.
-    var source = nat_reference()
+    for source in nat_references():
+        ld.nat_refs.append(_load_nat_reference(k, source))
+
+
+def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
+    var reference = NatReference()
     var bytes = List[UInt8]()
     for b in source.as_bytes():
         bytes.append(b)
@@ -409,11 +414,12 @@ def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
                 ci.all = _names(refs, j, j.get(node, "all"))
             elif tag == C_CTOR or tag == C_REC:
                 ci.induct = _name(refs, j, j.get(node, "induct"))
-            ld.nat_refs.env.add(ci^)
+            reference.env.add(ci^)
             var deps = j.get(node, "requires")
             if deps >= 0:
-                ld.nat_refs.requires[name] = _names(refs, j, deps)
+                reference.requires[name] = _names(refs, j, deps)
         start = end + 1
+    return reference^
 
 
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
@@ -519,7 +525,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.safety = safety
         ci.hint_kind = hints[0]
         ci.hint_height = hints[1]
-        var native_nat = is_nat_bin_op(k, name) and ld.nat_refs.matches(k, ci)
+        var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
         var string_prim = is_string_primitive(k, name)
         if string_prim and safety != SAFE:
             reject("invalid definition for primitive " + k.name_str(name))

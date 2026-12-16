@@ -162,16 +162,20 @@ file, so a failure in one reports the last line.
 - Theorem types must be propositions; safe declarations may not use unsafe or partial ones.
 - The checker requires the standard `Nat` inductive type with `Nat.zero` and `Nat.succ`.
   Each of the 14 native `Nat` operations is enabled only after its definition and its
-  transitive dependencies match the reference prelude and the definition passes ordinary
-  type checking. The comparison uses interned expression structure and accepts any
-  type-checked theorem proof of the same proposition. Recursors are derived from the
-  matched inductive declarations. An operation that differs from the reference (another
-  Lean version, or a modified definition) is not rejected: it stays an ordinary definition,
-  checked and unfolded like any other, and is never reduced natively. An axiom, opaque or theorem
-  with one of these names is still rejected.
-- The native Nat reference comes from the pinned Lean 4.36.0 `Init` export. To regenerate
-  it from a trusted toolchain, run `scripts/fetch-large.sh init`, then run
-  `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson > src/mojolean/nat_reference.mojo`.
+  transitive dependencies match the reference prelude of one supported Lean release (4.36.0
+  or 4.34.1) and the definition passes ordinary type checking. The comparison uses interned
+  expression structure and accepts any type-checked theorem proof of the same proposition.
+  Recursors are derived from the matched inductive declarations. An operation that differs
+  from every reference (an unsupported Lean release, or a modified definition) is not
+  rejected: it stays an ordinary definition, checked and unfolded like any other, and is
+  never reduced natively. An axiom, opaque or theorem with one of these names is still
+  rejected.
+- The native Nat references come from the `Init` exports of Lean 4.36.0 (the pinned one) and
+  Lean 4.34.1. In 4.34.1, `div`, `mod`, `land`, `shiftRight` and `gcd` have other
+  dependencies, and unfolding them on literals does not finish. To regenerate the references
+  from trusted toolchains, run `scripts/fetch-large.sh init init-4.34.1`, then run
+  `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson ~/mojo-lean-data/init-4.34.1.ndjson > src/mojolean/nat_reference.mojo`.
+  Add a release by passing its `Init` export too.
 - `Bool`, `Char.ofNat` and `String.ofList` are checked as in Lean4Lean (`primitives.mojo`):
   `Bool` must be the inductive type with `Bool.false` and `Bool.true`; `Char.ofNat` must be a
   safe definition of type `Nat → Char`, and `String.ofList` one of type `List Char → String`,
