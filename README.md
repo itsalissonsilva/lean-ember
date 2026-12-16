@@ -160,7 +160,7 @@ prints its own split between reading the export and checking declarations.
 src/main.mojo            command line
 src/mojolean/            the checker (see docs/ARCHITECTURE.md)
 tests/run_arena.py       Arena-style scoring
-tests/unit/              bignum differential test, hash map test
+tests/unit/              bignum differential test, hash map and expression rollback tests
 scripts/                 setup, build, test, benchmark, data fetching
 docs/                    architecture, results, roadmap
 ```

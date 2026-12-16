@@ -44,6 +44,9 @@ python3 tests/unit/test_bignat.py build/bignat_cli 3000
 echo "== hash maps"
 mojo run -I src tests/unit/test_scratchmap.mojo
 
+echo "== expression rollback"
+mojo run -I src tests/unit/test_truncate.mojo
+
 echo "== pinned Arena suite"
 URL=$(python3 -c '
 import json, sys
