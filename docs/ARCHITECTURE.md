@@ -165,7 +165,10 @@ file, so a failure in one reports the last line.
   transitive dependencies match the reference prelude and the definition passes ordinary
   type checking. The comparison uses interned expression structure and accepts any
   type-checked theorem proof of the same proposition. Recursors are derived from the
-  matched inductive declarations.
+  matched inductive declarations. An operation that differs from the reference (another
+  Lean version, or a modified definition) is not rejected: it stays an ordinary definition,
+  checked and unfolded like any other, and is never reduced natively. An axiom, opaque or theorem
+  with one of these names is still rejected.
 - The native Nat reference comes from the pinned Lean 4.36.0 `Init` export. To regenerate
   it from a trusted toolchain, run `scripts/fetch-large.sh init`, then run
   `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson > src/mojolean/nat_reference.mojo`.
