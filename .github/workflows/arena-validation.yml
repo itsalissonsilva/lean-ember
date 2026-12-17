@@ -24,9 +24,9 @@ jobs:
           source="$RUNNER_TEMP/checker"
           mkdir -p "$arena" "$source"
           git -C "$arena" init -q
-          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena 520f7be251a71f6e3086c64bc8e22df9698d6cd9
+          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena 5876d85e725c517b9878afe144c5dd94aa9ec12a
           git -C "$arena" checkout --detach FETCH_HEAD
-          git archive 5f92113e7e9f6b31c35e9aef291df56b3647202e | tar -xf - -C "$source"
+          git archive e556fd4580994e64fde8dba9b0cf076c9047256d | tar -xf - -C "$source"
           export MOJO_ARENA_CHECKER_SOURCE="$source"
           nix develop --no-write-lock-file "path:$arena" -c python3 -u - <<'PY'
           import os
@@ -37,7 +37,7 @@ jobs:
           repo = Path.cwd()
           source = Path(os.environ["MOJO_ARENA_CHECKER_SOURCE"])
           entry = yaml.safe_load((repo / "arena/mojolean.yaml").read_text())
-          assert entry["rev"] == "5f92113e7e9f6b31c35e9aef291df56b3647202e"
+          assert entry["rev"] == "e556fd4580994e64fde8dba9b0cf076c9047256d"
           subprocess.run(entry["build"], cwd=source, shell=True, check=True)
           subprocess.run([source / ".venv/bin/mojo", "--version"], check=True)
           fixtures = repo / "tests/extra"

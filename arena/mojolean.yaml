@@ -37,7 +37,7 @@ version: "0.1.0"
 language: mojo
 url: https://github.com/itsalissonsilva/mojo-lean
 ref: main
-rev: "5f92113e7e9f6b31c35e9aef291df56b3647202e"
+rev: "e556fd4580994e64fde8dba9b0cf076c9047256d"
 build: |
   set -eu
   python3 -m venv .venv
