@@ -13,9 +13,11 @@ the Apache License, Version 2.0:
 * The Lean 4 kernel (https://github.com/leanprover/lean4, src/kernel), by the
   Lean FRO and contributors. Universe-level normalization
   (LevelStore.normalize / is_geq in src/mojolean/store.mojo) follows level.cpp.
-  The native Nat declaration reference (src/mojolean/nat_reference.mojo) is
-  derived from Lean 4.36.0's Init library.
+  The native Nat declaration references (src/mojolean/nat_reference.mojo) are
+  derived from the Init libraries of Lean 4.36.0 and Lean 4.34.1. Declarations
+  from Lean 4.34.1's Init also appear in the Nat literal regression fixture
+  (tests/unit/data/nat-literals-lean-4.34.1.ndjson).
 
-The export format is that of lean4export (https://github.com/leanprover/lean4export),
-and the test suite is that of the Lean Kernel Arena
-(https://github.com/leanprover/lean-kernel-arena); neither is redistributed here.
+The export format follows lean4export (https://github.com/leanprover/lean4export).
+The benchmark scripts fetch the Lean Kernel Arena test suite
+(https://github.com/leanprover/lean-kernel-arena).

@@ -120,7 +120,9 @@ The export contained 44,051,112 records, matching the count reported in
 In this single run, the checker reported 67.4 minutes for checking declarations and
 4.5 minutes for reading the export.
 
-## Release candidate on hosted Linux
+## Hosted Linux benchmarks
+
+### Build `5f92113`
 
 Mojolean `5f92113` (Mojo 1.2.0) and the official Lean 4.36.0 checker ran sequentially
 on the same GitHub-hosted Ubuntu 22.04 VM for each export. The exports used the pinned
@@ -135,6 +137,24 @@ Lean toolchain and the recorded Arena time limits. [Validation run](https://gith
 Both checkers accepted all three exports. Init and CSLib ran on AMD EPYC 7763 VMs
 and Std ran on an AMD EPYC 9V74 VM. The CSLib export contained 44,051,112 records,
 and mojolean accepted all 401,985 declarations.
+
+### Build `e556fd4`
+
+The release candidate adds native Nat references for Lean 4.34.1. The latest benchmarks
+used Lean 4.36.0 exports and the same paired Ubuntu 22.04 setup, with one run per checker
+and export. The Init pair ran on an Intel Xeon Platinum 8573C VM. Std and CSLib ran on
+AMD EPYC 7763 VMs. [Validation run](https://github.com/itsalissonsilva/mojo-lean/actions/runs/50048170292)
+
+| Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `init` | 370 s | 33.69 s | 56.27 s | 377.5 MiB | 607.7 MiB |
+| `std` | 600 s | 75.46 s | 113.57 s | 708.0 MiB | 956.8 MiB |
+| `cslib` | 1,600 s | 463.24 s | 649.89 s | 2,697.5 MiB | 3,602.2 MiB |
+
+Both checkers accepted all three exports, and mojolean checked all 401,985 CSLib declarations.
+
+In a separate WSL 2 run, the same candidate accepted all 58,170 declarations in the
+full Lean 4.34.1 `Init` export. It took 414.77 s and used 362.2 MiB peak RSS.
 
 ## Optimization history (same files, single runs)
 
