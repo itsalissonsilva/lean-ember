@@ -86,6 +86,7 @@ fi
 
 echo "== Nat primitive checks"
 python3 tests/unit/test_nat_primitives.py build/mojolean "$PIN/suite/good/init-prelude.ndjson"
+python3 tests/unit/test_nat_releases.py build/mojolean
 
 echo "== Arena suite ($JOBS jobs, ${TIMEOUT}s per test)"
 rm -f build/arena-results.json
@@ -103,6 +104,7 @@ echo "== hash maps, Nat primitive checks, Arena suite and ratchet, every index c
 mojo build -D ASSERT=all -I src src/main.mojo -o build/mojolean-checked
 mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
+python3 tests/unit/test_nat_releases.py build/mojolean-checked
 rm -f build/arena-results-checked.json
 python3 tests/run_arena.py --checker build/mojolean-checked --tests "$PIN/suite" --jobs "$JOBS" \
   --timeout "$TIMEOUT" --json build/arena-results-checked.json || true
