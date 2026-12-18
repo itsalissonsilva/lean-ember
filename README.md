@@ -2,8 +2,6 @@
   <img src=".github/lean-ember-banner.png" width="860" alt="Lean Ember, with a flame shaped like a lambda">
 </p>
 
-<p align="center"><strong>An independent Lean 4 kernel checker written in Mojo.</strong></p>
-
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
