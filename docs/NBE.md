@@ -1,0 +1,223 @@
+# Normalization by evaluation: design proposal
+
+[Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+
+Status: proposal. Nothing here is implemented yet.
+
+## Why
+
+The checker follows Lean4Lean: terms are syntax, and reduction rewrites syntax. Every beta
+step `(fun x => b) a` walks `b`, builds a copy with `a` in place of `x` (`instantiate`), and
+interns every new node. Unfolding a polymorphic constant copies its body with the universe
+arguments substituted (`instantiate_lparams`). A profile of `std` (150 gdb samples, before
+#33, so each figure is approximate) put the time here:
+
+| Part | CPU time |
+| --- | --- |
+| `instantiate_rev`, mostly from beta in `whnf_core` | ~29% |
+| `intern` (creating or reusing an expression node) | ~20% self |
+| `instantiate_lparams` (`infer_constant`, recursors, unfolding) | ~13% |
+| `malloc`, partly `app_args` | ~6% |
+
+Tuning these paths has given a few percent per change (#20, #23, #33). Removing substitution
+alone is bounded by this profile: about 2.5–3× at best. The fastest Arena checkers go further
+because evaluation into values also makes results shareable: memo entries keyed by
+(expression, environment) hit across call sites, and values survive between declarations.
+On the [Arena](https://arena.lean-lang.org/), Lean.jl, a single-threaded checker built on
+normalization by evaluation, is 23–51× faster than the official checker on the large corpora
+and checks Mathlib in 48.8 s using 11.3 GB. Lean Ember is 2.2–2.6× faster than the official
+checker in the same Arena runs, and its Arena entry declines Mathlib. Part of Lean.jl's
+lead comes from techniques that don't need values, such as skipping proof and unread
+arguments; those are separate roadmap items.
+
+## The idea
+
+A term is evaluated in an environment that holds the values of its bound variables:
+
+- A lambda or Pi evaluates to a **closure**: its body expression (unchanged), the
+  environment, and the universe substitution. Applying a closure extends its environment
+  with the argument and evaluates the body. Nothing is copied or substituted.
+- A bound variable evaluates to the value in its environment slot.
+- A constant evaluates to a neutral constant value. It is unfolded on demand by evaluating
+  its definition under the constant's universe arguments, memoized per (constant, levels).
+- An application whose head cannot reduce is **neutral**: a head (constant, local or
+  projection) and its argument values.
+- A **local** stands for a variable introduced when going under a binder. See
+  [Locals](#locals).
+
+Weak head reduction (delta, iota, projections, quotients, Nat literals), definitional
+equality (quick checks, lazy delta with hints, eta, structure eta, proof irrelevance,
+unit-like types, string literals) and type inference keep their rules. Several of these
+rules need the type of a term (proof irrelevance on every conversion call that passes the
+quick checks, K-like and structure-eta iota, eta, unit-like types), so values need types
+from the first phase that handles them. See [Types of values](#types-of-values).
+
+## Data layout
+
+A `ValueStore` next to `ExprStore`, in the same style as the rest of the checker: 32-bit
+handles, one column per field, flat integer-keyed caches. Each value records its kind and
+a few integer fields that depend on the kind (for a closure: the body expression, the
+environment and the substitution; for a neutral application: the head and a slice of a
+shared argument pool). Each value also has memo slots for its `whnf_core` result, its full
+`whnf` result and its type. The `cheap_proj` variant of `whnf_core` stays uncached.
+
+- **Environments** are interned cons cells (value, rest), so equal environments get equal
+  handles and memo keys stay integers.
+- **Substitutions** (universe parameters to levels) are interned through `LevelLists`, and
+  level instantiation under a substitution has its own memo.
+- **The evaluation memo** is keyed by (expression, environment, substitution). An expression
+  with no loose bound variables can drop the environment from its key, and one with no
+  universe parameters can drop the substitution, so most keys collapse.
+- **Arguments** are evaluated eagerly at first; delayed evaluation is an open question to
+  measure (an argument with a constant head is already cheap to evaluate).
+- **Values are hash-consed**, so equal handles mean definitionally equal values. The
+  converse does not hold: a forced and a delayed form, or levels that are equivalent but
+  not identical, give different handles. `t == s` is a sufficient check only, never a reason
+  to answer false. Sorts and constants still compare levels with `levels.is_equiv`.
+
+The split of values into closures, neutral applications and memo columns follows the design
+Lean.jl describes. Implementation is written from this document and Lean4Lean, not from
+Lean.jl source (Lean.jl is GPL-3.0; this repository is Apache-2.0).
+
+## Locals
+
+A local is identified by its binder depth and its domain, so comparing two closures at the
+same depth with the same domain reuses the same local, and memo entries opened under a
+binder are shared between sibling comparisons. A local value records its type (a value).
+
+While inference is still on expressions, a local also needs a free variable with an
+`lc_type` entry. Until the inference phase, opening a closure creates both: `mk_local` with
+the domain read back into an expression (see [Readback](#readback)), and the local value
+that wraps that free variable's index. A let-bound free variable (`lc_value != NONE`)
+evaluates to the value of its definition, as `whnf_core` unfolds it today. "Open" means
+"mentions a local with no value", which is what `has_fvar` means for the `eager_reduce` and
+`Bool.true` shortcuts once let-bound variables are unfolded.
+
+Two binders compare their domains, then apply both closures to the same local and compare
+the results. When neither body reads its variable, the local is skipped, as
+`is_def_eq_binding` does today.
+
+## Types of values
+
+`is_def_eq_core` calls `is_def_eq_proof_irrel`, which runs `infer`, before lazy delta. So
+conversion on values needs the type of a value on its hot path. The plan moves a minimal
+`value_type` forward instead of running conversion on values against inference on
+expressions:
+
+- the type of a local, a constant, a sort or a literal is direct;
+- the type of a neutral application is the head's type applied to the arguments (Pi
+  closures instantiated with the argument values);
+- the type of a projection follows `infer_proj`.
+
+That is enough for proof irrelevance, K-like iota, structure eta, eta and unit-like types.
+Full checking inference moves to values in the last phase.
+
+## Readback
+
+A value can be read back into an expression (`quote`). Readback is used only at the
+boundaries: domains of new free variables while inference is on expressions, rules that
+still build expressions (`str_lit_to_ctor`), and error messages, which use `pp` on
+expressions. It is not on the conversion hot path.
+
+## How it fits the checker
+
+The declaration and inductive checks keep their expression-based structure: the export gives
+expressions, and the checker derives expressions (recursor types and rules). The boundary is
+inside `tc.mojo`:
+
+- `is_def_eq(t, s)` keeps its signature. The expression-level `eqv` union-find and the
+  quick check run first. Only then are both sides evaluated in the current local context and
+  compared as values.
+- The failure cache and `eqv` hold expression ids. Values get their own tables; caches are
+  never shared between the two implementations.
+- `infer` and `whnf` keep returning expressions until the last phase.
+
+## Soundness
+
+- **Same rules, new representation.** Every reduction and conversion rule stays as in
+  Lean4Lean and the C++ kernel. The docstring of each function names the rule it ports, so
+  the code can still be reviewed side by side with Lean4Lean even though the structure
+  differs.
+- **Differential checking during the transition.** A build flag runs both implementations
+  at the top-level `is_def_eq` boundary only (nested calls stay on one path, so the cost does
+  not multiply with depth), each with its own caches, and aborts when they disagree. A
+  decline from either path, for running out of fuel, is reported as a decline, not a
+  disagreement. The Arena suite, the extra tests, `init`, `std` and the OpenAI ERH export
+  run under it before the old path is removed.
+- **Mutation tests.** `tests/mutation/mutants.py` patches literal `tc.mojo` text. Each
+  mutant of a rule that moves to values gets an equivalent mutant in the new code; the old
+  ones go with the old path. While both paths exist, mutants run with one path active, so
+  neither masks the other. New rejection paths get their own extra tests, as in #35.
+- **Rollback.** The value store is a cache over expression ids, under the same invariant as
+  the expression caches (`store.mojo`, before `truncate`). It is cleared in `Kernel.reset`,
+  which runs before every truncation. Clearing per declaration gives up part of what makes
+  Lean.jl fast (it keeps values across declarations and clears only past a size limit).
+  Keeping values across declarations is a later, measured step: a value can survive only
+  if every expression id it holds is below the truncation mark.
+- **Resource limits.** Evaluation and reduction share a fuel counter and a recursion depth
+  counter; both decline (exit 2). A stack overflow in Mojo is a crash, not a decline, so the
+  depth limit must trip first.
+
+## Phases
+
+Each phase is one PR that keeps the checker correct, with local CI, extra tests, ratchet and
+a benchmark against main, following the protocol in [RESULTS.md](RESULTS.md) (same
+machine, best of three alternating runs).
+
+0. **Measure.** Counters in `is_def_eq_core` for which branch settles each call (quick,
+   quick after `whnf_core`, proof irrelevance, lazy delta true or false, constant, free
+   variable, projection, application congruence, eta, structure eta, string literal,
+   unit-like), printed with `--stats`, on `init`, `std` and the Mathlib prefix. This decides
+   where values pay off first and gives the baseline for the go/no-go thresholds.
+1. **Values, evaluation and weak head reduction**: `ValueStore`, environments, the
+   evaluator (sort, constant, literal, bound variable, free variable, lambda, Pi,
+   application, let, projection), readback, `whnf_core` and delta with the existing hints,
+   iota through the derived recursor rules (including `nat_lit_to_ctor`), quotients, native
+   Nat operations, and the minimal `value_type`. Used by `is_def_eq` behind the differential
+   flag. Infrastructure: this phase is judged on correctness and on the counters, not on
+   speed.
+2. **Full `is_def_eq` on values**: lazy delta, proof irrelevance, eta, structure eta,
+   unit-like types, Nat offsets (`Nat.zero` against literal `0`, via `nat_lit_ext`), string
+   literals. The old path stays for differential runs. **Go/no-go**: at least 5% less check
+   time on both `init` and `std`, peak RSS at most 25% higher, no new Arena timeouts. If
+   it misses, the plan stops here and the code is not merged.
+3. **Inference on values**, so `instantiate`, `instantiate_lparams` and most interning
+   leave the hot path. Remove the old path once the differential runs agree.
+4. **Keep values across declarations**, under the truncation rule above, if the memory
+   numbers allow it.
+
+## Alternatives
+
+The roadmap already lists cheaper changes that overlap with part of Lean.jl's lead: skipping
+proof arguments and arguments the comparison never reads, and keeping caches across
+declarations. They need no new representation and can land before or alongside phase 0.
+
+## Impact on the architecture
+
+The "Algorithmic foundation" and "Binding" rows of the decisions table in
+[ARCHITECTURE.md](ARCHITECTURE.md) change once phase 3 lands: conversion and inference work
+on values with environments, and locally nameless syntax remains only for the export, the
+declaration checks and readback. ARCHITECTURE.md already names Gruszka, another NbE checker,
+as a source of planned techniques.
+
+## Risks
+
+- **Size.** It replaces the core of `tc.mojo` (1,239 lines) over several PRs.
+- **Memory.** Values, environments and memo tables add to the expression store. Lean.jl uses
+  11.3 GB on Mathlib, more than the official checker's 9.9 GB. Each phase reports peak RSS
+  alongside time.
+- **Lean4Lean parity.** The code stops mirroring Lean4Lean function by function, which has
+  been a project principle. The rule-level docstrings and the differential build are the
+  substitute.
+
+## Open questions
+
+- Eager or delayed arguments: measure both on `init` in phase 1.
+- Whether to keep the derived recursor rules as expressions evaluated on use, or to store
+  them as closures.
+
+## References
+
+- A. Abel, *Normalization by Evaluation: Dependent Types and Impredicativity*, habilitation
+  thesis, 2013.
+- Gruszka and Lean.jl, NbE-based checkers on the [Lean Kernel Arena](https://arena.lean-lang.org/).
