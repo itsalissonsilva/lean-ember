@@ -101,7 +101,7 @@ def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
     return _get(ld.expr_map, j.int_at(obj, key), "expression")
 
 
-def _obj_ints(mut j: Json, k1: StringSlice, k2: StringSlice, k3: StringSlice, k4: StringSlice) raises -> Tuple[Int, Int, Int, Int]:
+def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
     """Decode an object with up to four integer members (any order; other members skipped)."""
     var r1 = 0
     var r2 = 0

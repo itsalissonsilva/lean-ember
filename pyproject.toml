@@ -5,7 +5,7 @@ description = "A Lean 4 kernel checker written in Mojo"
 requires-python = ">=3.10"
 dependencies = [
     # Pinned compiler: every benchmark and test result names this version.
-    "mojo==1.2.0",
+    "mojo==1.3.0",
 ]
 
 [tool.uv]
