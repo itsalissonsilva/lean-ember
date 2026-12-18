@@ -9,7 +9,7 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
-**Lean Ember** is a Lean 4 kernel checker written in Mojo. Using Mojo's low-level
+Lean Ember is a Lean 4 kernel checker written in Mojo. Using Mojo's low-level
 memory APIs, it keeps terms in compact arrays and runs the same paths with bounds checks
 enabled in CI. It verifies exported environments one declaration at a time, reusing its input
 buffer and deriving recursors and quotient declarations directly inside the checker.
