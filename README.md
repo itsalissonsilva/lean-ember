@@ -34,16 +34,17 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
-Lean Ember and Lean 4.36.0’s official checker accepted the full `Init`, `Std`, and CSLib
-exports in paired runs on hosted Ubuntu 22.04. These measurements used Mojo 1.2.0.
+Lean Ember, built with Mojo 1.3.0, and Lean 4.36.0’s official checker accepted the full
+`Init`, `Std`, and CSLib exports in paired runs on hosted Ubuntu 22.04.
 
 | Export | Lean Ember wall time | Official checker wall time |
 | --- | ---: | ---: |
-| `Init` | 33.69 s | 56.27 s |
-| `Std` | 75.46 s | 113.57 s |
-| CSLib | 463.24 s | 649.89 s |
+| `Init` | 41.84 s | 66.55 s |
+| `Std` | 66.77 s | 98.10 s |
+| CSLib | 419.73 s | 634.69 s |
 
-See the [benchmark report](docs/RESULTS.md) for peak memory, Arena limits, and earlier runs.
+The previous Mojo 1.2.0 benchmark, from build `e556fd4`, used different CPU models for all three exports.
+See the [benchmark report](docs/RESULTS.md) for CPU models, peak memory, and Arena time limits.
 
 ## Development
 
