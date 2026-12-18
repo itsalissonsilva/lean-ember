@@ -9,9 +9,10 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
-**Lean Ember** is a streaming Lean 4 kernel checker. It verifies exported environments one
-declaration at a time, reusing its input buffer and deriving recursors and quotient declarations
-directly inside the checker.
+**Lean Ember** is a streaming Lean 4 kernel checker written in Mojo. Using Mojo's `List` type, it
+stores term fields in separate contiguous arrays indexed by 32-bit IDs. It verifies exported
+environments one declaration at a time, reusing its input buffer and deriving recursors and
+quotient declarations directly inside the checker.
 
 ## Quick start
 
