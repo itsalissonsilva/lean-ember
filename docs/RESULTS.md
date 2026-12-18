@@ -140,7 +140,7 @@ and Lean Ember accepted all 401,985 declarations.
 
 ### Build `e556fd4`
 
-The release candidate adds native Nat references for Lean 4.34.1. The latest benchmarks
+This build uses Mojo 1.2.0 and adds native Nat references for Lean 4.34.1. The benchmarks
 used Lean 4.36.0 exports and the same paired Ubuntu 22.04 setup, with one run per checker
 and export. The Init pair ran on an Intel Xeon Platinum 8573C VM. Std and CSLib ran on
 AMD EPYC 7763 VMs. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50048170292)
@@ -155,6 +155,25 @@ Both checkers accepted all three exports, and Lean Ember checked all 401,985 CSL
 
 In a separate WSL 2 run, the same candidate accepted all 58,170 declarations in the
 full Lean 4.34.1 `Init` export. It took 414.77 s and used 362.2 MiB peak RSS.
+
+### Build `ef7a701` (Mojo 1.3.0)
+
+For each export, Lean Ember `ef7a701` (Mojo 1.3.0) and the official Lean 4.36.0 checker
+ran once, sequentially, on the same GitHub-hosted Ubuntu 22.04 VM. Both checkers accepted
+the full `Init`, `Std`, and CSLib exports within the Arena time limits. The Arena’s Nix
+shell also built the checker and passed accept and reject smoke tests. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50291749339)
+
+| Export | Arena time limit | Lean Ember wall | Lean wall | Lean Ember peak RSS | Lean peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `init` | 370 s | 41.84 s | 66.55 s | 378.8 MiB | 605.9 MiB |
+| `std` | 600 s | 66.77 s | 98.10 s | 711.6 MiB | 954.7 MiB |
+| `cslib` | 1,600 s | 419.73 s | 634.69 s | 2,701.1 MiB | 3,599.0 MiB |
+
+The Mojo 1.3.0 jobs used AMD EPYC 7763 for `Init`, AMD EPYC 9V74 for `Std`, and Intel Xeon
+Platinum 8573C for CSLib. The Mojo 1.2.0 jobs for `e556fd4` used a different CPU model for each
+corresponding export, so both the compiler version and the CPU vary across those comparisons.
+Manuel’s [same-machine benchmarks](https://github.com/itsalissonsilva/lean-ember/pull/29) compare
+the two builds on `Init` and `Std`.
 
 ## Optimization history (same files, single runs)
 
