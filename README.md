@@ -9,13 +9,10 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
-An independent implementation of the Lean 4 kernel gives us a second way to verify the same
-proofs. Lean Ember is written in [Mojo](https://mojolang.org/) to see how much time and memory it
-takes to recheck a full Lean library on a single CPU core.
-
-The checker streams [lean4export](https://github.com/leanprover/lean4export) NDJSON files, the input
-format used by the [Lean Kernel Arena](https://arena.lean-lang.org/). It reuses its input buffer and
-derives recursors and quotient declarations as it checks the export.
+**Lean Ember** is a streaming Lean 4 kernel checker. It verifies exported environments one
+declaration at a time, reusing its input buffer and deriving recursors and quotient declarations
+directly inside the checker. It reads [lean4export](https://github.com/leanprover/lean4export)
+NDJSON, the format used by the [Lean Kernel Arena](https://arena.lean-lang.org/).
 
 ## Quick start
 
