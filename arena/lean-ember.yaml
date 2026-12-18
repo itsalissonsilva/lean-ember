@@ -1,4 +1,4 @@
-# Draft Lean Kernel Arena checker definition (checkers/mojolean.yaml in the arena repo).
+# Draft Lean Kernel Arena checker definition (checkers/lean-ember.yaml in the arena repo).
 # Based on leanprover/lean-kernel-arena at 5876d85 (2026-12-17). The checker
 # entry requires the upstream Mojo language registration.
 #
@@ -27,7 +27,7 @@
 # Keep the Mathlib decline for this draft until the streaming checker is measured
 # against the runner's time and memory limits on the full export.
 description: |
-  **mojolean** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
+  **Lean Ember** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
   Its type checker and inductive-declaration code are a port of
   [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
   term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and

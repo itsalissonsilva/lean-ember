@@ -1,9 +1,8 @@
-# mojolean
+# Lean Ember
 
-A Lean 4 kernel checker written in [Mojo](https://mojolang.org/). It reads
-[lean4export](https://github.com/leanprover/lean4export) NDJSON files, the input format of
-the [Lean Kernel Arena](https://arena.lean-lang.org/), and checks every declaration
-independently of Lean.
+An independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/). It checks every
+declaration in [lean4export](https://github.com/leanprover/lean4export) NDJSON files, the input
+format used by the [Lean Kernel Arena](https://arena.lean-lang.org/).
 
 ## Roadmap
 
@@ -22,7 +21,7 @@ Ordered by what blocks an Arena submission first, then by measured performance i
 - [ ] Large Arena tests. Accepted `init`, `std`, and `cslib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, and `con-leche`.
 - [x] Stream NDJSON exports through a reusable input buffer.
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
-- [ ] Arena submission. The [draft checker definition](arena/mojolean.yaml) targets the streaming build and passed a build and smoke test in the Arena's Nix shell. Upstream Mojo registration and a public release are pending.
+- [ ] Arena submission. The [draft checker definition](arena/lean-ember.yaml) targets the streaming build and passed a build and smoke test in the Arena's Nix shell. Upstream Mojo registration and a public release are pending.
 
 ### P1. CPU performance (measured, in order of expected payoff)
 
@@ -150,8 +149,8 @@ For the full CSLib export, run `scripts/fetch-large.sh cslib` and then
 [Arena's pinned CSLib revision](https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml)
 and downloads the Mathlib build cache. Allow several gigabytes for the cache and export.
 
-`bench.sh` times mojolean and, when the toolchain is installed, the official
-`leanchecker --from-export` on the same file (wall time, peak RSS, verdict). mojolean also
+`bench.sh` times `mojolean` and, when the toolchain is installed, the official
+`leanchecker --from-export` on the same file (wall time, peak RSS, verdict). The checker also
 prints its own split between reading the export and checking declarations.
 
 ## Layout

@@ -41,8 +41,8 @@ correct, 0 wrong, 0 declined**; only `perf/magma-list-deep-n36` timed out (300 s
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
 | official `leanchecker` v4.36.0 | accept | 233.7 s | 610 MB |
-| mojolean, flat hash maps build | accept | 330.7 s (checking 260 s, reading 44 s) | 2.14 GB |
-| mojolean, + zero-copy reader and scratch maps | accept | **211.2 s** (checking 176 s, reading 17 s) | 2.22 GB |
+| Lean Ember, flat hash maps build | accept | 330.7 s (checking 260 s, reading 44 s) | 2.14 GB |
+| Lean Ember, + zero-copy reader and scratch maps | accept | **211.2 s** (checking 176 s, reading 17 s) | 2.22 GB |
 
 The store-rollback build (lower memory) has not yet been measured on `init` on this machine.
 
@@ -53,12 +53,12 @@ runs, one after the other, with nothing else heavy running; peak RSS in MiB.
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
 | official `leanchecker` v4.36.0 | accept | 68.7 s | 598 MiB |
-| mojolean 480357f | accept | 84.0 s (checking 78.5 s, reading 5.6 s) | 1006 MiB |
+| Lean Ember 480357f | accept | 84.0 s (checking 78.5 s, reading 5.6 s) | 1006 MiB |
 
-Here mojolean takes 1.22× the official time. That ratio cannot be compared with the 0.90× of
-the table above: the official checker ran 3.4× faster on this machine but mojolean only 2.5×
+Here Lean Ember takes 1.22× the official time. That ratio cannot be compared with the 0.90× of
+the table above: the official checker ran 3.4× faster on this machine but Lean Ember only 2.5×
 faster, and these single runs cannot tell whether WSL 2 penalised the official checker more or
-mojolean has slowed down since. Reading is under 7% of the run, so the time is in checking.
+Lean Ember has slowed down since. Reading is under 7% of the run, so the time is in checking.
 Peak memory is 1006 MiB (1.05 GB), against 2.2 GB in the last measurement above. The official
 checker's peak is close on both machines: 610 MB there (unit as recorded), 598 MiB (627 MB)
 here.
@@ -66,16 +66,16 @@ here.
 **Build 46ea711 on the second machine**, with the O(1) per-declaration cache reset (#16), hash
 tags in the expression table (#17) and streaming input (#18). Three runs of `scripts/bench.sh`
 per checker, alternating, with a browser running; the table shows the fastest run of each
-(peak RSS from that run; it varied by under 0.5%). The first mojolean run was the slowest,
-90.2 s, probably on a cold page cache; the medians are 52.8 s (mojolean) and 66.5 s (official),
+(peak RSS from that run; it varied by under 0.5%). The first Lean Ember run was the slowest,
+90.2 s, probably on a cold page cache; the medians are 52.8 s (Lean Ember) and 66.5 s (official),
 0.79×.
 
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
 | official `leanchecker` v4.36.0 | accept | 65.6 s | 601 MiB |
-| mojolean 46ea711 | accept | **51.3 s** | **394 MiB** |
+| Lean Ember 46ea711 | accept | **51.3 s** | **394 MiB** |
 
-mojolean now takes 0.78× the official time and 0.66× its peak memory, against 1.22× and 1.68×
+Lean Ember now takes 0.78× the official time and 0.66× its peak memory, against 1.22× and 1.68×
 for 480357f above (single runs on an idle machine; the official time is close in both, 68.7 s
 and 65.6 s).
 
@@ -88,22 +88,22 @@ In that table, single runs, one after the other; peak RSS in MiB.
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
 | official `leanchecker` v4.36.0 | accept | 111.3 s | 951 MiB |
-| mojolean 480357f | accept | 145.8 s (checking 136.4 s, reading 9.3 s) | 1886 MiB |
+| Lean Ember 480357f | accept | 145.8 s (checking 136.4 s, reading 9.3 s) | 1886 MiB |
 
-mojolean accepts all 101,146 declarations, as the official checker does. It takes 1.31× the
+Lean Ember accepts all 101,146 declarations, as the official checker does. It takes 1.31× the
 official time (1.22× on `init` on this machine) and 1.98× its peak memory (1.68× on
 `init`). As on `init`, reading is under 7% of the run.
 
 **Build 46ea711**, measured as the 46ea711 `init` table above (fastest of three alternating
-runs; the slower runs were up to 1.12× slower for mojolean and 1.11× for the official checker,
+runs; the slower runs were up to 1.12× slower for Lean Ember and 1.11× for the official checker,
 and the medians are 86.9 s and 124.9 s, 0.70×):
 
 | Checker | Verdict | Wall | Peak RSS |
 | --- | --- | ---: | ---: |
 | official `leanchecker` v4.36.0 | accept | 112.4 s | 948 MiB |
-| mojolean 46ea711 | accept | **86.8 s** | **726 MiB** |
+| Lean Ember 46ea711 | accept | **86.8 s** | **726 MiB** |
 
-mojolean takes 0.77× the official time and 0.77× its peak memory, against 1.31× and 1.98× for
+Lean Ember takes 0.77× the official time and 0.77× its peak memory, against 1.31× and 1.98× for
 480357f.
 
 ## Large test: `cslib` (401,985 declarations, 2.50 GB, 44.05 M records)
@@ -115,7 +115,7 @@ The export contained 44,051,112 records, matching the count reported in
 
 | Checker | Machine | Verdict | Wall | Peak RSS |
 | --- | --- | --- | ---: | ---: |
-| mojolean `a25b34d` (Mojo 1.2.0) | WSL 2 Ubuntu 24.04 | accept | 75.0 min | 2.63 GiB |
+| Lean Ember `a25b34d` (Mojo 1.2.0) | WSL 2 Ubuntu 24.04 | accept | 75.0 min | 2.63 GiB |
 
 In this single run, the checker reported 67.4 minutes for checking declarations and
 4.5 minutes for reading the export.
@@ -124,11 +124,11 @@ In this single run, the checker reported 67.4 minutes for checking declarations 
 
 ### Build `5f92113`
 
-Mojolean `5f92113` (Mojo 1.2.0) and the official Lean 4.36.0 checker ran sequentially
+Lean Ember `5f92113` (Mojo 1.2.0) and the official Lean 4.36.0 checker ran sequentially
 on the same GitHub-hosted Ubuntu 22.04 VM for each export. The exports used the pinned
 Lean toolchain and the recorded Arena time limits. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/49792395720)
 
-| Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
+| Export | Arena time limit | Lean Ember wall | Lean wall | Lean Ember peak RSS | Lean peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `init` | 370 s | 47.67 s | 72.19 s | 375.3 MiB | 605.6 MiB |
 | `std` | 600 s | 70.75 s | 96.52 s | 709.6 MiB | 958.3 MiB |
@@ -136,7 +136,7 @@ Lean toolchain and the recorded Arena time limits. [Validation run](https://gith
 
 Both checkers accepted all three exports. Init and CSLib ran on AMD EPYC 7763 VMs
 and Std ran on an AMD EPYC 9V74 VM. The CSLib export contained 44,051,112 records,
-and mojolean accepted all 401,985 declarations.
+and Lean Ember accepted all 401,985 declarations.
 
 ### Build `e556fd4`
 
@@ -145,13 +145,13 @@ used Lean 4.36.0 exports and the same paired Ubuntu 22.04 setup, with one run pe
 and export. The Init pair ran on an Intel Xeon Platinum 8573C VM. Std and CSLib ran on
 AMD EPYC 7763 VMs. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50048170292)
 
-| Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
+| Export | Arena time limit | Lean Ember wall | Lean wall | Lean Ember peak RSS | Lean peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `init` | 370 s | 33.69 s | 56.27 s | 377.5 MiB | 607.7 MiB |
 | `std` | 600 s | 75.46 s | 113.57 s | 708.0 MiB | 956.8 MiB |
 | `cslib` | 1,600 s | 463.24 s | 649.89 s | 2,697.5 MiB | 3,602.2 MiB |
 
-Both checkers accepted all three exports, and mojolean checked all 401,985 CSLib declarations.
+Both checkers accepted all three exports, and Lean Ember checked all 401,985 CSLib declarations.
 
 In a separate WSL 2 run, the same candidate accepted all 58,170 declarations in the
 full Lean 4.34.1 `Init` export. It took 414.77 s and used 362.2 MiB peak RSS.
