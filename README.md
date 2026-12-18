@@ -9,10 +9,10 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
-Lean Ember checks declarations from [lean4export](https://github.com/leanprover/lean4export)
-NDJSON files, the input format used by the [Lean Kernel Arena](https://arena.lean-lang.org/).
-It streams declarations through a reusable input buffer and derives recursors and quotient
-declarations in the checker.
+Lean Ember is a Lean 4 kernel checker written in Mojo. Using Mojo's low-level
+memory APIs, it keeps terms in compact arrays and runs the same paths with bounds checks
+enabled in CI. It verifies exported environments one declaration at a time, reusing its input
+buffer and deriving recursors and quotient declarations directly inside the checker.
 
 ## Quick start
 
