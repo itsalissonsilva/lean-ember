@@ -25,7 +25,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Zero-copy JSON and a direct decoder for name/level/expression records
 - [x] Unchecked indexing in the expression table and hash map probes, with every index still checked by a CI build
 - [ ] Reuse scratch buffers in `instantiate`/`abstract`/`app_args` instead of allocating per call
-- [ ] Cache `instantiate` results for repeated (body, argument) pairs. Skip caches for small terms.
+- [x] Skip the per-call `instantiate` memo for bound-variable leaves that need no lift (≈4% on `init`, ≈2% on `std`). A cache of `instantiate` results across calls was measured and dropped: repeated (body, argument) pairs are about 5% of the instantiation work on `init`, mostly small terms.
 - [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
 - [ ] Keep caches for closed terms across declarations (per-declaration reset today)
 - [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations
