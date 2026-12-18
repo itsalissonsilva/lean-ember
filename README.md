@@ -11,8 +11,7 @@
 
 **Lean Ember** is a streaming Lean 4 kernel checker. It verifies exported environments one
 declaration at a time, reusing its input buffer and deriving recursors and quotient declarations
-directly inside the checker. It reads [lean4export](https://github.com/leanprover/lean4export)
-NDJSON, the format used by the [Lean Kernel Arena](https://arena.lean-lang.org/).
+directly inside the checker.
 
 ## Quick start
 
