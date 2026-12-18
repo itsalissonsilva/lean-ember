@@ -30,7 +30,7 @@ python3 tests/extra/gen.py --check-official LEANCHECKER
 
 `scripts/ci.sh` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
 It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, and pinned Arena tests. It also checks the hot paths with bounds checks
+primitive, pinned Arena and extra tests. It also checks the hot paths with bounds checks
 enabled for `unsafe_get` and `unsafe_set` in the `-D ASSERT=all` build.
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without

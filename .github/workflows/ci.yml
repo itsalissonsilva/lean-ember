@@ -45,7 +45,7 @@ jobs:
       - name: Set up Mojo
         run: bash scripts/setup.sh
 
-      - name: Build, unit tests, Arena suite and ratchet
+      - name: Build, unit tests, Arena suite, ratchet and extra tests
         run: bash scripts/ci.sh --timeout 900
 
       - name: Save the pinned Arena tarball
@@ -63,4 +63,6 @@ jobs:
           path: |
             build/arena-results.json
             build/arena-results-checked.json
+            build/arena-extra.json
+            build/arena-extra-checked.json
           if-no-files-found: warn

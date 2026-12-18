@@ -10,9 +10,10 @@
 #     the Nat primitive checks on its init-prelude;
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py);
-#  6. the hash map test, the Nat primitive checks, the Arena suite and the ratchet again on a
-#     build with every assertion enabled (-D ASSERT=all), which also bounds-checks the
-#     unsafe_get/unsafe_set accesses of the hot paths.
+#  6. the extra tests (tests/extra/), every one of which must be correct;
+#  7. the hash map test, the Nat primitive checks, the Arena suite, the ratchet and the extra
+#     tests again on a build with every assertion enabled (-D ASSERT=all), which also
+#     bounds-checks the unsafe_get/unsafe_set accesses of the hot paths.
 # Any step that fails, or cannot run, fails the script.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -97,10 +98,22 @@ python3 tests/run_arena.py --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEO
 echo "== ratchet"
 python3 tests/check_ratchet.py build/arena-results.json --suite "$PIN/suite"
 
+# extra_tests CHECKER JSON: run tests/extra/ and fail unless every test is correct (a rejected
+# good test fails too, not only an accepted bad one).
+extra_tests() {
+  rm -f "$2"
+  python3 tests/run_arena.py --checker "$1" --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" \
+    --json "$2" || true
+  python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); bad = [t["test"] for t in r if t["outcome"] != "correct"]; sys.exit("no extra tests ran" if not r else f"extra tests not correct: {bad}" if bad else 0)' "$2"
+}
+
+echo "== extra tests"
+extra_tests build/mojolean build/arena-extra.json
+
 # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
 # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
 # range aborts.
-echo "== hash maps, Nat primitive checks, Arena suite and ratchet, every index checked (-D ASSERT=all)"
+echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked (-D ASSERT=all)"
 mojo build -D ASSERT=all -I src src/main.mojo -o build/mojolean-checked
 mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
@@ -109,3 +122,4 @@ rm -f build/arena-results-checked.json
 python3 tests/run_arena.py --checker build/mojolean-checked --tests "$PIN/suite" --jobs "$JOBS" \
   --timeout "$TIMEOUT" --json build/arena-results-checked.json || true
 python3 tests/check_ratchet.py build/arena-results-checked.json --suite "$PIN/suite"
+extra_tests build/mojolean-checked build/arena-extra-checked.json
