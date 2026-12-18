@@ -580,12 +580,16 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var ks = j.str_at(v, "kind")
         var kind = Q_TYPE
-        if ks == "ctor":
+        if ks == "type":
+            kind = Q_TYPE
+        elif ks == "ctor":
             kind = Q_CTOR
         elif ks == "lift":
             kind = Q_LIFT
         elif ks == "ind":
             kind = Q_IND
+        else:
+            reject("unknown quotient kind: " + ks)
         add_quot(k, name, lps^, type, kind)
         return
     v = j.get(root, "inductive")

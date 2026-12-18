@@ -159,6 +159,10 @@ file, so a failure in one reports the last line.
 ## Soundness-relevant behaviour
 
 - Declarations are checked in file order; a name may not be declared twice.
+- The quotient constants must be four `quot` records in the order `Quot`, `Quot.mk`,
+  `Quot.lift`, `Quot.ind` (other declarations may come between them), each with exactly the
+  type the checker derives. `Eq` is checked at `Quot`, and `Quot.lift` and `Quot.ind` reduce
+  only once all four are present.
 - Theorem types must be propositions; safe declarations may not use unsafe or partial ones.
 - The checker requires the standard `Nat` inductive type with `Nat.zero` and `Nat.succ`.
   Each of the 14 native `Nat` operations is enabled only after its definition and its

@@ -518,6 +518,48 @@ def primitive_ctor_name(bad, prelude):
     return x
 
 
+def quot_not_quotient(bad):
+    """Quot.mk and Quot.ind are quotient constants only once Quot is one: their types name Quot,
+    so with `def Quot α r := α → α` they would prove `∀ p : Prop, p`. The good twin declares
+    the same constants as axioms, which the kernel accepts whatever they say. It names them `Q`
+    because leanchecker drops any constant named `Quot.mk`, `Quot.lift` or `Quot.ind` before
+    replaying an export."""
+    x = Export()
+    u = x.name("u")
+    lu = x.lparam(u)
+    q = "Quot" if bad else "Q"
+    Quot, mk, ind = x.name(q), x.name(q, "mk"), x.name(q, "ind")
+    nA, nR, nB, na, nq, np = (x.name(s) for s in ("α", "r", "β", "a", "q", "p"))
+    prop, sortu = x.sort(0), x.sort(lu)
+    rel = x.pi(na, x.bvar(0), x.pi(na, x.bvar(1), prop))  # α → α → Prop, under α
+    x.defn(Quot, x.pi(nA, sortu, x.pi(nR, rel, sortu)),
+           x.lam(nA, sortu, x.lam(nR, rel, x.pi(na, x.bvar(1), x.bvar(2)))), lps=(u,))
+
+    def quot(a, r, level=lu):
+        return x.app(x.const(Quot, level), a, r)
+
+    def declare(name, kind, type_):
+        if bad:
+            x.rows.append({"quot": {"kind": kind, "levelParams": [u], "name": name, "type": type_}})
+        else:
+            x.axiom(name, type_, [u])
+
+    # Quot.mk : (α : Sort u) → (r : α → α → Prop) → α → Quot α r
+    declare(mk, "ctor", x.pi(nA, sortu, x.pi(nR, rel, x.pi(na, x.bvar(1), quot(x.bvar(2), x.bvar(1))))))
+    # Quot.ind : (α) → (r) → (β : Quot α r → Prop) → (∀ a, β (Quot.mk α r a)) → ∀ q, β q
+    motive = x.pi(nq, quot(x.bvar(1), x.bvar(0)), prop)
+    minor = x.pi(na, x.bvar(2), x.app(x.bvar(1), x.app(x.const(mk, lu), x.bvar(3), x.bvar(2), x.bvar(0))))
+    concl = x.pi(nq, quot(x.bvar(3), x.bvar(2)), x.app(x.bvar(2), x.bvar(0)))
+    declare(ind, "ind", x.pi(nA, sortu, x.pi(nR, rel, x.pi(nB, motive, x.pi(na, minor, concl)))))
+    # F := ∀ p : Prop, p. Quot F r unfolds to F → F, inhabited by the identity.
+    F = x.pi(np, prop, x.bvar(0))
+    r = x.lam(na, F, x.lam(na, F, F))
+    ident = x.lam(na, F, x.bvar(0))
+    proof = x.app(x.const(ind, 0), F, r, x.lam(nq, quot(F, r, 0), F), ident, ident)
+    x.thm(x.name("bad" if bad else "good"), F, proof)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -528,6 +570,7 @@ TESTS = {
     "bool-shape": bool_shape,
     "primitive-inductive-name": primitive_inductive_name,
     "primitive-ctor-name": primitive_ctor_name,
+    "quot-not-quotient": lambda bad, prelude: quot_not_quotient(bad),
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).
