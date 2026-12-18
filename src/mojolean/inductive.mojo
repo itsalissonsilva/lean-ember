@@ -1058,17 +1058,24 @@ def add_quot(mut k: Kernel, name: UInt32, var lparams: List[UInt32], type: UInt3
         nl = 1
     if name != expected_name:
         reject("unexpected quotient declaration name")
+    check_name(k, name)
+    # Lean adds the four quotient constants together, after checking `Eq`. Each one's expected
+    # type names the ones before it, so they must all be quotient constants, in this order
+    # (other declarations may come between them).
+    if Int(kind) != k.env.quot_added:
+        reject("quotient declarations must come in the order Quot, Quot.mk, Quot.lift, Quot.ind")
     if len(lparams) != nl:
         reject("unexpected universe parameters for quotient declaration")
     check_dup_lparams(k, lparams)
-    check_name(k, name)
     if kind == Q_TYPE:
         check_eq_type(k)
     k.reset(lparams.copy(), SAFE)
     var expected = expected_quot_type(k, kind, lparams)
-    if not is_def_eq(k, type, expected):
+    # Interned expressions ignore binder names and info, so this is leanchecker's exact check.
+    if type != expected:
         reject("quotient declaration has an unexpected type")
     var ci = ConstInfo(C_QUOT, name, lparams^, type)
     ci.quot_kind = kind
     k.env.add(ci^)
-    k.env.quot_init = True
+    k.env.quot_added += 1
+    k.env.quot_init = k.env.quot_added == 4

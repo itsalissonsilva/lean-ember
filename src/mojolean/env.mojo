@@ -97,11 +97,13 @@ struct ConstInfo(Copyable, Movable):
 struct Env(Movable):
     var consts: List[ConstInfo]
     var by_name: U32Map
-    var quot_init: Bool
+    var quot_added: Int  # quotient constants added so far, in the order of the `Q_*` kinds
+    var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce
 
     def __init__(out self):
         self.consts = List[ConstInfo]()
         self.by_name = U32Map()
+        self.quot_added = 0
         self.quot_init = False
 
     def find(self, name: UInt32) -> Int:
