@@ -1,0 +1,161 @@
+name: Full Arena Mathlib validation
+
+on:
+  push:
+    branches: [codex/mathlib-arena-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  mathlib:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 165
+    env:
+      ARENA_REV: 24c0fa46b93c50d14797d18275ef15b8c169d31d
+      CHECKER_REV: ef7a701ff929d457057de238cb37e580262c47fc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CHECKER_REV }}
+          persist-credentials: false
+      - name: Set up scratch storage and check the Arena revision
+        shell: bash
+        run: |
+          available_kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
+          scratch="$RUNNER_TEMP/mathlib-validation"
+          if (( $(available_kib /mnt) > $(available_kib "$RUNNER_TEMP") )); then
+            scratch="/mnt/mathlib-validation-$GITHUB_RUN_ID"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$scratch"
+          fi
+          mkdir -p "$scratch" "$RUNNER_TEMP/mathlib-measurements"
+          if (( $(available_kib "$scratch") < 32 * 1024 * 1024 )); then
+            # Reclaim unused preinstalled SDKs on the disposable GitHub runner.
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          git init -q "$scratch/arena"
+          git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
+          git -C "$scratch/arena" checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$CHECKER_REV"
+          printf 'ARENA_PATH=%s\nMEASUREMENT_DIR=%s\n' "$scratch/arena" "$RUNNER_TEMP/mathlib-measurements" >> "$GITHUB_ENV"
+          df -h "$scratch" "$RUNNER_TEMP"
+      - uses: cachix/install-nix-action@v31
+      - name: Build the submitted Mojo 1.3.0 checker
+        shell: bash
+        run: |
+          cd "$ARENA_PATH"
+          nix develop --no-write-lock-file -c python3 -u - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          entry = yaml.safe_load(Path("checkers/lean-ember.yaml").read_text())
+          assert entry["rev"] == os.environ["CHECKER_REV"]
+          assert "mojo==1.3.0" in entry["build"]
+          checkout = Path(os.environ["GITHUB_WORKSPACE"])
+          subprocess.run(entry["build"], cwd=checkout, shell=True, check=True)
+          version = subprocess.check_output([checkout / ".venv/bin/mojo", "--version"], text=True).strip()
+          assert version.split()[1] == "1.3.0", version
+          with (Path(os.environ["MEASUREMENT_DIR"]) / "summary.txt").open("w") as summary:
+              print(f"Checker {entry['rev']}, {version}", file=summary)
+          print(version)
+          PY
+      - name: Generate the full Arena Mathlib export
+        shell: bash
+        run: |
+          cd "$ARENA_PATH"
+          # Cache storage follows the test checkout, including Mathlib's downloaded oleans.
+          export XDG_CACHE_HOME="$ARENA_PATH/.cache"
+          nix develop --no-write-lock-file -c python3 -u lka.py -v build-test mathlib
+          df -h "$ARENA_PATH"
+      - name: Verify the export against the published fingerprint
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://arena.lean-lang.org/results.json -o "$MEASUREMENT_DIR/arena-results.json"
+          python3 -u - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          arena = Path(os.environ["ARENA_PATH"])
+          output = Path(os.environ["MEASUREMENT_DIR"])
+          actual = json.loads((arena / "_build/tests/mathlib.stats.json").read_text())
+          published_path = output / "arena-results.json"
+          published = json.loads(published_path.read_text())
+          tests = published["tests"]
+          expected = tests["mathlib"] if isinstance(tests, dict) else next(t for t in tests if t["name"] == "mathlib")
+          fingerprint = ("size", "lines", "sha256")
+          print("Published", {key: expected[key] for key in fingerprint})
+          print("Generated", {key: actual[key] for key in fingerprint})
+          assert actual["size"] == 6326141213 and actual["lines"] == 112081718, actual
+          assert all(actual[key] == expected[key] for key in fingerprint)
+          assert (arena / "_build/tests/mathlib.ndjson").stat().st_size == actual["size"]
+          with (output / "summary.txt").open("a") as summary:
+              print(f"Arena revision {os.environ['ARENA_REV']}", file=summary)
+              print(f"Mathlib export {actual['size']} bytes, {actual['lines']} lines, SHA-256 {actual['sha256']}", file=summary)
+          published_path.unlink()
+          PY
+      - name: Measure the submitted checker under the Arena limits
+        shell: bash
+        run: |
+          cd "$ARENA_PATH"
+          nix develop --no-write-lock-file -c python3 -u - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          entry = yaml.safe_load(Path("checkers/lean-ember.yaml").read_text())
+          timeout = yaml.safe_load(Path("tests/mathlib.yaml").read_text())["timeout"]
+          assert timeout == 4120, timeout
+          output = Path(os.environ["MEASUREMENT_DIR"])
+          env = {**os.environ, "IN": str((Path.cwd() / "_build/tests/mathlib.ndjson").resolve())}
+          with (output / "summary.txt").open("a") as summary:
+              print(f"Time limit {timeout} seconds. Runner label ubuntu-22.04, 16 GB.", file=summary)
+              for line in Path("/proc/cpuinfo").read_text().splitlines():
+                  if line.startswith("model name"):
+                      print(line, file=summary)
+                      break
+              print(Path("/proc/meminfo").read_text().splitlines()[0], file=summary)
+              counter = subprocess.run(["perf", "stat", "-e", "instructions", "--", "/usr/bin/true"], capture_output=True, text=True)
+              (output / "perf-probe.log").write_text(counter.stderr)
+              perf = []
+              if counter.returncode == 0 and "<not " not in counter.stderr:
+                  perf = ["perf", "stat", "-x,", "-e", "instructions", "-o", str(output / "perf.csv"), "--"]
+              else:
+                  print("Hardware instructions unavailable on this runner.", file=summary)
+              summary.flush()
+
+              cmd = [
+                  "/usr/bin/time", "-o", str(output / "time.txt"),
+                  "-f", "wall_seconds=%e\npeak_rss_kib=%M\nuser_seconds=%U\nsys_seconds=%S",
+                  "/usr/bin/timeout", "--kill-after=5s", str(timeout), *perf, "/bin/sh", "-c", entry["run"],
+              ]
+              with (output / "checker.log").open("w") as log:
+                  result = subprocess.run(cmd, cwd=os.environ["GITHUB_WORKSPACE"], env=env, stdout=log, stderr=subprocess.STDOUT)
+              print(f"Checker exit status {result.returncode}", file=summary)
+              if (output / "time.txt").exists():
+                  print((output / "time.txt").read_text().strip(), file=summary)
+              if perf and (output / "perf.csv").exists():
+                  print((output / "perf.csv").read_text().strip(), file=summary)
+              summary.flush()
+              print((output / "summary.txt").read_text(), end="")
+              print((output / "checker.log").read_text(errors="replace")[-8000:], end="")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as step_summary:
+                  print("```text", (output / "summary.txt").read_text().strip(), "```", sep="\n", file=step_summary)
+              raise SystemExit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mathlib-measurements
+          path: |
+            ${{ runner.temp }}/mathlib-measurements/summary.txt
+            ${{ runner.temp }}/mathlib-measurements/time.txt
+            ${{ runner.temp }}/mathlib-measurements/perf-probe.log
+            ${{ runner.temp }}/mathlib-measurements/perf.csv
+            ${{ runner.temp }}/mathlib-measurements/checker.log
+          if-no-files-found: ignore
+          retention-days: 14
