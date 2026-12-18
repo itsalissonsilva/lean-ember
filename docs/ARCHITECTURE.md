@@ -1,6 +1,6 @@
 # Architecture
 
-mojolean checks a [lean4export](https://github.com/leanprover/lean4export) NDJSON file
+Lean Ember checks a [lean4export](https://github.com/leanprover/lean4export) NDJSON file
 declaration by declaration, in file order, each against the environment of the
 declarations before it. The first failure rejects the file.
 

@@ -1,5 +1,6 @@
-# Draft Lean Kernel Arena checker definition (checkers/mojolean.yaml in the arena repo).
-# It follows schemas/checker.json of leanprover/lean-kernel-arena as of 0702640 (2026-12-11).
+# Draft Lean Kernel Arena checker definition (checkers/lean-ember.yaml in the arena repo).
+# Based on leanprover/lean-kernel-arena at 5876d85 (2026-12-17). The checker
+# entry requires the upstream Mojo language registration.
 #
 # Before submitting:
 #  * make this repository public: the arena fetches `rev` by hash (it does not use `ref` once
@@ -7,8 +8,8 @@
 #  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
 #    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
 #    (one pull request to leanprover/lean-kernel-arena, or part of the submission's);
-#  * confirm the build in the arena's Nix shell (`nix develop`, or the CI of that pull
-#    request): it has not been tried there.
+#  * rerun the Nix build and smoke test if the pinned release commit changes.
+#    This revision passed both in the arena's dev shell on Ubuntu 22.04.
 #
 # The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell, on
 # an Ubuntu 22.04 runner with 16 GB. Exit codes: 0 accept, 1 reject, 2 decline; anything
@@ -23,28 +24,30 @@
 # shows that it starts and finds its libraries, so a broken link fails the build instead of
 # every test.
 #
-# mathlib is declined: the whole export is read into memory, and std (584 MB) peaks at
-# about 1.9 GB, so mathlib (5.9 GB) would need about 19 GB at that ratio, more than the
-# runner's 16 GB.
+# Keep the Mathlib decline for this draft until the streaming checker is measured
+# against the runner's time and memory limits on the full export.
 description: |
-  **mojolean** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
+  **Lean Ember** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
   Its type checker and inductive-declaration code are a port of
   [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
   term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and
   inductive metadata are derived by the checker and only compared with the export.
-  Single-threaded; the whole export is held in memory, so it declines mathlib.
+  The single-threaded checker streams NDJSON through a reusable input buffer.
 version: "0.1.0"
 language: mojo
-url: https://github.com/itsalissonsilva/mojo-lean
+url: https://github.com/itsalissonsilva/lean-ember
 ref: main
-rev: "e3f7a1b0b2813b0c25177391206737996588d0fd"
+rev: "e556fd4580994e64fde8dba9b0cf076c9047256d"
 build: |
+  set -eu
   python3 -m venv .venv
-  .venv/bin/pip install -q --disable-pip-version-check mojo==1.2.0
+  .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.2.0
   mkdir -p build
   PATH=/usr/bin:$PATH .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
-  ./build/mojolean > /dev/null; test $? -eq 3
+  status=0
+  ./build/mojolean > /dev/null || status=$?
+  test "$status" -eq 3
 declines: [mathlib]
 run: |
   ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
-  ./build/mojolean "$IN"
+  exec ./build/mojolean "$IN"

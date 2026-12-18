@@ -1,0 +1,106 @@
+# Development
+
+[Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
+
+## Tests
+
+```sh
+scripts/fetch-tests.sh    # downloads the small Arena suite into tests/arena/
+scripts/test.sh          # runs the bignum differential tests and the Arena suite
+```
+
+The [Arena runner](../tests/run_arena.py) reports correct, wrong, declined, and error
+counts for each test group, then lists every test without a correct verdict. It exits
+with a nonzero status when the checker accepts a bad test.
+
+[The extra tests](../tests/extra/) cover rules that the Arena’s bad tests leave
+unexercised. Each bad input has a good twin that differs at the point under test,
+with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
+and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
+accepted by the official C++ kernel. The other extra tests agree with the official
+`leanchecker --from-export` verdicts. The generator records the exceptions in
+`OFFICIAL_ACCEPTS`.
+
+```sh
+python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson
+python3 tests/extra/gen.py --check-official LEANCHECKER
+```
+
+## Continuous integration
+
+`scripts/ci.sh` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
+It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
+primitive, and pinned Arena tests. It also checks the hot paths with bounds checks
+enabled for `unsafe_get` and `unsafe_set` in the `-D ASSERT=all` build.
+
+The Arena baseline pins the contents of the suite, so repacking the tarball without
+changing the tests preserves the pin. CI fails on a wrong verdict, a regression
+from a previously correct case, or a changed test set. When a case becomes correct
+or the Arena changes the suite, update the baseline with the following command.
+For an intentional suite change, set `suite_sha256` to the hash reported by CI first.
+
+```sh
+python3 tests/check_ratchet.py build/arena-results.json --suite build/arena-pinned/suite --update
+```
+
+Pass `--allow-removed` when the new suite drops cases. Baseline updates require zero
+wrong verdicts and zero regressions.
+
+## Mutation tests
+
+```sh
+source scripts/env.sh
+python3 tests/mutation/selftest.py            # 3 mutants at a time, up to about 2 GB each
+python3 tests/mutation/selftest.py --list
+```
+
+The selftest removes individual `reject(...)` calls and applies the changes in
+[the mutant list](../tests/mutation/mutants.py), including changes to proof irrelevance,
+eta, universe-level comparison, and Nat literal reduction. Each build runs against
+the bad tests and the quick good cases from the Arena and the extra tests.
+
+| Result | Meaning |
+| --- | --- |
+| `killed` | A bad test is accepted. |
+| `breaks-good` | A good test is rejected or crashes. |
+| `masked` | The bad tests are still rejected, but a different rule rejects at least one of them. |
+| `crashes` | The observed change is a crash or timeout. |
+| `survived` | Every bad test gives the same verdict and message as the control. |
+
+[The expected results](../tests/mutation/expected.json) record mutants the suite has yet
+to catch. The run fails when a new mutant goes uncaught or a listed mutant is caught,
+so the baseline tracks changes in coverage.
+
+## Reproduce the benchmarks
+
+```sh
+scripts/fetch-large.sh init std
+scripts/bench.sh ~/mojo-lean-data/init.ndjson
+```
+
+Use `scripts/fetch-large.sh cslib` to build and export the
+[Arena’s pinned CSLib revision](https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml),
+then run `scripts/bench.sh ~/mojo-lean-data/cslib.ndjson`. The export uses Lean 4.36.0
+and requires several gigabytes for the Mathlib build cache and the NDJSON file.
+The fetch script installs [elan](https://github.com/leanprover/elan) if needed.
+
+`scripts/bench.sh` records wall time, peak RSS, and the verdict for `mojolean` and
+for the official checker when its toolchain is installed. Lean Ember also reports
+how much time it spent reading and checking declarations.
+
+## Repository layout
+
+- [`src/main.mojo`](../src/main.mojo) implements the command line.
+- [`src/mojolean/`](../src/mojolean/) contains the checker.
+- [`tests/`](../tests/) contains the Arena runner, unit tests, and mutation tests.
+- [`scripts/`](../scripts/) contains the build, test, benchmark, and data-fetching commands.
+
+## Contributing
+
+Keep the port readable alongside Lean4Lean by following its function names in
+`tc.mojo` and `inductive.mojo`. Changes must preserve zero wrong verdicts in
+`scripts/test.sh` and return exit code `2` for unsupported features. For performance
+changes, record before-and-after runs on the same exports in [the results](RESULTS.md).
+
+When calling a Mojo method that mutates the store, pass field values using accessors
+such as `exprs.ga(e)`. Use `byte_length()` for the byte length of a `String`.

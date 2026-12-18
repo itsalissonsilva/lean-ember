@@ -1,5 +1,5 @@
 [project]
-name = "mojo-lean"
+name = "lean-ember"
 version = "0.1.0"
 description = "A Lean 4 kernel checker written in Mojo"
 requires-python = ">=3.10"
