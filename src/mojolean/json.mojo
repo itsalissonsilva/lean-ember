@@ -224,7 +224,7 @@ struct Json(Movable):
         self._expect(58)
         return (r[0], r[1])
 
-    def c_is(self, r: Tuple[Int, Int], lit: StringSlice) -> Bool:
+    def c_is(self, r: Tuple[Int, Int], lit: StringSpan) -> Bool:
         var kb = lit.as_bytes()
         var n = r[1] - r[0]
         if n != len(kb):
@@ -330,7 +330,7 @@ struct Json(Movable):
 
     # -- accessors --
 
-    def _key_is(self, node: Int, key: StringSlice) -> Bool:
+    def _key_is(self, node: Int, key: StringSpan) -> Bool:
         var kb = key.as_bytes()
         var s = self.k_start[node]
         var n = self.k_end[node] - s
@@ -341,7 +341,7 @@ struct Json(Movable):
                 return False
         return True
 
-    def get(self, obj: Int, key: StringSlice) -> Int:
+    def get(self, obj: Int, key: StringSpan) -> Int:
         """Member `key` of object `obj`, or -1."""
         if obj < 0 or self.kind[obj] != J_OBJ:
             return -1
@@ -352,7 +352,7 @@ struct Json(Movable):
             c = self.next[c]
         return -1
 
-    def has(self, obj: Int, key: StringSlice) -> Bool:
+    def has(self, obj: Int, key: StringSpan) -> Bool:
         return self.get(obj, key) >= 0
 
     def int_of(self, v: Int) raises -> Int:
@@ -360,10 +360,10 @@ struct Json(Movable):
             raise Error("expected integer in export")
         return Int(self.ival[v])
 
-    def int_at(self, obj: Int, key: StringSlice) raises -> Int:
+    def int_at(self, obj: Int, key: StringSpan) raises -> Int:
         return self.int_of(self.get(obj, key))
 
-    def str_eq(self, v: Int, s: StringSlice) -> Bool:
+    def str_eq(self, v: Int, s: StringSpan) -> Bool:
         """Is node `v` a string equal to `s` (compared as raw bytes)?"""
         if v < 0 or self.kind[v] != J_STR:
             return False
@@ -418,10 +418,10 @@ struct Json(Movable):
                 out.append(x)
         return String(unsafe_from_utf8=out)
 
-    def str_at(self, obj: Int, key: StringSlice) raises -> String:
+    def str_at(self, obj: Int, key: StringSpan) raises -> String:
         return self.string_of(self.get(obj, key))
 
-    def bool_at(self, obj: Int, key: StringSlice) -> Bool:
+    def bool_at(self, obj: Int, key: StringSpan) -> Bool:
         var v = self.get(obj, key)
         return v >= 0 and self.kind[v] == J_TRUE
 
