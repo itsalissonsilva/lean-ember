@@ -35,7 +35,7 @@ description: |
   The single-threaded checker streams NDJSON through a reusable input buffer.
 version: "0.1.0"
 language: mojo
-url: https://github.com/itsalissonsilva/mojo-lean
+url: https://github.com/itsalissonsilva/lean-ember
 ref: main
 rev: "e556fd4580994e64fde8dba9b0cf076c9047256d"
 build: |

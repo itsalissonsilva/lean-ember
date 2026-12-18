@@ -126,7 +126,7 @@ In this single run, the checker reported 67.4 minutes for checking declarations 
 
 Mojolean `5f92113` (Mojo 1.2.0) and the official Lean 4.36.0 checker ran sequentially
 on the same GitHub-hosted Ubuntu 22.04 VM for each export. The exports used the pinned
-Lean toolchain and the recorded Arena time limits. [Validation run](https://github.com/itsalissonsilva/mojo-lean/actions/runs/49792395720)
+Lean toolchain and the recorded Arena time limits. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/49792395720)
 
 | Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -143,7 +143,7 @@ and mojolean accepted all 401,985 declarations.
 The release candidate adds native Nat references for Lean 4.34.1. The latest benchmarks
 used Lean 4.36.0 exports and the same paired Ubuntu 22.04 setup, with one run per checker
 and export. The Init pair ran on an Intel Xeon Platinum 8573C VM. Std and CSLib ran on
-AMD EPYC 7763 VMs. [Validation run](https://github.com/itsalissonsilva/mojo-lean/actions/runs/50048170292)
+AMD EPYC 7763 VMs. [Validation run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50048170292)
 
 | Export | Arena time limit | Mojolean wall | Lean wall | Mojolean peak RSS | Lean peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
