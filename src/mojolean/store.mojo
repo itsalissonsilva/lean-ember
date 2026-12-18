@@ -1014,18 +1014,22 @@ struct ExprStore(Movable):
     def _inst1(mut self, e: UInt32, off: UInt32, v: UInt32) -> UInt32:
         if self.lbr.unsafe_get(Int(e)) <= off:
             return e
+        var k = self.kind.unsafe_get(Int(e))
+        if k == E_BVAR:
+            # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
+            # value that `lift` must shift is memoized, so it is built once per offset.
+            var i = self.ga(e)
+            if i != off:
+                return self.bvar(i - 1)
+            if off == 0 or self.lbr.unsafe_get(Int(v)) == 0:
+                return v
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
-        if k == E_BVAR:
-            var i = self.ga(e)
-            if i == off:
-                r = self.lift(v, 0, off)
-            else:
-                r = self.bvar(i - 1)
+        if k == E_BVAR:  # i == off, off > 0 and lbr(v) > 0
+            r = self.lift(v, 0, off)
         elif k == E_APP:
             var f = self._inst1(self.ga(e), off, v)
             var x = self._inst1(self.gb(e), off, v)
@@ -1057,21 +1061,27 @@ struct ExprStore(Movable):
     def _inst(mut self, e: UInt32, off: UInt32, vals: List[UInt32], rev: Bool) -> UInt32:
         if self.lbr.unsafe_get(Int(e)) <= off:
             return e
+        var k = self.kind.unsafe_get(Int(e))
+        if k == E_BVAR:
+            # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
+            # value that `lift` must shift is memoized, so it is built once per offset.
+            var i = self.ga(e)
+            var j = Int(i - off)
+            var n = len(vals)
+            if j >= n:
+                return self.bvar(i - UInt32(n))
+            var v = vals[n - 1 - j] if rev else vals[j]
+            if off == 0 or self.lbr.unsafe_get(Int(v)) == 0:
+                return v
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind.unsafe_get(Int(e))
         var r: UInt32
-        if k == E_BVAR:
-            var i = self.ga(e)
-            var j = Int(i - off)
+        if k == E_BVAR:  # j < n, off > 0 and the value has loose bvars
+            var j = Int(self.ga(e) - off)
             var n = len(vals)
-            if j < n:
-                var v = vals[n - 1 - j] if rev else vals[j]
-                r = self.lift(v, 0, off)
-            else:
-                r = self.bvar(i - UInt32(n))
+            r = self.lift(vals[n - 1 - j] if rev else vals[j], 0, off)
         elif k == E_APP:
             var f = self._inst(self.ga(e), off, vals, rev)
             var x = self._inst(self.gb(e), off, vals, rev)
