@@ -2,8 +2,8 @@
 
 `nbe_eval` evaluates an expression in an environment of values. Beta reduction applies a
 closure by extending its environment, without substituting into the body. Let-bound free
-variables evaluate to their definitions. Constants stay neutral: delta, iota and
-projection reduction are in nbe_whnf.mojo.
+variables stay atoms, as in the type checker, where only `whnf_core` unfolds them.
+Constants stay neutral: delta, iota and projection reduction are in nbe_whnf.mojo.
 
 `nbe_quote` reads a value back into an expression. A closure is read back by applying it
 to a local identified by its de Bruijn level, so the result is the beta normal form.
@@ -41,10 +41,6 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     # A closed expression does not read the environment, so it shares one memo entry.
     var env = env0 if k.exprs.lbr[Int(e)] > 0 else ENV_EMPTY
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
-        if kind == E_FVAR:
-            var def_ = k.lc_value[Int(k.exprs.ga(e))]
-            if def_ != NONE:
-                return nbe_eval(k, def_, ENV_EMPTY)
         return k.vals.atom(e)
     var key = (UInt64(e) << 32) | UInt64(env)
     var hit = k.vals.memo.get(key)
@@ -138,16 +134,18 @@ def nbe_quote(mut k: Kernel, v: UInt32, depth: UInt32) raises -> UInt32:
     return r
 
 
-def ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
+def ref_nf(mut k: Kernel, e: UInt32, unfold_lets: Bool = False) raises -> UInt32:
     """The beta-zeta normal form of `e` by substitution, independently of the evaluator.
-    Constants and projections stay as they are, as in `nbe_eval`."""
+    Constants, projections and free variables stay as they are, as in `nbe_eval`. With
+    `unfold_lets`, let-bound free variables are replaced by their definitions too, so two
+    terms that differ only by such unfoldings get the same normal form."""
     var kind = k.exprs.kind[Int(e)]
-    if kind == E_FVAR:
+    if unfold_lets and kind == E_FVAR:
         var def_ = k.lc_value[Int(k.exprs.ga(e))]
-        return ref_nf(k, def_) if def_ != NONE else e
+        return e if def_ == NONE else ref_nf(k, def_, True)
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
         return e
-    var hit = k.vals.ref_nf.get(e)
+    var hit = k.vals.ref_nf_lets.get(e) if unfold_lets else k.vals.ref_nf.get(e)
     if hit != EMPTY32:
         return hit
     _tick(k)
@@ -156,15 +154,15 @@ def ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
         raise Error(NBE_FUEL)
     var r: UInt32
     if kind == E_LAM or kind == E_PI:
-        var dom = ref_nf(k, k.exprs.ga(e))
-        var body = ref_nf(k, k.exprs.gb(e))
+        var dom = ref_nf(k, k.exprs.ga(e), unfold_lets)
+        var body = ref_nf(k, k.exprs.gb(e), unfold_lets)
         r = k.exprs.lam(dom, body) if kind == E_LAM else k.exprs.pi(dom, body)
     elif kind == E_LET:
-        r = ref_nf(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)))
+        r = ref_nf(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), unfold_lets)
     elif kind == E_PROJ:
-        r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), ref_nf(k, k.exprs.gc(e)))
+        r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), ref_nf(k, k.exprs.gc(e), unfold_lets))
     else:
-        # Reduce the head against the arguments: beta, zeta and let-bound free variables.
+        # Reduce the head against the arguments: beta and zeta.
         var args = List[UInt32]()  # innermost last
         var h = e
         while True:
@@ -176,18 +174,39 @@ def ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
                 h = k.exprs.instantiate1(k.exprs.gb(h), args.pop())
             elif hk == E_LET:
                 h = k.exprs.instantiate1(k.exprs.gc(h), k.exprs.gb(h))
-            elif hk == E_FVAR and k.lc_value[Int(k.exprs.ga(h))] != NONE:
+            elif unfold_lets and hk == E_FVAR and k.lc_value[Int(k.exprs.ga(h))] != NONE:
                 h = k.lc_value[Int(k.exprs.ga(h))]
             else:
                 break
-        r = ref_nf(k, h)
+        r = ref_nf(k, h, unfold_lets)
         var i = len(args) - 1
         while i >= 0:
-            r = k.exprs.app(r, ref_nf(k, args[i]))
+            r = k.exprs.app(r, ref_nf(k, args[i], unfold_lets))
             i -= 1
     k.vals.depth -= 1
-    k.vals.ref_nf.put(e, r)
+    if unfold_lets:
+        k.vals.ref_nf_lets.put(e, r)
+    else:
+        k.vals.ref_nf.put(e, r)
     return r
+
+
+comptime NF_DIFFER = 0
+comptime NF_SAME = 1
+comptime NF_SAME_MODULO_LETS = 2
+
+
+def compare_nf(mut k: Kernel, a: UInt32, b: UInt32) raises -> Int:
+    """Whether `a` and `b` have the same normal form (NF_SAME), the same once let-bound free
+    variables are unfolded too (NF_SAME_MODULO_LETS), or neither (NF_DIFFER). The second
+    case arises when `infer_let` returns a type that mentions the free variables it
+    introduced for `let` bindings (as in `Classical.em`), while evaluation substituted the
+    bound values."""
+    if ref_nf(k, a) == ref_nf(k, b):
+        return NF_SAME
+    if ref_nf(k, a, True) == ref_nf(k, b, True):
+        return NF_SAME_MODULO_LETS
+    return NF_DIFFER
 
 
 def nbe_selfcheck(mut k: Kernel, e: UInt32) raises:

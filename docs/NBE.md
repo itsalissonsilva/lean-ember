@@ -2,13 +2,13 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: in progress. Phases 1a and 1b are implemented; see [Progress](#progress).
+Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
 
 ## Progress
 
 - **1a. Evaluation and readback** (`values.mojo`, `nbe.mojo`). Values, interned
-  environments, an evaluator with beta, zeta and let-bound free variables (constants and
-  projections stay neutral), and readback with de Bruijn levels. `--nbe-check` compares,
+  environments, an evaluator with beta and zeta (constants and projections stay neutral;
+  until 1c it also unfolded let-bound free variables), and readback with de Bruijn levels. `--nbe-check` compares,
   for the type and value of every definition, theorem and opaque declaration, the readback
   of the evaluation with the normal form computed by substitution with the checker's own
   `instantiate`; they must be the same expression id. It agrees on all 115,868 expressions
@@ -24,9 +24,24 @@ Status: in progress. Phases 1a and 1b are implemented; see [Progress](#progress)
   read the value back and call the expression-level functions, until value types exist
   (1c). With `--nbe-check`, every result the expression-level `whnf` computes outside the
   check's own fallbacks is compared with the readback of `nbe_whnf`: all 1,487,124 agree on
-  `init` and 2,202,811 on `std` (16 and 17 checks over budget, none declined). The shared
+  `init` and 2,202,811 on `std` (16 and 17 checks over budget, none declined; after 1c,
+  1,487,030 and 2,202,677: some results are now first computed inside the type check,
+  where the whnf check is skipped and its result cached). The shared
   expression-level functions (fallbacks, literal expansions, Nat arithmetic, unfolding, the
   derived recursor rules) are not tested independently by this comparison.
+- **1c. Types of values** (`nbe_type.mojo`). `nbe_type` types a neutral application by
+  instantiating the head's Pi closures with the argument values, as `infer_app` does by
+  substitution; sorts, constants, literals and free variables take the expression-level
+  type, and lambdas, Pis and projections read back and call `infer` until phase 3.
+  Evaluation now keeps let-bound free variables as atoms, as the type checker does, and
+  `nbe_whnf_core` unfolds them. With `--nbe-check`, every type `infer` computes is
+  compared with the readback of `nbe_type` by normal form (unfolding let-bound variables
+  only as a counted fallback: 3 types on each export, where `infer_let` returns a type
+  mentioning the variables it introduced); a remaining difference is settled by
+  `is_def_eq`, since evaluation reduces a term before typing it and the types of
+  beta-equivalent terms can differ by unfolding (`Id α` and `α`). On `init`, 12,351,553
+  types agree syntactically and 119 more by definitional equality; on `std`, 21,181,209
+  and 151. The differential flag in `is_def_eq` itself comes with phase 2.
 
 ## Why
 
@@ -113,7 +128,7 @@ While inference is still on expressions, a local also needs a free variable with
 `lc_type` entry. Until the inference phase, opening a closure creates both: `mk_local` with
 the domain read back into an expression (see [Readback](#readback)), and the local value
 that wraps that free variable's index. A let-bound free variable (`lc_value != NONE`)
-evaluates to the value of its definition, as `whnf_core` unfolds it today. "Open" means
+stays an atom, and `nbe_whnf_core` unfolds it, as `whnf_core` does. "Open" means
 "mentions a local with no value", which is what `has_fvar` means for the `eager_reduce` and
 `Bool.true` shortcuts once let-bound variables are unfolded.
 
@@ -198,16 +213,16 @@ machine, best of three alternating runs).
    congruence settle 10%. This decides where values pay off first and gives the baseline
    for the go/no-go thresholds.
 1. **Values, evaluation and weak head reduction**, split into 1a (values, evaluation,
-   readback and a differential self-check), 1b (weak head reduction) and 1c (value types and
-   the differential flag in `is_def_eq`): `ValueStore`, environments, the
+   readback and a differential self-check), 1b (weak head reduction) and 1c (value types):
+   `ValueStore`, environments, the
    evaluator (sort, constant, literal, bound variable, free variable, lambda, Pi,
    application, let, projection), readback, `whnf_core` and delta with the existing hints,
    iota through the derived recursor rules (including `nat_lit_to_ctor`), quotients, native
-   Nat operations, and the minimal `value_type`. Used by `is_def_eq` behind the differential
-   flag. Infrastructure: this phase is judged on correctness and on the counters, not on
-   speed.
-2. **Full `is_def_eq` on values**: lazy delta, proof irrelevance, eta, structure eta,
-   unit-like types, Nat offsets (`Nat.zero` against literal `0`, via `nat_lit_ext`), string
+   Nat operations, and the minimal `value_type`, each checked against the expression-level
+   functions with `--nbe-check`. Infrastructure: this phase is judged on correctness and on
+   the counters, not on speed.
+2. **Full `is_def_eq` on values**, behind the differential flag: lazy delta, proof
+   irrelevance, eta, structure eta, unit-like types, Nat offsets (`Nat.zero` against literal `0`, via `nat_lit_ext`), string
    literals. The old path stays for differential runs. **Go/no-go**: at least 5% less check
    time on both `init` and `std`, peak RSS at most 25% higher, no new Arena timeouts. If
    it misses, the plan stops here and the code is not merged.

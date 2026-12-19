@@ -3,9 +3,10 @@
 `nbe_whnf_core` and `nbe_whnf` follow `whnf_core` and `whnf` in tc.mojo rule for rule and in
 the same order, on values: beta is already done by evaluation, so these add iota (recursor
 and quotient rules), projections of constructor applications, delta (unfolding a definition
-by evaluating its body) and the native Nat operations. Rules that need the type of a term
-(K-like and structure-eta iota) and the literal expansions read the value back, apply the
-expression-level function from tc.mojo, and evaluate its result; phase 1c moves them to values.
+by evaluating its body), the native Nat operations and, as in `whnf_core`, the definitions of
+let-bound free variables. Rules that need the type of a term (K-like and structure-eta iota)
+and the literal expansions read the value back, apply the expression-level function from
+tc.mojo, and evaluate its result, until they move to values.
 
 With --nbe-check, every result the expression-level `whnf` computes outside the check's own
 fallbacks is compared with the readback of `nbe_whnf` (see `nbe_check_whnf`). The shared
@@ -16,12 +17,22 @@ against substitution, argument bookkeeping and rule order, not those functions.
 tc.mojo imports `nbe_check_whnf` from this module and this module imports tc.mojo.
 """
 
-from mojolean.store import NONE, E_CONST, E_NAT, E_STR
+from mojolean.store import NONE, E_FVAR, E_CONST, E_NAT, E_STR
 from mojolean.env import C_CTOR, C_REC
 from mojolean.values import V_ATOM, V_APP, V_PROJ, ENV_EMPTY
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
-from mojolean.nbe import nbe_eval, nbe_apply, nbe_quote, ref_nf, NBE_FUEL, SELFCHECK_FUEL, MAX_DEPTH
+from mojolean.nbe import (
+    nbe_eval,
+    nbe_apply,
+    nbe_quote,
+    compare_nf,
+    NF_DIFFER,
+    NF_SAME_MODULO_LETS,
+    NBE_FUEL,
+    SELFCHECK_FUEL,
+    MAX_DEPTH,
+)
 from mojolean.tc import (
     decline,
     const_index,
@@ -73,6 +84,16 @@ def _const_head(k: Kernel, h: UInt32) -> UInt32:
         return NONE
     var e = k.vals.ga(h)
     return e if k.exprs.kind[Int(e)] == E_CONST else NONE
+
+
+def _let_value(k: Kernel, v: UInt32) -> UInt32:
+    """The definition of the let-bound free variable `v`, or NONE."""
+    if k.vals.k(v) != V_ATOM:
+        return NONE
+    var e = k.vals.ga(v)
+    if k.exprs.kind[Int(e)] != E_FVAR:
+        return NONE
+    return k.lc_value[Int(k.exprs.ga(e))]
 
 
 def _is_ctor_app(k: Kernel, v: UInt32) -> Bool:
@@ -185,8 +206,11 @@ def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32) raises -> UInt32:
 
 
 def nbe_whnf_core(mut k: Kernel, v: UInt32) raises -> UInt32:
-    """`whnf_core` on values: iota, quotients and projections."""
+    """`whnf_core` on values: let-bound free variables, iota, quotients and projections."""
     var kind = k.vals.k(v)
+    if kind == V_ATOM:
+        var def_ = _let_value(k, v)
+        return v if def_ == NONE else nbe_whnf_core(k, nbe_eval(k, def_, ENV_EMPTY))
     if kind != V_APP and kind != V_PROJ:
         return v
     var hit = k.vals.whnf_core_v.get(v)
@@ -260,7 +284,7 @@ def nbe_whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
     var kind = k.vals.k(v)
     if kind != V_APP and kind != V_PROJ and kind != V_ATOM:
         return v
-    if kind == V_ATOM and _const_head(k, v) == NONE:
+    if kind == V_ATOM and _const_head(k, v) == NONE and _let_value(k, v) == NONE:
         return v
     var hit = k.vals.whnf_v.get(v)
     if hit != EMPTY32:
@@ -309,10 +333,10 @@ def nbe_check_whnf(mut k: Kernel, e: UInt32, t: UInt32) raises:
     k.vals.fuel = SELFCHECK_FUEL
     k.vals.depth = 0
     var q: UInt32
-    var r: UInt32
+    var cmp: Int
     try:
         q = nbe_quote(k, nbe_whnf(k, nbe_eval(k, e, ENV_EMPTY)), 0)
-        r = ref_nf(k, t)
+        cmp = compare_nf(k, q, t)
     except err:
         k.vals.busy = False
         var msg = String(err)
@@ -325,6 +349,8 @@ def nbe_check_whnf(mut k: Kernel, e: UInt32, t: UInt32) raises:
         # Anything else is an internal error: a rejection here must not become a verdict.
         raise Error("NBE: whnf check of " + pp(k, e, 200) + " raised " + msg)
     k.vals.busy = False
+    if cmp == NF_DIFFER:
+        raise Error("NBE: whnf of " + pp(k, e, 200) + " reads back as " + pp(k, q, 200) + " but the type checker gives " + pp(k, t, 200))
     k.nbe_whnf_checked += 1
-    if q != r:
-        raise Error("NBE: whnf of " + pp(k, e, 200) + " reads back as " + pp(k, q, 200) + " but the type checker gives " + pp(k, r, 200))
+    if cmp == NF_SAME_MODULO_LETS:
+        k.nbe_modulo_lets += 1

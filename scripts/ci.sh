@@ -11,10 +11,11 @@
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py);
 #  6. the extra tests (tests/extra/), every one of which must be correct;
-#  6b. the normalization-by-evaluation self-check (--nbe-check) on init-prelude (normal forms
-#     and weak head normal forms), with nothing over budget or declined, and its unit test on
-#     free variables (tests/unit/test_nbe.mojo): evaluation and readback must agree with
-#     substitution and with the type checker's whnf (docs/NBE.md);
+#  6b. the normalization-by-evaluation self-check (--nbe-check) on init-prelude (normal forms,
+#     weak head normal forms and types), with nothing over budget or declined, and its unit
+#     test on free variables (tests/unit/test_nbe.mojo, normal forms and whnf): evaluation
+#     and readback must agree with substitution and with the type checker's whnf and infer
+#     (docs/NBE.md);
 #  7. the hash map test, the Nat primitive checks, the Arena suite, the ratchet and the extra
 #     tests again on a build with every assertion enabled (-D ASSERT=all), which also
 #     bounds-checks the unsafe_get/unsafe_set accesses of the hot paths; the same build
@@ -119,7 +120,7 @@ extra_tests build/mojolean build/arena-extra.json
 echo "== normalization by evaluation self-check"
 nbe=$(build/mojolean "$PIN/suite/good/init-prelude.ndjson" --nbe-check)
 tail -1 <<<"$nbe"
-grep -q "^nbe check: [1-9][0-9]* normal forms and [1-9][0-9]* whnf results agree, 0 over budget, 0 declined" <<<"$nbe"
+grep -q "^nbe check: [1-9][0-9]* normal forms, [1-9][0-9]* whnf results and [1-9][0-9]* types agree; [0-9]* more types by defeq; [0-9]* only modulo lets; 0 over budget; 0 declined" <<<"$nbe"
 mojo run -I src tests/unit/test_nbe.mojo
 
 # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
@@ -132,7 +133,7 @@ stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
 grep -q "^stats: infer [1-9]" <<<"$stats"
 grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
 nbe=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --nbe-check)
-grep -q "^nbe check: [1-9][0-9]* normal forms and [1-9][0-9]* whnf results agree, 0 over budget, 0 declined" <<<"$nbe"
+grep -q "^nbe check: [1-9][0-9]* normal forms, [1-9][0-9]* whnf results and [1-9][0-9]* types agree; [0-9]* more types by defeq; [0-9]* only modulo lets; 0 over budget; 0 declined" <<<"$nbe"
 mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
 python3 tests/unit/test_nat_releases.py build/mojolean-checked

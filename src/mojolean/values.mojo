@@ -5,7 +5,8 @@ hash-consed, so equal ids mean equal values; the converse does not hold, so an i
 comparison is a sufficient test of definitional equality, never a reason to answer false.
 
 Kinds and fields:
-  V_ATOM  a = expression id of a sort, constant, literal or free variable without a value
+  V_ATOM  a = expression id of a sort, constant, literal or free variable (let-bound ones too:
+          `nbe_whnf_core` unfolds them)
   V_LVL   a = de Bruijn level of a local introduced while reading a closure back
   V_APP   a = function value (a neutral: atom, level, projection or application), b = argument
   V_PROJ  a = the projection `proj(name, index, bvar 0)`, which gives the structure name and
@@ -56,10 +57,13 @@ struct ValueStore(Movable):
     var quoted: U64Scratch
     # memo of the substitution-based normal form the self-check compares against
     var ref_nf: U32Scratch
+    var ref_nf_lets: U32Scratch  # the same, also unfolding let-bound free variables
     # weak head normal forms (nbe_whnf.mojo): whnf_core and whnf
     var whnf_core_v: U32Scratch
     var whnf_v: U32Scratch
-    # set while --nbe-check compares a whnf result, so the check is not reentered
+    # types of values (nbe_type.mojo)
+    var type_v: U32Scratch
+    # set while --nbe-check compares a whnf result or a type, so the checks are not reentered
     var busy: Bool
     # work budget and recursion depth; running out raises NBE_FUEL
     var fuel: Int
@@ -80,8 +84,10 @@ struct ValueStore(Movable):
         self.memo = U64Scratch()
         self.quoted = U64Scratch()
         self.ref_nf = U32Scratch()
+        self.ref_nf_lets = U32Scratch()
         self.whnf_core_v = U32Scratch()
         self.whnf_v = U32Scratch()
+        self.type_v = U32Scratch()
         self.busy = False
         self.fuel = 0
         self.depth = 0
@@ -102,8 +108,10 @@ struct ValueStore(Movable):
         self.memo.clear()
         self.quoted.clear()
         self.ref_nf.clear()
+        self.ref_nf_lets.clear()
         self.whnf_core_v.clear()
         self.whnf_v.clear()
+        self.type_v.clear()
         self.depth = 0
 
     def size(self) -> Int:

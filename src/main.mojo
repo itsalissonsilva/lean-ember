@@ -96,7 +96,11 @@ def main():
         "expressions",
     )
     if k.nbe_check:
-        print("nbe check:", k.nbe_checked, "normal forms and", k.nbe_whnf_checked, "whnf results agree,", k.nbe_skipped, "over budget,", k.nbe_declined, "declined")
+        print(
+            "nbe check:", k.nbe_checked, "normal forms,", k.nbe_whnf_checked, "whnf results and",
+            k.nbe_type_checked, "types agree;", k.nbe_type_defeq, "more types by defeq;",
+            k.nbe_modulo_lets, "only modulo lets;", k.nbe_skipped, "over budget;", k.nbe_declined, "declined",
+        )
     for i in range(len(args)):
         if String(args[i]) == "--stats":
             comptime if not STATS:

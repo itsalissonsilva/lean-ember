@@ -1,13 +1,16 @@
 """Unit test of normalization by evaluation on terms the exports never contain.
 
-Declaration types and values are closed, so `--nbe-check` never evaluates a free variable.
-This test builds terms over let-bound and plain free variables and runs the differential
-self-check on them: evaluation and readback must give the same normal form as substitution.
+Declaration types and values are closed, so the normal-form check of `--nbe-check` never
+evaluates a free variable. This test builds terms over let-bound and plain free variables and
+checks them both ways: the normal form by evaluation against substitution, and `nbe_whnf`
+against the type checker's `whnf`.
 Run: mojo run -I src tests/unit/test_nbe.mojo
 """
 
 from mojolean.kernel import Kernel
 from mojolean.nbe import nbe_selfcheck, nbe_eval, nbe_quote
+from mojolean.nbe_whnf import nbe_whnf
+from mojolean.tc import whnf
 from mojolean.values import ENV_EMPTY
 
 
@@ -31,9 +34,18 @@ def main() raises:
         nbe_selfcheck(k, terms[i])
     if k.nbe_checked != len(terms) or k.nbe_skipped != 0:
         raise Error("expected every term checked, got " + String(k.nbe_checked) + " checked, " + String(k.nbe_skipped) + " skipped")
-    # the readback of `f x` is exactly the free variable `x`
+    # evaluation keeps the let-bound `f`, as the type checker does; whnf unfolds it
     k.vals.clear()
     k.vals.fuel = 1000
-    if nbe_quote(k, nbe_eval(k, terms[0], ENV_EMPTY), 0) != x:
-        raise Error("f x should normalize to x")
+    var fx = nbe_eval(k, terms[0], ENV_EMPTY)
+    if nbe_quote(k, fx, 0) != terms[0]:
+        raise Error("evaluation should keep the let-bound head of f x")
+    if nbe_quote(k, nbe_whnf(k, fx), 0) != x:
+        raise Error("whnf of f x should be x")
+    # the type checker's whnf, compared with nbe_whnf under --nbe-check
+    k.nbe_check = True
+    for i in range(len(terms)):
+        _ = whnf(k, terms[i])
+    if k.nbe_whnf_checked == 0:
+        raise Error("no whnf result was compared")
     print("nbe unit test:", len(terms), "terms agree")
