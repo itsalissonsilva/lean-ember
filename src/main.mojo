@@ -8,7 +8,7 @@ Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 
 from std.sys import argv, exit
 from std.time import perf_counter_ns
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.loader import Loader, process_line, finish
 from mojolean.json import Json
 
@@ -98,4 +98,9 @@ def main():
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
                 "levels", len(k.levels.kind), "names", len(k.names.kind),
             )
+            var settled = String("stats: defeq settled by")
+            comptime for b in range(D_COUNT):
+                comptime name = DEFEQ_BRANCHES[b]
+                settled += " " + name + " " + String(k.defeq_by[b])
+            print(settled)
     exit(0)

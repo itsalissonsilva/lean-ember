@@ -28,6 +28,48 @@ from mojolean.bignat import BigNat
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
+# The branch of `is_def_eq_core` that answers each call, counted for --stats.
+# Counts are per call: `retry_whnf_core` forwards to a nested call, which is
+# counted again, and lazy delta's nested calls are counted too.
+comptime D_SAME: Int = 0
+comptime D_QUICK: Int = 1
+comptime D_BOOL_TRUE: Int = 2
+comptime D_QUICK_WHNF_CORE: Int = 3
+comptime D_PROOF_IRREL: Int = 4
+comptime D_LAZY_DELTA_TRUE: Int = 5
+comptime D_LAZY_DELTA_FALSE: Int = 6
+comptime D_CONST: Int = 7
+comptime D_FVAR: Int = 8
+comptime D_PROJ: Int = 9
+comptime D_RETRY_WHNF_CORE: Int = 10
+comptime D_APP: Int = 11
+comptime D_ETA: Int = 12
+comptime D_ETA_STRUCT: Int = 13
+comptime D_STRING_LIT: Int = 14
+comptime D_UNIT_LIKE: Int = 15
+comptime D_NOT_EQUAL: Int = 16
+comptime D_COUNT: Int = 17
+comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
+    "same",
+    "quick",
+    "bool_true",
+    "quick_whnf_core",
+    "proof_irrel",
+    "lazy_delta_true",
+    "lazy_delta_false",
+    "const",
+    "fvar",
+    "proj",
+    "retry_whnf_core",
+    "app",
+    "eta",
+    "eta_struct",
+    "string_lit",
+    "unit_like",
+    "not_equal",
+]
+
+
 struct Kernel(Movable):
     var names: NameTable
     var levels: LevelStore
@@ -62,6 +104,7 @@ struct Kernel(Movable):
     var n_whnf_core: Int
     var n_defeq: Int
     var n_infer: Int
+    var defeq_by: Array[Int, D_COUNT]
 
     # well-known names
     var n_Nat: UInt32
@@ -140,6 +183,7 @@ struct Kernel(Movable):
         self.n_whnf_core = 0
         self.n_defeq = 0
         self.n_infer = 0
+        self.defeq_by = Array[Int, D_COUNT](fill=0)
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")

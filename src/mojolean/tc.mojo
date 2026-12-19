@@ -32,7 +32,26 @@ from mojolean.env import (
     UNSAFE,
     PARTIAL,
 )
-from mojolean.kernel import Kernel
+from mojolean.kernel import (
+    Kernel,
+    D_SAME,
+    D_QUICK,
+    D_BOOL_TRUE,
+    D_QUICK_WHNF_CORE,
+    D_PROOF_IRREL,
+    D_LAZY_DELTA_TRUE,
+    D_LAZY_DELTA_FALSE,
+    D_CONST,
+    D_FVAR,
+    D_PROJ,
+    D_RETRY_WHNF_CORE,
+    D_APP,
+    D_ETA,
+    D_ETA_STRUCT,
+    D_STRING_LIT,
+    D_UNIT_LIKE,
+    D_NOT_EQUAL,
+)
 from mojolean.pp import pp
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
@@ -1179,23 +1198,29 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     k.n_defeq += 1
     var q = quick_is_def_eq(k, t, s)
     if q != LUNDEF:
+        k.defeq_by[D_SAME if t == s else D_QUICK] += 1
         return q == LTRUE
     if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
         if whnf(k, t) == k.e_bool_true:
+            k.defeq_by[D_BOOL_TRUE] += 1
             return True
     var tn = whnf_core(k, t, True)
     var sn = whnf_core(k, s, True)
     if tn != t or sn != s:
         var q2 = quick_is_def_eq(k, tn, sn)
         if q2 != LUNDEF:
+            k.defeq_by[D_QUICK_WHNF_CORE] += 1
             return q2 == LTRUE
     var pi = is_def_eq_proof_irrel(k, tn, sn)
     if pi != LUNDEF:
+        k.defeq_by[D_PROOF_IRREL] += 1
         return pi == LTRUE
     var ld = lazy_delta_reduction(k, tn, sn)
     if ld[0] == RS_TRUE:
+        k.defeq_by[D_LAZY_DELTA_TRUE] += 1
         return True
     if ld[0] == RS_FALSE:
+        k.defeq_by[D_LAZY_DELTA_FALSE] += 1
         return False
     tn = ld[1]
     sn = ld[2]
@@ -1206,29 +1231,39 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             var lt = k.const_levels(tn)
             var ls = k.const_levels(sn)
             if levels_equiv_list(k, lt, ls):
+                k.defeq_by[D_CONST] += 1
                 return True
     elif tk == E_FVAR and sk == E_FVAR:
         if tn == sn:
+            k.defeq_by[D_FVAR] += 1
             return True
     elif tk == E_PROJ and sk == E_PROJ:
         if k.exprs.gb(tn) == k.exprs.gb(sn):
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), Int(k.exprs.gb(tn))):
+                k.defeq_by[D_PROJ] += 1
                 return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:
+        k.defeq_by[D_RETRY_WHNF_CORE] += 1
         return is_def_eq_core(k, tnn, snn)
     if is_def_eq_app(k, tn, sn):
+        k.defeq_by[D_APP] += 1
         return True
     if try_eta_expansion_core(k, tn, sn) or try_eta_expansion_core(k, sn, tn):
+        k.defeq_by[D_ETA] += 1
         return True
     if try_eta_struct_core(k, tn, sn) or try_eta_struct_core(k, sn, tn):
+        k.defeq_by[D_ETA_STRUCT] += 1
         return True
     var sl = try_string_lit_expansion(k, tn, sn)
     if sl != LUNDEF:
+        k.defeq_by[D_STRING_LIT] += 1
         return sl == LTRUE
     if is_def_eq_unit_like(k, tn, sn):
+        k.defeq_by[D_UNIT_LIKE] += 1
         return True
+    k.defeq_by[D_NOT_EQUAL] += 1
     return False
 
 
