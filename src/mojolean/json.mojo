@@ -423,43 +423,7 @@ struct Json(Movable):
     def string_of(self, v: Int) raises -> String:
         if v < 0 or self.kind[v] != J_STR:
             raise Error("expected string in export")
-        var out = List[UInt8](capacity=self.s_end[v] - self.s_start[v])
-        var i = self.s_start[v]
-        var e = self.s_end[v]
-        if not self.s_esc[v]:
-            while i < e:
-                out.append(self.buf[i])
-                i += 1
-            return String(unsafe_from_utf8=out)
-        while i < e:
-            var c = self.buf[i]
-            i += 1
-            if c != 92:
-                out.append(c)
-                continue
-            var x = self.buf[i]
-            i += 1
-            if x == 110:
-                out.append(10)
-            elif x == 116:
-                out.append(9)
-            elif x == 114:
-                out.append(13)
-            elif x == 98:
-                out.append(8)
-            elif x == 102:
-                out.append(12)
-            elif x == 117:
-                var cp = _hex4(self.buf, i, e)
-                i += 4
-                if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
-                    var lo = _hex4(self.buf, i + 2, e)
-                    i += 6
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
-                _utf8(out, cp)
-            else:
-                out.append(x)
-        return String(unsafe_from_utf8=out)
+        return self.range_string(self.s_start[v], self.s_end[v], self.s_esc[v])
 
     def str_at(self, obj: Int, key: StringSpan) raises -> String:
         return self.string_of(self.get(obj, key))

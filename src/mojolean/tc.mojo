@@ -290,13 +290,16 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
     var args = k.exprs.app_args(type)
     if k.exprs.kind[Int(I)] != E_CONST or k.exprs.ga(I) != sname:
         reject("invalid projection: structure type mismatch")
-    var ii = k.env.find(sname)
-    if ii < 0 or k.env.consts[ii].kind != C_INDUCT or len(k.env.consts[ii].ctors) != 1:
+    var ind_idx = k.env.find(sname)
+    if ind_idx < 0:
         reject("invalid projection: not a structure")
-    var nparams = k.env.consts[ii].num_params
-    if len(args) != nparams + k.env.consts[ii].num_indices:
+    ref ind = k.env.consts[ind_idx]
+    if ind.kind != C_INDUCT or len(ind.ctors) != 1:
+        reject("invalid projection: not a structure")
+    var nparams = ind.num_params
+    if len(args) != nparams + ind.num_indices:
         reject("invalid projection: wrong number of arguments")
-    var ci = k.env.find(k.env.consts[ii].ctors[0])
+    var ci = k.env.find(ind.ctors[0])
     if ci < 0:
         reject("invalid projection: unknown constructor")
     var ilevels = k.const_levels(I)
@@ -481,10 +484,13 @@ def to_ctor_when_k(mut k: Kernel, rec_idx: Int, e: UInt32) raises -> UInt32:
     var I = k.exprs.app_fn(app_type)
     if k.exprs.kind[Int(I)] != E_CONST or k.exprs.ga(I) != k.env.consts[rec_idx].induct:
         return e
-    var ii = k.env.find(k.exprs.ga(I))
-    if ii < 0 or len(k.env.consts[ii].ctors) == 0:
+    var ind_idx = k.env.find(k.exprs.ga(I))
+    if ind_idx < 0:
         return e
-    var ctor = k.env.consts[ii].ctors[0]
+    ref ind = k.env.consts[ind_idx]
+    if len(ind.ctors) == 0:
+        return e
+    var ctor = ind.ctors[0]
     var args = k.exprs.app_args(app_type)
     var nparams = k.env.consts[rec_idx].num_params
     if nparams > len(args):
@@ -499,15 +505,19 @@ def to_ctor_when_k(mut k: Kernel, rec_idx: Int, e: UInt32) raises -> UInt32:
 def expand_eta_struct(mut k: Kernel, etype: UInt32, e: UInt32) -> UInt32:
     var I = k.exprs.app_fn(etype)
     var args = k.exprs.app_args(etype)
-    var ii = const_index(k, I)
-    if ii < 0 or len(k.env.consts[ii].ctors) == 0:
+    var ind_idx = const_index(k, I)
+    if ind_idx < 0:
         return e
-    var ctor = k.env.consts[ii].ctors[0]
+    ref ind = k.env.consts[ind_idx]
+    if len(ind.ctors) == 0:
+        return e
+    var ctor = ind.ctors[0]
     var ci = k.env.find(ctor)
     if ci < 0:
         return e
-    var nparams = k.env.consts[ci].num_params
-    var nfields = k.env.consts[ci].num_fields
+    ref ctor_info = k.env.consts[ci]
+    var nparams = ctor_info.num_params
+    var nfields = ctor_info.num_fields
     var r = k.exprs.mk_app_range(k.mk_const(ctor, k.const_levels(I)), args, 0, min(nparams, len(args)))
     var iname = k.exprs.ga(I)
     for i in range(nfields):
@@ -1191,12 +1201,15 @@ def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
 def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var ttype = whnf(k, infer(k, t, True))
     var I = k.exprs.app_fn(ttype)
-    var ii = const_index(k, I)
-    if ii < 0 or k.env.consts[ii].kind != C_INDUCT:
+    var ind_idx = const_index(k, I)
+    if ind_idx < 0:
         return False
-    if k.env.consts[ii].is_rec or len(k.env.consts[ii].ctors) != 1 or k.env.consts[ii].num_indices != 0:
+    ref ind = k.env.consts[ind_idx]
+    if ind.kind != C_INDUCT:
         return False
-    var ci = k.env.find(k.env.consts[ii].ctors[0])
+    if ind.is_rec or len(ind.ctors) != 1 or ind.num_indices != 0:
+        return False
+    var ci = k.env.find(ind.ctors[0])
     if ci < 0 or k.env.consts[ci].num_fields != 0:
         return False
     return is_def_eq_core(k, ttype, infer(k, s, True))

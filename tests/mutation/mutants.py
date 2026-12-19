@@ -49,7 +49,7 @@ MUTANTS = [
          new="    if k.exprs.kind[Int(s)] != E_SORT:"),
     dict(id="unit-like-any-inductive", file="tc.mojo",
          why="unit-like equality for recursive, multi-constructor or indexed inductives",
-         old="    if k.env.consts[ii].is_rec or len(k.env.consts[ii].ctors) != 1 or k.env.consts[ii].num_indices != 0:\n        return False\n",
+         old="    if ind.is_rec or len(ind.ctors) != 1 or ind.num_indices != 0:\n        return False\n",
          new=""),
     dict(id="unit-like-with-fields", file="tc.mojo",
          why="unit-like equality for constructors with fields",
