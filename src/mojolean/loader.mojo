@@ -29,7 +29,7 @@ from mojolean.env import (
     Q_IND,
 )
 from mojolean.kernel import Kernel
-from mojolean.json import Json, J_STR, J_OBJ
+from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import nat_from_decimal
@@ -101,6 +101,7 @@ struct Loader(Movable):
     var decl_line: Int
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
+    var has_meta: Bool
 
     def __init__(out self):
         self.name_map = ExportIndices(True)
@@ -113,6 +114,7 @@ struct Loader(Movable):
         self.decl_line = 0
         self.current = String("")
         self.check_ns = 0
+        self.has_meta = False
 
 
 def _expr_index(i: Int, what: String, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
@@ -134,6 +136,13 @@ def _names(ld: Loader, j: Json, arr: Int) raises -> List[UInt32]:
 
 def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
     return ld.expr_map.get(j.int_at(obj, key), "expression")
+
+
+def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
+    var node = j.get(obj, key)
+    if node < 0 or (j.kind[node] != J_TRUE and j.kind[node] != J_FALSE):
+        reject("missing or invalid inductive flag: " + String(key))
+    return j.kind[node] == J_TRUE
 
 
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
@@ -401,10 +410,15 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         return
     var meta = j.get(root, "meta")
     if meta >= 0:
+        if ld.has_meta or ld.decls != 0:
+            reject("export metadata must occur once, before declarations")
+        ld.has_meta = True
         var fmt = j.get(meta, "format")
         if fmt >= 0:
             var ver = j.str_at(fmt, "version")
-            if not ver.startswith("3."):
+            if ver.startswith("3.2."):
+                k.lean_438_rules = True
+            elif not ver.startswith("3.0.") and not ver.startswith("3.1."):
                 decline("unsupported export format version " + ver)
         return
     ld.decls += 1
@@ -701,7 +715,14 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         spec.num_params = j.int_at(t, "numParams")
         spec.num_indices = j.int_at(t, "numIndices")
         spec.is_rec = j.bool_at(t, "isRec")
-        spec.is_reflexive = j.bool_at(t, "isReflexive")
+        if k.lean_438_rules:
+            spec.is_impredicative = _required_bool(j, t, "isImpredicative")
+            spec.is_k = _required_bool(j, t, "isK")
+            spec.has_projections = _required_bool(j, t, "hasProjections")
+            spec.has_eta = _required_bool(j, t, "hasEta")
+            spec.has_large_elim = _required_bool(j, t, "hasLargeElim")
+        else:
+            spec.is_reflexive = j.bool_at(t, "isReflexive")
         spec.num_nested = j.int_at(t, "numNested")
         if spec.num_params != nparams or j.bool_at(t, "isUnsafe") != is_unsafe:
             reject("inconsistent inductive declaration block")
@@ -748,7 +769,9 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     # the exported metadata must agree with what the checker derived
     for t in range(len(types)):
         var ii = k.env.find(types[t].name)
-        if k.env.consts[ii].is_rec != types[t].is_rec or k.env.consts[ii].is_reflexive != types[t].is_reflexive:
+        if k.env.consts[ii].is_rec != types[t].is_rec:
+            reject("exported isRec disagrees with the derived value")
+        if not k.lean_438_rules and k.env.consts[ii].is_reflexive != types[t].is_reflexive:
             reject("exported isRec/isReflexive disagrees with the derived value")
     for i in range(len(ctor_name)):
         var ci = k.env.find(ctor_name[i])

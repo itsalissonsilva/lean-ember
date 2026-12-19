@@ -5,10 +5,10 @@ Apache-2.0). The checker derives recursors for mutual and nested inductive types
 compares them with the export.
 """
 
-from mojolean.store import NONE, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
-from mojolean.env import ConstInfo, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
+from mojolean.store import NONE, E_BVAR, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
+from mojolean.env import ConstInfo, C_AXIOM, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
 from mojolean.kernel import Kernel
-from mojolean.hashmap import U32Map, EMPTY32
+from mojolean.hashmap import U32Map, U64Map, EMPTY32
 from mojolean.tc import reject, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level
 
 
@@ -21,6 +21,11 @@ struct IndSpec(Copyable, Movable):
     var num_indices: Int
     var is_rec: Bool
     var is_reflexive: Bool
+    var is_impredicative: Bool
+    var is_k: Bool
+    var has_projections: Bool
+    var has_eta: Bool
+    var has_large_elim: Bool
     var num_nested: Int
     var ctor_names: List[UInt32]
     var ctor_types: List[UInt32]
@@ -32,6 +37,11 @@ struct IndSpec(Copyable, Movable):
         self.num_indices = 0
         self.is_rec = False
         self.is_reflexive = False
+        self.is_impredicative = False
+        self.is_k = False
+        self.has_projections = False
+        self.has_eta = False
+        self.has_large_elim = False
         self.num_nested = 0
         self.ctor_names = List[UInt32]()
         self.ctor_types = List[UInt32]()
@@ -110,6 +120,40 @@ def _has_ind_occ(k: Kernel, t: UInt32, names: List[UInt32], mut seen: U32Map) ->
     if kind == E_PROJ:
         return _has_ind_occ(k, k.exprs.gc(t), names, seen)
     return False
+
+
+def _check_uniform_occurrences(
+    k: Kernel, t: UInt32, names: List[UInt32], lvls: List[UInt32], nparams: Int,
+    depth: Int, mut seen: U64Map,
+) raises:
+    var key = (UInt64(depth) << 32) | UInt64(t)
+    if seen.contains(key):
+        return
+    seen.put(key, 1)
+    var kind = k.exprs.kind[Int(t)]
+    if kind == E_CONST or kind == E_APP:
+        var head = k.exprs.app_fn(t)
+        if k.exprs.kind[Int(head)] == E_CONST and _contains(names, k.exprs.ga(head)):
+            var args = k.exprs.app_args(t)
+            if len(args) <= nparams:
+                if len(args) != nparams or depth < nparams:
+                    reject("inductive occurrence does not use the declared parameters")
+                var actual = k.const_levels(head)
+                if len(actual) != len(lvls):
+                    reject("inductive occurrence does not use the declared universes")
+                for i in range(len(lvls)):
+                    if actual[i] != lvls[i]:
+                        reject("inductive occurrence does not use the declared universes")
+                for i in range(nparams):
+                    if k.exprs.kind[Int(args[i])] != E_BVAR or Int(k.exprs.ga(args[i])) != depth - 1 - i:
+                        reject("inductive occurrence does not use the declared parameters")
+                return
+    if kind == E_APP or kind == E_LAM or kind == E_PI or kind == E_LET:
+        _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
+        var body_depth = depth + 1 if kind == E_LAM or kind == E_PI else depth
+        _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, body_depth, seen)
+    if kind == E_LET or kind == E_PROJ:
+        _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth + 1 if kind == E_LET else depth, seen)
 
 
 def valid_ind_app_idx(
@@ -272,17 +316,27 @@ def _add_inductive_core(
     for i in range(len(lparams)):
         lvls.append(k.levels.param(lparams[i]))
     var ind = _check_inductive_types(k, types, lvls, nparams)
+    var first_type = k.env.size()
     _declare_inductive_types(k, types, lparams, nparams, safety, num_nested, ind)
     var constructors = _check_constructors(k, types, nparams, is_unsafe, ind)
+    if k.lean_438_rules:
+        # The current block is opaque while checking its constructor types.
+        for d in range(len(types)):
+            k.env.consts[first_type + d].kind = C_INDUCT
+        k.reset(lparams.copy(), safety)
     _declare_constructors(k, types, lparams, nparams, safety)
-    var elim = _elimination_level(k, types, lparams, ind.result_level, constructors)
     var k_target = _is_k_target(k, types, nparams, ind.result_level)
+    var elim = _elimination_level(k, types, lparams, ind.result_level, constructors, k_target)
     var rec_info = _make_motives(k, types, nparams, elim[0], ind)
     _make_minors(k, types, lvls, nparams, ind, constructors, rec_info)
-    return _make_recursors(
+    var recursors = _make_recursors(
         k, types, lparams, lvls, nparams, safety, elim[0], elim[1], k_target,
         ind, constructors, rec_info,
     )
+    if k.lean_438_rules:
+        _check_derived_recursors(k, recursors, lvls, ind, constructors, rec_info)
+        k.reset(lparams.copy(), safety)
+    return recursors^
 
 
 def _check_inductive_types(
@@ -326,6 +380,13 @@ def _check_inductive_types(
             reject("exported number of indices disagrees with the derived one")
         ind.num_indices.append(nidx)
         ind.consts.append(k.mk_const(types[d].name, lvls))
+    if k.lean_438_rules:
+        var impredicative = types[0].is_impredicative
+        if impredicative and not k.levels.is_always_zero(ind.result_level):
+            reject("impredicative inductive type must live in Prop")
+        for d in range(1, len(types)):
+            if types[d].is_impredicative != impredicative or types[d].has_large_elim != types[0].has_large_elim:
+                reject("mutual inductive types must agree on impredicativity and large elimination")
     return ind^
 
 
@@ -347,7 +408,7 @@ def _declare_inductive_types(
                 t = k.exprs.gb(t)
     for d in range(len(types)):
         check_name(k, types[d].name)
-        var ci = ConstInfo(C_INDUCT, types[d].name, lparams.copy(), types[d].type)
+        var ci = ConstInfo(C_AXIOM if k.lean_438_rules else C_INDUCT, types[d].name, lparams.copy(), types[d].type)
         ci.safety = safety
         ci.num_params = nparams
         ci.num_indices = ind.num_indices[d]
@@ -355,6 +416,14 @@ def _declare_inductive_types(
         ci.ctors = types[d].ctor_names.copy()
         ci.is_rec = is_rec
         ci.is_reflexive = is_refl
+        if k.lean_438_rules:
+            ci.has_projections = types[d].has_projections
+            ci.has_eta = types[d].has_eta
+            ci.k = types[d].is_k
+            if ci.has_projections and (len(ci.ctors) != 1 or ci.num_indices != 0 or types[d].is_impredicative):
+                reject("projectable inductive type must be predicative, with one constructor and no indices")
+            if ci.has_eta and (not ci.has_projections or is_rec):
+                reject("eta expansion requires a projectable, nonrecursive type")
         ci.num_nested = num_nested
         k.env.add(ci^)
 
@@ -363,6 +432,7 @@ def _check_constructors(
     mut k: Kernel, types: List[IndSpec], nparams: Int, is_unsafe: Bool, ind: CheckedInductiveTypes
 ) raises -> CheckedConstructors:
     var constructors = CheckedConstructors()
+    var impredicative = types[0].is_impredicative if k.lean_438_rules else k.levels.is_always_zero(ind.result_level)
     for d in range(len(types)):
         for c in range(len(types[d].ctor_names)):
             var n = types[d].ctor_names[c]
@@ -386,7 +456,7 @@ def _check_constructors(
             while k.exprs.kind[Int(cur)] == E_PI:
                 var dom = k.exprs.instantiate_rev(k.exprs.ga(cur), bvs)
                 var s = ensure_type(k, dom)
-                if not (k.levels.is_always_zero(ind.result_level) or k.levels.is_geq(ind.result_level, sort_level(k, s))):
+                if not (impredicative or k.levels.is_geq(ind.result_level, sort_level(k, s))):
                     reject("universe level of constructor argument is too big for the inductive datatype")
                 var ndom = deep_whnf_field(k, dom)
                 if not is_unsafe:
@@ -427,10 +497,19 @@ def _declare_constructors(
 
 def _elimination_level(
     mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], result_level: UInt32,
-    constructors: CheckedConstructors,
+    constructors: CheckedConstructors, k_target: Bool,
 ) raises -> Tuple[UInt32, UInt32]:
     var large = k.levels.is_not_zero(result_level)
-    if not large:
+    if k.lean_438_rules:
+        if types[0].has_large_elim:
+            if types[0].is_impredicative:
+                reject("impredicative inductive types cannot eliminate into an arbitrary universe")
+            if not large:
+                var nctors = len(types[0].ctor_names)
+                if len(types) != 1 or (nctors != 0 and not (nctors == 1 and (types[0].has_eta or k_target))):
+                    reject("inductive type does not support large elimination")
+        large = types[0].has_large_elim
+    elif not large:
         if len(types) == 1:
             var nctors = len(types[0].ctor_names)
             if nctors == 0:
@@ -468,7 +547,7 @@ def _elimination_level(
     return (elim_level, elim_param)
 
 
-def _is_k_target(k: Kernel, types: List[IndSpec], nparams: Int, result_level: UInt32) -> Bool:
+def _is_k_target(k: Kernel, types: List[IndSpec], nparams: Int, result_level: UInt32) raises -> Bool:
     var k_target = False
     if len(types) == 1 and k.levels.is_always_zero(result_level) and len(types[0].ctor_names) == 1:
         var t = types[0].ctor_types[0]
@@ -479,6 +558,13 @@ def _is_k_target(k: Kernel, types: List[IndSpec], nparams: Int, result_level: UI
                 k_target = False
             i += 1
             t = k.exprs.gb(t)
+    if k.lean_438_rules:
+        for d in range(1, len(types)):
+            if types[d].is_k != types[0].is_k:
+                reject("mutual inductive types must agree on the K rule")
+        if types[0].is_k and not k_target:
+            reject("the K rule requires a single-constructor proposition with no fields")
+        return types[0].is_k
     return k_target
 
 
@@ -603,6 +689,9 @@ def _make_recursors(
         ci.all = ind.names.copy()
         ci.k = k_target
         ci.induct = types[d].name
+        if k.lean_438_rules and elim_param == NONE:
+            out_recs.append(ci^)
+            continue
         for c in range(len(types[d].ctor_names)):
             var bu = List[UInt32]()
             var u_args = List[UInt32]()
@@ -629,6 +718,41 @@ def _make_recursors(
             minor_idx += 1
         out_recs.append(ci^)
     return out_recs^
+
+
+def _check_derived_recursors(
+    mut k: Kernel, recs: List[ConstInfo], lvls: List[UInt32], ind: CheckedInductiveTypes,
+    constructors: CheckedConstructors, info: RecursorInfo,
+) raises:
+    for r in range(len(recs)):
+        check_name(k, recs[r].name)
+        k.env.add(recs[r].copy())
+    var ctor_offset = 0
+    for r in range(len(recs)):
+        k.reset(recs[r].lparams.copy(), recs[r].safety)
+        _ = ensure_type(k, recs[r].type)
+        var rec_levels = List[UInt32]()
+        for i in range(len(recs[r].lparams)):
+            rec_levels.append(k.levels.param(recs[r].lparams[i]))
+        var rec = k.mk_const(recs[r].name, rec_levels)
+        rec = k.exprs.mk_apps(k.exprs.mk_apps(k.exprs.mk_apps(rec, ind.params), info.motives), info.minors)
+        for c in range(len(recs[r].rule_ctor)):
+            var fields = List[UInt32]()
+            var cur = constructors.types[ctor_offset + c]
+            while k.exprs.kind[Int(cur)] == E_PI:
+                fields.append(k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), fields)))
+                cur = k.exprs.gb(cur)
+            var args = k.exprs.app_args(k.exprs.instantiate_rev(cur, fields))
+            var intro = k.exprs.mk_apps(k.exprs.mk_apps(k.mk_const(recs[r].rule_ctor[c], lvls), ind.params), fields)
+            var lhs = k.exprs.app(k.exprs.mk_app_range(rec, args, len(ind.params), len(args)), intro)
+            var expected = infer(k, lhs, True)
+            var reduct = whnf(k, lhs)
+            if not is_def_eq(k, expected, infer(k, reduct, True)):
+                reject("generated recursor rule does not preserve the type")
+        ctor_offset += len(k.env.consts[k.env.find(recs[r].induct)].ctors)
+    for r in range(len(recs)):
+        k.env.remove(recs[r].name)
+        _ = k.env.consts.pop()
 
 
 # ---------------------------------------------------------------------------
@@ -755,6 +879,11 @@ def _replace_if_nested(mut k: Kernel, mut st: NestedState, As: List[UInt32], e: 
         var spec = IndSpec(auxJ, auxJ_type)
         spec.num_params = len(As)
         spec.num_indices = -1
+        if k.lean_438_rules:
+            spec.is_impredicative = st.new_types[0].is_impredicative
+            spec.has_large_elim = st.new_types[0].has_large_elim
+            spec.is_k = k.env.consts[Ji].k
+            spec.has_projections = k.env.consts[Ji].has_projections
         var jctors = k.env.consts[Ji].ctors.copy()
         for c in range(len(jctors)):
             var ci = k.env.find(jctors[c])
@@ -915,6 +1044,14 @@ def add_inductive(
     var lvls = List[UInt32]()
     for i in range(len(lparams)):
         lvls.append(k.levels.param(lparams[i]))
+    if k.lean_438_rules:
+        var names = List[UInt32]()
+        for t in range(len(types)):
+            names.append(types[t].name)
+        var seen = U64Map()
+        for t in range(len(types)):
+            for c in range(len(types[t].ctor_types)):
+                _check_uniform_occurrences(k, types[t].ctor_types[c], names, lvls, nparams, 0, seen)
     var st = NestedState(types.copy(), lvls^)
     k.reset(lparams.copy(), UNSAFE if is_unsafe else SAFE)
     _ = _open_params(k, types[0].type, nparams, st.params)
@@ -1085,6 +1222,8 @@ def expected_quot_type(mut k: Kernel, kind: UInt8, lparams: List[UInt32]) raises
     fv.append(alpha)
     fv.append(r)
     if kind == Q_TYPE:
+        if k.lean_438_rules:
+            return k.mk_pi_fvars(fv, k.mk_sort(k.levels.max_raw(k.levels.succ(0), u)))
         return k.mk_pi_fvars(fv, k.mk_sort(u))
     var quot_r = k.exprs.app(k.exprs.app(k.mk_const(k.n_Quot, lu), alpha), r)
     var a = k.mk_local(alpha)

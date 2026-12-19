@@ -146,6 +146,8 @@ def is_non_rec_structure(k: Kernel, name: UInt32) -> Bool:
     if i < 0:
         return False
     ref ci = k.env.consts[i]
+    if k.lean_438_rules:
+        return ci.kind == C_INDUCT and ci.has_eta
     return ci.kind == C_INDUCT and not ci.is_rec and len(ci.ctors) == 1 and ci.num_indices == 0
 
 
@@ -296,6 +298,8 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
     ref ind = k.env.consts[ind_idx]
     if ind.kind != C_INDUCT or len(ind.ctors) != 1:
         reject("invalid projection: not a structure")
+    if k.lean_438_rules and not ind.has_projections:
+        reject("invalid projection: inductive type does not have projections")
     var nparams = ind.num_params
     if len(args) != nparams + ind.num_indices:
         reject("invalid projection: wrong number of arguments")
@@ -312,7 +316,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
     # As in Lean4Lean's inferProj, inspect skipped field domains only when
     # the remaining constructor type has loose bound variables.
-    var maybe_prop = not k.levels.is_not_zero(get_sort_level(k, type))
+    var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(get_sort_level(k, type))
     for i in range(idx):
         r = whnf(k, r)
         if k.exprs.kind[Int(r)] != E_PI:
@@ -532,7 +536,10 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt
     if not k.is_const_of(k.exprs.app_fn(etype), induct):
         return e
     var s = whnf(k, infer(k, etype, True))
-    if k.exprs.kind[Int(s)] != E_SORT or not k.levels.is_not_zero(sort_level(k, s)):
+    if k.exprs.kind[Int(s)] != E_SORT:
+        return e
+    var level = sort_level(k, s)
+    if (k.levels.is_always_zero(level) if k.lean_438_rules else not k.levels.is_not_zero(level)):
         return e
     return expand_eta_struct(k, etype, e)
 
@@ -541,6 +548,8 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var f = k.exprs.app_fn(e)
     var ri = const_index(k, f)
     if ri < 0 or k.env.consts[ri].kind != C_REC:
+        return NONE
+    if k.lean_438_rules and len(k.env.consts[ri].rule_ctor) == 0:
         return NONE
     var rec_args = k.exprs.app_args(e)
     var nparams = k.env.consts[ri].num_params
@@ -631,13 +640,15 @@ def reduce_recursor(mut k: Kernel, e: UInt32) raises -> UInt32:
 # ---------------------------------------------------------------------------
 
 
-def reduce_proj_core(mut k: Kernel, idx: Int, struct_e: UInt32) raises -> UInt32:
+def reduce_proj_core(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32) raises -> UInt32:
     var c = struct_e
     if k.exprs.kind[Int(c)] == E_STR:
         c = whnf(k, str_lit_to_ctor(k, c))
     var mk = k.exprs.app_fn(c)
     var ci = const_index(k, mk)
     if ci < 0 or k.env.consts[ci].kind != C_CTOR:
+        return NONE
+    if k.env.consts[ci].induct != sname:
         return NONE
     var n = k.env.consts[ci].num_params + idx
     var nargs = k.exprs.app_nargs(c)
@@ -647,13 +658,13 @@ def reduce_proj_core(mut k: Kernel, idx: Int, struct_e: UInt32) raises -> UInt32
     return NONE
 
 
-def reduce_proj(mut k: Kernel, idx: Int, struct_e: UInt32, cheap_proj: Bool) raises -> UInt32:
+def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_proj: Bool) raises -> UInt32:
     var c: UInt32
     if cheap_proj:
         c = whnf_core(k, struct_e, cheap_proj)
     else:
         c = whnf(k, struct_e)
-    return reduce_proj_core(k, idx, c)
+    return reduce_proj_core(k, sname, idx, c)
 
 
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
@@ -694,7 +705,7 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
     elif kind == E_LET:
         r = whnf_core(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), cheap_proj)
     else:
-        var m = reduce_proj(k, Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
+        var m = reduce_proj(k, k.exprs.ga(e), Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
         if m != NONE:
             r = whnf_core(k, m, cheap_proj)
         else:
@@ -976,10 +987,28 @@ def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             return False
         var body = k.exprs.app(s, k.exprs.bvar(0))
         return is_def_eq(k, t, k.exprs.lam(k.exprs.ga(stype), body))
+    if k.lean_438_rules:
+        var f = k.exprs.app_fn(s)
+        var ri = const_index(k, f)
+        if ri >= 0 and k.env.consts[ri].kind == C_REC and len(k.env.consts[ri].rule_ctor) != 0:
+            var major_idx = k.env.consts[ri].num_params + k.env.consts[ri].num_motives + k.env.consts[ri].num_minors + k.env.consts[ri].num_indices
+            var nargs = k.exprs.app_nargs(s)
+            if nargs <= major_idx and (k.env.consts[ri].k or is_non_rec_structure(k, k.env.consts[ri].induct)):
+                var stype = whnf(k, infer(k, s, True))
+                var locals = List[UInt32]()
+                for _ in range(major_idx + 1 - nargs):
+                    if k.exprs.kind[Int(stype)] != E_PI:
+                        return False
+                    var x = k.mk_local(k.exprs.ga(stype))
+                    locals.append(x)
+                    stype = whnf(k, k.exprs.instantiate1(k.exprs.gb(stype), x))
+                var reduced = inductive_reduce_rec(k, k.exprs.mk_apps(s, locals))
+                if reduced != NONE:
+                    return is_def_eq(k, t, k.mk_lam_fvars(locals, reduced))
     return False
 
 
-def try_eta_struct_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def try_eta_struct_core(mut k: Kernel, var t: UInt32, var s: UInt32) raises -> Bool:
     var f = k.exprs.app_fn(s)
     var ci = const_index(k, f)
     if ci < 0 or k.env.consts[ci].kind != C_CTOR:
@@ -987,12 +1016,22 @@ def try_eta_struct_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var nparams = k.env.consts[ci].num_params
     var nfields = k.env.consts[ci].num_fields
     var induct = k.env.consts[ci].induct
-    if k.exprs.app_nargs(s) != nparams + nfields:
+    var nargs = k.exprs.app_nargs(s)
+    if nargs > nparams + nfields or (not k.lean_438_rules and nargs != nparams + nfields):
         return False
     if not is_non_rec_structure(k, induct):
         return False
-    if not is_def_eq(k, infer(k, t, True), infer(k, s, True)):
+    var stype = infer(k, s, True)
+    if not is_def_eq(k, infer(k, t, True), stype):
         return False
+    for _ in range(nargs, nparams + nfields):
+        stype = whnf(k, stype)
+        if k.exprs.kind[Int(stype)] != E_PI:
+            return False
+        var x = k.mk_local(k.exprs.ga(stype))
+        stype = k.exprs.instantiate1(k.exprs.gb(stype), x)
+        t = k.exprs.app(t, x)
+        s = k.exprs.app(s, x)
     var args = k.exprs.app_args(s)
     for i in range(nparams, len(args)):
         if not is_def_eq(k, k.exprs.proj(induct, UInt32(i - nparams), t), args[i]):
@@ -1157,7 +1196,7 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         sn = step[2]
 
 
-def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, idx: Int) raises -> Bool:
+def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, sname: UInt32, idx: Int) raises -> Bool:
     var tn = t0
     var sn = s0
     var fuel = LAZY_DELTA_FUEL
@@ -1174,9 +1213,9 @@ def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, idx: Int) r
             return True
         tn = step[1]
         sn = step[2]
-        var tf = reduce_proj_core(k, idx, tn)
+        var tf = reduce_proj_core(k, sname, idx, tn)
         if tf != NONE:
-            var sf = reduce_proj_core(k, idx, sn)
+            var sf = reduce_proj_core(k, sname, idx, sn)
             if sf != NONE:
                 return is_def_eq_core(k, tf, sf)
         return is_def_eq_core(k, tn, sn)
@@ -1198,8 +1237,40 @@ def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return try_string_lit_expansion_core(k, s, t)
 
 
+def _is_unit_like(mut k: Kernel, var type: UInt32) raises -> Bool:
+    type = whnf(k, type)
+    while k.exprs.kind[Int(type)] == E_PI:
+        var x = k.mk_local(k.exprs.ga(type))
+        type = whnf(k, k.exprs.instantiate1(k.exprs.gb(type), x))
+    var I = k.exprs.app_fn(type)
+    var ii = const_index(k, I)
+    if ii < 0 or k.env.consts[ii].kind != C_INDUCT or not k.env.consts[ii].has_eta:
+        return False
+    var ci = k.env.find(k.env.consts[ii].ctors[0])
+    if ci < 0:
+        return False
+    var lparams = k.env.consts[ci].lparams.copy()
+    var ctype = k.instantiate_lparams(k.env.consts[ci].type, lparams, k.const_levels(I))
+    var params = k.exprs.app_args(type)
+    if len(params) != k.env.consts[ci].num_params:
+        return False
+    for i in range(len(params)):
+        if k.exprs.kind[Int(ctype)] != E_PI:
+            return False
+        ctype = k.exprs.instantiate1(k.exprs.gb(ctype), params[i])
+    while k.exprs.kind[Int(ctype)] == E_PI:
+        var domain = k.exprs.ga(ctype)
+        if not is_prop(k, domain) and not _is_unit_like(k, domain):
+            return False
+        var field = k.mk_local(domain)
+        ctype = whnf(k, k.exprs.instantiate1(k.exprs.gb(ctype), field))
+    return True
+
+
 def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var ttype = whnf(k, infer(k, t, True))
+    if k.lean_438_rules:
+        return _is_unit_like(k, ttype) and is_def_eq_core(k, ttype, infer(k, s, True))
     var I = k.exprs.app_fn(ttype)
     var ind_idx = const_index(k, I)
     if ind_idx < 0:
@@ -1260,8 +1331,8 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             k.settled(D_FVAR)
             return True
     elif tk == E_PROJ and sk == E_PROJ:
-        if k.exprs.gb(tn) == k.exprs.gb(sn):
-            if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), Int(k.exprs.gb(tn))):
+        if k.exprs.ga(tn) == k.exprs.ga(sn) and k.exprs.gb(tn) == k.exprs.gb(sn):
+            if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), k.exprs.ga(tn), Int(k.exprs.gb(tn))):
                 k.settled(D_PROJ)
                 return True
     var tnn = whnf_core(k, tn)
