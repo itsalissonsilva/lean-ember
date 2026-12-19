@@ -35,6 +35,14 @@ and interning, then which branch of `is_def_eq_core` answered each call. The cou
 per call: `retry_whnf_core` hands off to a nested call, which is counted again, so the
 branches add up to the `defeq` total.
 
+## Normalization by evaluation self-check
+
+`build/mojolean FILE.ndjson --nbe-check` also normalizes the type and value of every
+definition, theorem and opaque declaration twice, by evaluation and readback (docs/NBE.md)
+and by substitution, and fails with an internal error (exit 3) if the two differ. It
+prints how many expressions agreed and how many were over the step budget, and does not
+change verdicts.
+
 ## Continuous integration
 
 `scripts/ci.sh` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).

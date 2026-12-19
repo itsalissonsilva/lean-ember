@@ -26,6 +26,7 @@ from mojolean.store import (
 )
 from mojolean.env import Env
 from mojolean.bignat import BigNat
+from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
@@ -107,6 +108,11 @@ struct Kernel(Movable):
     var n_defeq: Int
     var n_infer: Int
     var defeq_by: Array[Int, D_COUNT]
+    # normalization by evaluation (docs/NBE.md), checked against the type checker with --nbe-check
+    var vals: ValueStore
+    var nbe_check: Bool
+    var nbe_checked: Int
+    var nbe_skipped: Int
 
     # well-known names
     var n_Nat: UInt32
@@ -186,6 +192,10 @@ struct Kernel(Movable):
         self.n_defeq = 0
         self.n_infer = 0
         self.defeq_by = Array[Int, D_COUNT](fill=0)
+        self.vals = ValueStore()
+        self.nbe_check = False
+        self.nbe_checked = 0
+        self.nbe_skipped = 0
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")

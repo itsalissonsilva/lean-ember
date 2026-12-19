@@ -2,7 +2,21 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: proposal. Nothing here is implemented yet.
+Status: in progress. Phase 1a is implemented; see [Progress](#progress).
+
+## Progress
+
+- **1a. Evaluation and readback** (`values.mojo`, `nbe.mojo`). Values, interned
+  environments, an evaluator with beta, zeta and let-bound free variables (constants and
+  projections stay neutral), and readback with de Bruijn levels. `--nbe-check` compares,
+  for the type and value of every definition, theorem and opaque declaration, the readback
+  of the evaluation with the normal form computed by substitution with the checker's own
+  `instantiate`; they must be the same expression id. It agrees on all 115,868 expressions
+  of `init` and 200,183 of `std` (one over budget). CI runs it on `init-prelude`, and
+  `tests/unit/test_nbe.mojo` covers free variables, which exports never contain at the top
+  level. Two departures from the layout below: applications are binary (`V_APP` of a
+  function and one argument) rather than a head with a slice of an argument pool, and
+  readback locals are identified by depth only.
 
 ## Why
 
@@ -173,7 +187,9 @@ machine, best of three alternating runs).
    handles and 6% more are settled by the quick check; lazy delta and application
    congruence settle 10%. This decides where values pay off first and gives the baseline
    for the go/no-go thresholds.
-1. **Values, evaluation and weak head reduction**: `ValueStore`, environments, the
+1. **Values, evaluation and weak head reduction**, split into 1a (values, evaluation,
+   readback and a differential self-check), 1b (weak head reduction) and 1c (value types and
+   the differential flag in `is_def_eq`): `ValueStore`, environments, the
    evaluator (sort, constant, literal, bound variable, free variable, lambda, Pi,
    application, let, projection), readback, `whnf_core` and delta with the existing hints,
    iota through the derived recursor rules (including `nat_lit_to_ctor`), quotients, native
