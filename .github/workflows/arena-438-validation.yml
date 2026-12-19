@@ -92,8 +92,20 @@ jobs:
           fi
           client="$(find "$dr_parent" -path '*/bin64/libinscount.so' -type f -print -quit)"
           test -x "$drrun" && test -f "$client"
-          "$drrun" -root "$dr_root" -c "$client" -- /usr/bin/true > "$OUTPUT/instrumented/probe.log" 2>&1
+          fixture=good/init-prelude.ndjson
+          suite="$RUNNER_TEMP/arena-prelude"
+          mkdir -p "$suite"
+          curl -fsSL --retry 3 --max-time 120 https://arena.lean-lang.org/lean-arena-tests.tar.gz -o "$suite/arena-tests.tar.gz"
+          tar -xzf "$suite/arena-tests.tar.gz" -C "$suite" "$fixture"
+          expected="$(python3 -c 'import json; print(json.load(open(".github/arena-438-expected.json"))["small_suite"]["good/init-prelude.ndjson"])')"
+          echo "$expected  $suite/$fixture" | sha256sum --check -
+          status=0
+          ulimit -s unlimited
+          GLIBC_TUNABLES=glibc.pthread.rseq=0 timeout 60s "$drrun" -root "$dr_root" -disable_rseq -c "$client" \
+            -- "$CHECKER_PATH/build/mojolean" "$suite/$fixture" > "$OUTPUT/instrumented/probe.log" 2>&1 || status=$?
           cat "$OUTPUT/instrumented/probe.log"
+          test "$status" -eq 0
+          grep -q '^accepted ' "$OUTPUT/instrumented/probe.log"
           grep -Eq 'Instrumentation results: [1-9][0-9]* instructions executed' "$OUTPUT/instrumented/probe.log"
           printf 'DR_ROOT=%s\nDR_RUN=%s\nDR_CLIENT=%s\n' "$dr_root" "$drrun" "$client" >> "$GITHUB_ENV"
       - name: Generate the full Lean 4.38 Mathlib export
@@ -151,8 +163,9 @@ jobs:
           if [[ -f "$OUTPUT/perf-event" ]]; then exit 0; fi
           ulimit -s unlimited
           status=0
-          /usr/bin/time -o "$OUTPUT/instrumented/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
-            timeout -k 5s 4h "$DR_RUN" -root "$DR_ROOT" -c "$DR_CLIENT" -- "$CHECKER_PATH/build/mojolean" \
+          GLIBC_TUNABLES=glibc.pthread.rseq=0 \
+            /usr/bin/time -o "$OUTPUT/instrumented/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
+            timeout -k 5s 4h "$DR_RUN" -root "$DR_ROOT" -disable_rseq -c "$DR_CLIENT" -- "$CHECKER_PATH/build/mojolean" \
             "$ARENA_PATH/_build/tests/mathlib.ndjson" > "$OUTPUT/instrumented/checker.log" 2>&1 || status=$?
           cat "$OUTPUT/instrumented/checker.log" "$OUTPUT/instrumented/time.txt"
           test "$status" -eq 0
