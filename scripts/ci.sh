@@ -11,10 +11,14 @@
 #  5. the ratchet: no wrong verdict, and no test that the baseline records as correct may
 #     stop being correct (tests/check_ratchet.py);
 #  6. the extra tests (tests/extra/), every one of which must be correct;
+#  6b. the normalization-by-evaluation self-check (--nbe-check) on init-prelude, with no
+#     expression over budget, and its unit test on free variables (tests/unit/test_nbe.mojo):
+#     evaluation and readback must give the same normal form as substitution (docs/NBE.md);
 #  7. the hash map test, the Nat primitive checks, the Arena suite, the ratchet and the extra
 #     tests again on a build with every assertion enabled (-D ASSERT=all), which also
 #     bounds-checks the unsafe_get/unsafe_set accesses of the hot paths; the same build
-#     compiles the work counters in (-D STATS), and --stats must print non-zero counts.
+#     compiles the work counters in (-D STATS), and --stats must print non-zero counts; the
+#     NbE self-check runs on it too.
 # Any step that fails, or cannot run, fails the script.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -111,6 +115,12 @@ extra_tests() {
 echo "== extra tests"
 extra_tests build/mojolean build/arena-extra.json
 
+echo "== normalization by evaluation self-check"
+nbe=$(build/mojolean "$PIN/suite/good/init-prelude.ndjson" --nbe-check)
+tail -1 <<<"$nbe"
+grep -q "^nbe check: [1-9][0-9]* expressions agree, 0 over budget" <<<"$nbe"
+mojo run -I src tests/unit/test_nbe.mojo
+
 # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
 # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
 # range aborts. The same build compiles the work counters in (-D STATS) and checks that
@@ -120,6 +130,8 @@ mojo build -D ASSERT=all -D STATS -I src src/main.mojo -o build/mojolean-checked
 stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
 grep -q "^stats: infer [1-9]" <<<"$stats"
 grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
+nbe=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --nbe-check)
+grep -q "^nbe check: [1-9][0-9]* expressions agree, 0 over budget" <<<"$nbe"
 mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
 python3 tests/unit/test_nat_releases.py build/mojolean-checked
