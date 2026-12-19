@@ -12,31 +12,50 @@ env:
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
 
 jobs:
-  nat-reference:
-    if: ${{ false }}
+  init-regression:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: cachix/install-nix-action@v31
-      - name: Generate the verified Lean 4.38 Init reference
+      - name: Build the checker and test the Lean Init declaration from Mathlib
         run: |
+          bash scripts/setup.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/mojolean/tc.mojo")
+          source = path.read_text()
+          source = source.replace("pp(k, atype, 400)", "pp(k, atype, 4000)").replace("pp(k, dtype, 400)", "pp(k, dtype, 4000)")
+          path.write_text(source)
+          PY
+          bash scripts/build.sh
+          checker="$PWD/build/mojolean"
+          export TARGET=_private.Init.Data.String.Pattern.String.0.String.Slice.Pattern.ForwardSliceSearcher.buildTable.go._unary.induct_unfolding
           arena="$RUNNER_TEMP/arena"
           mkdir -p "$arena"
           git -C "$arena" init -q
           git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
           git -C "$arena" checkout --detach FETCH_HEAD
           cd "$arena"
+          output="$RUNNER_TEMP/arena-438-init"
+          mkdir -p "$output"
+          native="$RUNNER_TEMP/init-target.ndjson"
+          if nix develop --no-write-lock-file -c elan run leanprover/lean4:v4.38.0-rc1 leanexport Init -- "$TARGET" > "$native" 2> "$output/export.log"; then
+            ulimit -s unlimited
+            "$checker" "$native" 2>&1 | tee "$output/target.txt"
+          fi
           nix develop --no-write-lock-file -c python3 -u lka.py -v build-test init
           printf '%s  %s\n' 08ba5bcf28eed731b5861392c6e13b1a35f1ffef94d1f1872230b3f895636883 _build/tests/init.ndjson | sha256sum --check -
-          python3 "$GITHUB_WORKSPACE/scripts/gen_nat_reference.py" _build/tests/init.ndjson \
-            > "$RUNNER_TEMP/nat-reference.mojo"
+          ulimit -s unlimited
+          timeout 370s "$checker" _build/tests/init.ndjson 2>&1 | tee "$output/init.txt"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: arena-438-nat-reference
-          path: ${{ runner.temp }}/nat-reference.mojo
+          name: arena-438-init
+          path: ${{ runner.temp }}/arena-438-init/
   suite:
     runs-on: ubuntu-22.04
     timeout-minutes: 75
@@ -108,6 +127,18 @@ jobs:
         with:
           name: arena-438-prelude
           path: ${{ runner.temp }}/prelude.txt
+      - name: Collect early suite verdicts
+        if: steps.prelude.outcome == 'success'
+        continue-on-error: true
+        run: |
+          source_dir="$RUNNER_TEMP/checker"
+          python3 "$source_dir/tests/run_arena.py" --checker "$source_dir/build/mojolean" \
+            --tests "$RUNNER_TEMP/arena-suite" --jobs 4 --timeout 12 --json "$RUNNER_TEMP/early-verdicts.json"
+      - uses: actions/upload-artifact@v7
+        if: steps.prelude.outcome == 'success'
+        with:
+          name: arena-438-early-verdicts
+          path: ${{ runner.temp }}/early-verdicts.json
       - name: Run the pinned Arena suite
         if: steps.prelude.outcome == 'success'
         run: |
@@ -158,6 +189,7 @@ jobs:
           if-no-files-found: ignore
 
   mathlib:
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:

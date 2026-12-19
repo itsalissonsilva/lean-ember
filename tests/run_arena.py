@@ -27,7 +27,8 @@ def run_one(checker: str, path: Path, timeout: float):
         p = subprocess.run(
             ["bash", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$1"', checker, str(path)],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
         code = p.returncode
