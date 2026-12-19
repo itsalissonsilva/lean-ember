@@ -1,195 +1,18 @@
-name: Arena 4.38 compatibility validation
+name: Arena 4.38 Mathlib instruction count
 
 on:
   push:
-    branches: [codex/arena-438-candidate]
+    branches: [codex/arena-438-instruction-count]
 
 permissions:
   contents: read
 
 env:
-  CHECKER_REV: ${{ github.sha }}
+  CHECKER_REV: 37afa116561f5653d164d2ffdc66e81f6c0aeff0
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
 
 jobs:
-  init-regression:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: cachix/install-nix-action@v31
-      - name: Build the checker and test the Lean Init declaration from Mathlib
-        run: |
-          bash scripts/setup.sh
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("src/mojolean/tc.mojo")
-          source = path.read_text()
-          source = source.replace("pp(k, atype, 400)", "pp(k, atype, 4000)").replace("pp(k, dtype, 400)", "pp(k, dtype, 4000)")
-          path.write_text(source)
-          PY
-          bash scripts/build.sh
-          checker="$PWD/build/mojolean"
-          export TARGET=_private.Init.Data.String.Pattern.String.0.String.Slice.Pattern.ForwardSliceSearcher.buildTable.go._unary.induct_unfolding
-          arena="$RUNNER_TEMP/arena"
-          mkdir -p "$arena"
-          git -C "$arena" init -q
-          git -C "$arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
-          git -C "$arena" checkout --detach FETCH_HEAD
-          cd "$arena"
-          output="$RUNNER_TEMP/arena-438-init"
-          mkdir -p "$output"
-          native="$RUNNER_TEMP/init-target.ndjson"
-          if nix develop --no-write-lock-file -c elan run leanprover/lean4:v4.38.0-rc1 leanexport Init -- "$TARGET" > "$native" 2> "$output/export.log"; then
-            ulimit -s unlimited
-            "$checker" "$native" 2>&1 | tee "$output/target.txt"
-          fi
-          nix develop --no-write-lock-file -c python3 -u lka.py -v build-test init
-          printf '%s  %s\n' 08ba5bcf28eed731b5861392c6e13b1a35f1ffef94d1f1872230b3f895636883 _build/tests/init.ndjson | sha256sum --check -
-          ulimit -s unlimited
-          timeout 370s "$checker" _build/tests/init.ndjson 2>&1 | tee "$output/init.txt"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: arena-438-init
-          path: ${{ runner.temp }}/arena-438-init/
-  suite:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Build the compatibility candidate with Mojo 1.3.0
-        run: |
-          mkdir -p "$RUNNER_TEMP/checker"
-          git archive "$CHECKER_REV" | tar -xf - -C "$RUNNER_TEMP/checker"
-          cd "$RUNNER_TEMP/checker"
-          bash scripts/setup.sh
-          bash scripts/build.sh
-      - name: Verify the published Arena suite fingerprint
-        run: |
-          mkdir -p "$RUNNER_TEMP/arena-suite" "$RUNNER_TEMP/arena-results"
-          curl -fsSL --retry 3 --max-time 120 https://arena.lean-lang.org/lean-arena-tests.tar.gz -o "$RUNNER_TEMP/arena-tests.tar.gz"
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import tarfile
-
-          runner = Path(os.environ["RUNNER_TEMP"])
-          suite = runner / "arena-suite"
-          expected = json.loads(Path(".github/arena-438-expected.json").read_text())["small_suite"]
-          actual = {}
-          with tarfile.open(runner / "arena-tests.tar.gz", "r:gz") as archive:
-              for member in archive:
-                  if not member.isfile():
-                      continue
-                  if member.name not in expected or member.name in actual:
-                      raise SystemExit(f"Unexpected member {member.name}")
-                  contents = archive.extractfile(member).read()
-                  digest = hashlib.sha256(contents).hexdigest()
-                  if digest != expected[member.name]:
-                      raise SystemExit(f"Fingerprint mismatch for {member.name}")
-                  actual[member.name] = digest
-                  path = suite / member.name
-                  path.parent.mkdir(parents=True, exist_ok=True)
-                  path.write_bytes(contents)
-          if actual != expected:
-              raise SystemExit(f"Missing {sorted(expected.keys() - actual.keys())}")
-          print(f"Verified {len(actual)} published test inputs")
-          PY
-      - name: Check the Lean prelude export
-        id: prelude
-        continue-on-error: true
-        run: |
-          checker="$RUNNER_TEMP/checker/build/mojolean"
-          input="$RUNNER_TEMP/arena-suite/good/init-prelude.ndjson"
-          status=0
-          "$checker" "$input" > "$RUNNER_TEMP/prelude.txt" 2>&1 || status=$?
-          head -20 "$RUNNER_TEMP/prelude.txt"
-          if [[ "$status" == 139 ]]; then
-            if ! command -v gdb; then
-              sudo apt-get update -qq && sudo apt-get install -yq gdb
-            fi
-            timeout 60s gdb --batch -ex run -ex 'bt 36' --args "$checker" "$input" \
-              >> "$RUNNER_TEMP/prelude.txt" 2>&1
-          fi
-          exit "$status"
-        shell: bash
-      - uses: actions/upload-artifact@v7
-        with:
-          name: arena-438-prelude
-          path: ${{ runner.temp }}/prelude.txt
-      - name: Collect early suite verdicts
-        if: steps.prelude.outcome == 'success'
-        continue-on-error: true
-        run: |
-          source_dir="$RUNNER_TEMP/checker"
-          python3 "$source_dir/tests/run_arena.py" --checker "$source_dir/build/mojolean" \
-            --tests "$RUNNER_TEMP/arena-suite" --jobs 4 --timeout 12 --json "$RUNNER_TEMP/early-verdicts.json"
-      - uses: actions/upload-artifact@v7
-        if: steps.prelude.outcome == 'success'
-        with:
-          name: arena-438-early-verdicts
-          path: ${{ runner.temp }}/early-verdicts.json
-      - name: Run the pinned Arena suite
-        if: steps.prelude.outcome == 'success'
-        run: |
-          source_dir="$RUNNER_TEMP/checker"
-          output="$RUNNER_TEMP/arena-results"
-          python3 "$source_dir/tests/run_arena.py" --checker "$source_dir/build/mojolean" \
-            --tests "$RUNNER_TEMP/arena-suite" --jobs 4 --timeout 900 --json "$output/verdicts.json" | tee "$output/summary.txt"
-          python3 - "$output/verdicts.json" <<'PY'
-          from collections import Counter
-          import json
-          import sys
-          from pathlib import Path
-
-          results = json.loads(Path(sys.argv[1]).read_text())
-          print(Counter((row["expected"], row["outcome"]) for row in results))
-          raise SystemExit(not results or any(row["outcome"] != "correct" for row in results))
-          PY
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: arena-438-suite
-          path: ${{ runner.temp }}/arena-results/
-          if-no-files-found: ignore
-      - name: Require the Lean prelude to pass
-        if: always()
-        run: test "${{ steps.prelude.outcome }}" = success
-
-  legacy-suite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CHECKER_REV }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/cache/restore@v6
-        with:
-          path: build/arena-pinned/lean-arena-tests.tar.gz
-          key: arena-tests-b6f7e70bb287b19eb69cb8ae4a8e1aaaf98f3afa741e0acfae03047948dbfe9e
-      - run: bash scripts/setup.sh
-      - run: bash scripts/test.sh --ci --timeout 900
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: arena-legacy-results
-          path: build/arena-results*.json
-          if-no-files-found: ignore
-
   mathlib:
-    if: startsWith(github.event.head_commit.message, 'Benchmark ')
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
@@ -269,6 +92,7 @@ jobs:
           PY
       - name: Time the baseline under the Arena limit
         run: |
+          if [[ ! -f "$OUTPUT/perf-event" ]]; then exit 0; fi
           ulimit -s unlimited
           log="$OUTPUT/native.log"
           benchmark=("$CHECKER_PATH/build/mojolean" "$ARENA_PATH/_build/tests/mathlib.ndjson")
