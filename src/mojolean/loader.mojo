@@ -489,6 +489,13 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
                 ci.num_params = j.int_at(node, "numParams")
                 ci.ctors = _names(refs, j, j.get(node, "ctors"))
                 ci.all = _names(refs, j, j.get(node, "all"))
+                if j.has(node, "hasLargeElim"):
+                    reference.lean_438_rules = True
+                    ci.is_impredicative = _required_bool(j, node, "isImpredicative")
+                    ci.k = _required_bool(j, node, "isK")
+                    ci.has_projections = _required_bool(j, node, "hasProjections")
+                    ci.has_eta = _required_bool(j, node, "hasEta")
+                    ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
             elif tag == C_CTOR or tag == C_REC:
                 ci.induct = _name(refs, j, j.get(node, "induct"))
             reference.env.add(ci^)

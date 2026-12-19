@@ -417,6 +417,8 @@ def _declare_inductive_types(
         ci.is_rec = is_rec
         ci.is_reflexive = is_refl
         if k.lean_438_rules:
+            ci.is_impredicative = types[d].is_impredicative
+            ci.has_large_elim = types[d].has_large_elim
             ci.has_projections = types[d].has_projections
             ci.has_eta = types[d].has_eta
             ci.k = types[d].is_k
@@ -1124,6 +1126,15 @@ def add_inductive(
     # the nested occurrences themselves must be well-typed
     for a in range(num_nested):
         _ = infer(k, st.aux_key[a], False)
+    if k.lean_438_rules:
+        for t in range(ntypes):
+            for c in range(len(types[t].ctor_types)):
+                _ = ensure_type(k, types[t].ctor_types[c])
+        for r in range(len(final_recs)):
+            k.reset(final_recs[r].lparams.copy(), final_recs[r].safety)
+            _ = ensure_type(k, final_recs[r].type)
+            for rule in range(len(final_recs[r].rule_rhs)):
+                _ = infer(k, final_recs[r].rule_rhs[rule], False)
 
 
 def _prefix(xs: List[UInt32], n: Int) -> List[UInt32]:
