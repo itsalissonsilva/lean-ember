@@ -1,0 +1,222 @@
+name: Arena 4.38 baseline
+
+on:
+  push:
+    branches: [codex/arena-438-baseline]
+
+permissions:
+  contents: read
+
+env:
+  CHECKER_REV: 3e7132648dfd87e31c7264a38ab68db20a18a868
+  ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
+
+jobs:
+  suite:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build main with Mojo 1.3.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/checker"
+          git archive "$CHECKER_REV" | tar -xf - -C "$RUNNER_TEMP/checker"
+          cd "$RUNNER_TEMP/checker"
+          bash scripts/setup.sh
+          bash scripts/build.sh
+      - name: Verify the published Arena suite fingerprint
+        run: |
+          mkdir -p "$RUNNER_TEMP/arena-suite" "$RUNNER_TEMP/arena-results"
+          curl -fsSL --retry 3 --max-time 120 https://arena.lean-lang.org/lean-arena-tests.tar.gz -o "$RUNNER_TEMP/arena-tests.tar.gz"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import tarfile
+
+          runner = Path(os.environ["RUNNER_TEMP"])
+          suite = runner / "arena-suite"
+          expected = json.loads(Path(".github/arena-438-expected.json").read_text())["small_suite"]
+          actual = {}
+          with tarfile.open(runner / "arena-tests.tar.gz", "r:gz") as archive:
+              for member in archive:
+                  if not member.isfile():
+                      continue
+                  if member.name not in expected or member.name in actual:
+                      raise SystemExit(f"Unexpected member {member.name}")
+                  contents = archive.extractfile(member).read()
+                  digest = hashlib.sha256(contents).hexdigest()
+                  if digest != expected[member.name]:
+                      raise SystemExit(f"Fingerprint mismatch for {member.name}")
+                  actual[member.name] = digest
+                  path = suite / member.name
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  path.write_bytes(contents)
+          if actual != expected:
+              raise SystemExit(f"Missing {sorted(expected.keys() - actual.keys())}")
+          print(f"Verified {len(actual)} published test inputs")
+          PY
+      - name: Run the pinned Arena suite
+        run: |
+          source_dir="$RUNNER_TEMP/checker"
+          output="$RUNNER_TEMP/arena-results"
+          python3 "$source_dir/tests/run_arena.py" --checker "$source_dir/build/mojolean" \
+            --tests "$RUNNER_TEMP/arena-suite" --jobs 4 --timeout 900 --json "$output/verdicts.json" | tee "$output/summary.txt"
+          python3 - "$output/verdicts.json" <<'PY'
+          from collections import Counter
+          import json
+          import sys
+          from pathlib import Path
+
+          results = json.loads(Path(sys.argv[1]).read_text())
+          print(Counter((row["expected"], row["outcome"]) for row in results))
+          raise SystemExit(not results or any(row["outcome"] != "correct" for row in results))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arena-438-suite
+          path: ${{ runner.temp }}/arena-results/
+          if-no-files-found: ignore
+
+  mathlib:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the pinned sources and scratch space
+        run: |
+          available_kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
+          scratch="$RUNNER_TEMP/arena-438"
+          if (( $(available_kib /mnt) > $(available_kib "$RUNNER_TEMP") )); then
+            scratch="/mnt/arena-438-$GITHUB_RUN_ID"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$scratch"
+          fi
+          mkdir -p "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/mathlib-results"
+          if (( $(available_kib "$scratch") < 32 * 1024 * 1024 )); then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          git -C "$scratch/arena" init -q
+          git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
+          git -C "$scratch/arena" checkout --detach FETCH_HEAD
+          test "$(git -C "$scratch/arena" rev-parse HEAD)" = "$ARENA_REV"
+          git archive "$CHECKER_REV" | tar -xf - -C "$scratch/checker"
+          printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
+            "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/mathlib-results" >> "$GITHUB_ENV"
+          df -h "$scratch" "$RUNNER_TEMP"
+      - uses: cachix/install-nix-action@v31
+      - name: Build the checker and probe hardware counters
+        run: |
+          cd "$ARENA_PATH"
+          nix develop --no-write-lock-file -c bash -euo pipefail -c '
+            cd "$CHECKER_PATH"
+            python3 -m venv .venv
+            .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
+            .venv/bin/mojo --version | tee "$OUTPUT/summary.txt"
+            mkdir -p build
+            PATH=/usr/bin:$PATH .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
+            ./build/mojolean --help
+            command -v perf > "$OUTPUT/perf-path"
+          '
+          sudo sysctl -w kernel.perf_event_paranoid=-1 > "$OUTPUT/perf-probe.log" 2>&1 || true
+          perf="$(cat "$OUTPUT/perf-path")"
+          for event in instructions instructions:u; do
+            if "$perf" stat -x, -e "$event" -- /usr/bin/true > "$OUTPUT/probe.csv" 2>&1 &&
+               awk -F, '$1 ~ /^[0-9]+$/ && $1 > 0 && $3 ~ /^instructions/ { ok=1 } END { exit !ok }' "$OUTPUT/probe.csv"; then
+              cat "$OUTPUT/probe.csv" >> "$OUTPUT/perf-probe.log"
+              printf '%s\n' "$event" > "$OUTPUT/perf-event"
+              break
+            fi
+            cat "$OUTPUT/probe.csv" >> "$OUTPUT/perf-probe.log"
+          done
+          cat "$OUTPUT/perf-probe.log"
+          lscpu | awk '/^Model name:/{print}' | tee -a "$OUTPUT/summary.txt"
+          head -1 /proc/meminfo | tee -a "$OUTPUT/summary.txt"
+      - name: Generate the full Lean 4.38 Mathlib export
+        run: |
+          cd "$ARENA_PATH"
+          export XDG_CACHE_HOME="$ARENA_PATH/.cache"
+          nix develop --no-write-lock-file -c python3 -u lka.py -v build-test mathlib
+      - name: Verify the full export against Arena results
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          tests = Path(os.environ["ARENA_PATH"]) / "_build/tests"
+          actual = json.loads((tests / "mathlib.stats.json").read_text())
+          expected = json.loads(Path(".github/arena-438-expected.json").read_text())["mathlib"]
+          measured = {key: actual[key] for key in expected}
+          print("Published", expected)
+          print("Generated", measured)
+          assert measured == expected and (tests / "mathlib.ndjson").stat().st_size == actual["size"]
+          output = Path(os.environ["OUTPUT"])
+          (output / "mathlib.stats.json").write_text(json.dumps(measured, indent=2))
+          PY
+      - name: Time the baseline under the Arena limit
+        run: |
+          ulimit -s unlimited
+          log="$OUTPUT/native.log"
+          benchmark=("$CHECKER_PATH/build/mojolean" "$ARENA_PATH/_build/tests/mathlib.ndjson")
+          measure=()
+          if [[ -f "$OUTPUT/perf-event" ]]; then
+            event="$(cat "$OUTPUT/perf-event")"
+            measure=("$(cat "$OUTPUT/perf-path")" stat -x, -e "$event" -o "$OUTPUT/perf.csv" --)
+            printf 'perf event %s\n' "$event" | tee -a "$OUTPUT/summary.txt"
+          else
+            echo "The runner exposes no hardware retired-instruction event." | tee -a "$OUTPUT/summary.txt"
+          fi
+          status=0
+          /usr/bin/time -o "$OUTPUT/native.time" -f 'wall_seconds=%e\npeak_rss_kib=%M\nuser_seconds=%U\nsys_seconds=%S' \
+            timeout -k 5s 4120s "${measure[@]}" "${benchmark[@]}" > "$log" 2>&1 || status=$?
+          cat "$log" "$OUTPUT/native.time" | tee -a "$OUTPUT/summary.txt"
+          if [[ -f "$OUTPUT/perf.csv" ]]; then cat "$OUTPUT/perf.csv" | tee -a "$OUTPUT/summary.txt"; fi
+          echo "Native verdict exit $status" | tee -a "$OUTPUT/summary.txt"
+          cat "$OUTPUT/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arena-438-mathlib-native
+          path: ${{ runner.temp }}/mathlib-results/
+          if-no-files-found: ignore
+      - name: Count dynamic userspace instructions if hardware counters are absent
+        run: |
+          if [[ -f "$OUTPUT/perf-event" ]]; then exit 0; fi
+          ulimit -s unlimited
+          dr_parent="$(dirname "$ARENA_PATH")/dynamorio"
+          mkdir -p "$dr_parent" "$OUTPUT/instrumented"
+          tarball="$dr_parent/dynamorio.tar.gz"
+          curl -fsSL --retry 3 --max-time 240 \
+            https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20806/DynamoRIO-Linux-11.92.20806.tar.gz \
+            -o "$tarball"
+          echo "2c716dc8273623d0b4dc1bbf343bb02af0231412d7d3e568fdd0404c8834314a  $tarball" | sha256sum --check -
+          tar -xzf "$tarball" -C "$dr_parent"
+          rm -f "$tarball"
+          drrun="$(find "$dr_parent" -path '*/bin64/drrun' -print -quit)"
+          client="$(find "$dr_parent" -path '*/bin64/libinscount.so' -print -quit)"
+          test -x "$drrun" && test -f "$client"
+          "$drrun" -c "$client" -- /usr/bin/true | tee "$OUTPUT/instrumented/probe.log"
+          grep -Eq 'Instrumentation results: [1-9][0-9]* instructions executed' "$OUTPUT/instrumented/probe.log"
+          status=0
+          /usr/bin/time -o "$OUTPUT/instrumented/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
+            timeout -k 5s 4h "$drrun" -c "$client" -- "$CHECKER_PATH/build/mojolean" \
+            "$ARENA_PATH/_build/tests/mathlib.ndjson" > "$OUTPUT/instrumented/checker.log" 2>&1 || status=$?
+          cat "$OUTPUT/instrumented/checker.log" "$OUTPUT/instrumented/time.txt"
+          test "$status" -eq 0
+          grep -Eq 'Instrumentation results: [1-9][0-9]* instructions executed' "$OUTPUT/instrumented/checker.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arena-438-mathlib-instrumented
+          path: ${{ runner.temp }}/mathlib-results/instrumented/
+          if-no-files-found: ignore
