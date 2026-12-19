@@ -32,6 +32,7 @@ def metadata(size):
 
 
 def main(checker):
+    checker = Path(checker).resolve()
     split_utf8 = metadata(BUFFER_SIZE - 1 - NAME.index(b"\xc3"))
     good = b"\n".join(GOOD)
     cases = (
@@ -66,6 +67,9 @@ def main(checker):
          .replace(b'"name":1', b'"name":10000000000'), 0, "accepted 1 declarations"),
         ("uint64 numeric name", b'{"in":1,"num":{"pre":0,"i":18446744073709551615}}\n' + b"\n".join(GOOD[1:]),
          0, "accepted 1 declarations"),
+        ("decline location", b'{"meta":{"format":{"version":"2.0.0"}}}', 2, "(line 1): DECLINE:"),
+        ("record after a declaration", good + b'\n{"ie":0,"sort":0}',
+         1, "(line 6): REJECT: duplicate expression index #0"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
@@ -74,6 +78,25 @@ def main(checker):
             result = subprocess.run([checker, path], capture_output=True, text=True, encoding="utf-8", timeout=30)
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+        path.write_bytes(good)
+        cli_cases = (
+            (["--help"], 0, "usage: mojolean"),
+            ([], 3, "expected an input NDJSON file"),
+            (["--unknown"], 3, "unknown option --unknown"),
+            ([path, path], 3, "expected one input file"),
+            ([Path(tmp) / "missing.ndjson"], 3, "missing.ndjson"),
+            (["--stats", path], 0, "accepted 1 declarations"),
+            (["--nbe-check", path], 0, "nbe check:"),
+            (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
+        )
+        (Path(tmp) / "-example.ndjson").write_bytes(good)
+        for args, code, diagnostic in cli_cases:
+            result = subprocess.run(
+                [checker, *args], cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            output = result.stdout + result.stderr
+            if result.returncode != code or diagnostic not in output:
+                raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
     print(f"Streaming input: {len(cases)} cases passed")
 
 

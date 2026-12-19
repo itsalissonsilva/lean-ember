@@ -9,6 +9,17 @@ scripts/fetch-tests.sh    # downloads the small Arena suite into tests/arena/
 scripts/test.sh          # runs the bignum differential tests and the Arena suite
 ```
 
+To run a single export, pass its path to the checker. To see the expected
+verdict alongside the result, filter the test runner by the full case name.
+
+```sh
+scripts/build.sh
+build/mojolean tests/extra/good/binder-domains.ndjson
+python3 tests/run_arena.py --tests tests/extra --filter good/binder-domains.ndjson --jobs 1 -v
+```
+
+Run `build/mojolean --help` for the command-line options and exit codes.
+
 The [Arena runner](../tests/run_arena.py) reports correct, wrong, declined, and error
 counts for each test group, then lists every test without a correct verdict. It exits
 with a nonzero status when the checker accepts a bad test.
@@ -46,10 +57,11 @@ how many agreed, were over the step budget or declined, and does not change verd
 
 ## Continuous integration
 
-`scripts/ci.sh` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
+`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
 It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, pinned Arena and extra tests. It also checks the hot paths with bounds checks
-enabled for `unsafe_get` and `unsafe_set` in the `-D ASSERT=all` build.
+primitive, pinned Arena and extra tests. Both builds run the NbE self-check on
+`init-prelude`. The `-D ASSERT=all` build also checks bounds for `unsafe_get` and
+`unsafe_set` in the hot paths.
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression
@@ -115,10 +127,4 @@ how much time it spent reading and checking declarations.
 
 ## Contributing
 
-Keep the port readable alongside Lean4Lean by following its function names in
-`tc.mojo` and `inductive.mojo`. Changes must preserve zero wrong verdicts in
-`scripts/test.sh` and return exit code `2` for unsupported features. For performance
-changes, record before-and-after runs on the same exports in [the results](RESULTS.md).
-
-When calling a Mojo method that mutates the store, pass field values using accessors
-such as `exprs.ga(e)`. Use `byte_length()` for the byte length of a `String`.
+See the [contribution guide](../CONTRIBUTING.md) for setup, tests, and what to include in a pull request.

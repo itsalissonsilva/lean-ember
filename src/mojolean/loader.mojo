@@ -45,10 +45,12 @@ from mojolean.primitives import (
 struct Pending(Copyable, Movable):
     var idx: Int
     var safety: UInt8
+    var line: Int
 
-    def __init__(out self, idx: Int, safety: UInt8):
+    def __init__(out self, idx: Int, safety: UInt8, line: Int):
         self.idx = idx
         self.safety = safety
+        self.line = line
 
 
 struct ExportIndices(Movable):
@@ -96,6 +98,7 @@ struct Loader(Movable):
     var nat_refs: List[NatReference]
     var decls: Int
     var line_no: Int
+    var decl_line: Int
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
 
@@ -107,6 +110,7 @@ struct Loader(Movable):
         self.nat_refs = List[NatReference]()
         self.decls = 0
         self.line_no = 0
+        self.decl_line = 0
         self.current = String("")
         self.check_ns = 0
 
@@ -404,6 +408,8 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
                 decline("unsupported export format version " + ver)
         return
     ld.decls += 1
+    ld.decl_line = ld.line_no
+    ld.current = String("")
     var t0 = perf_counter_ns()
     # Temporaries created while checking a definition-like declaration are referenced by
     # nothing once it is in the environment (all caches are per declaration), so the
@@ -600,7 +606,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
             # unsafe and partial definitions may be (mutually) recursive: add first, check later
             var idx = k.env.size()
             k.env.add(ci^)
-            ld.pending.append(Pending(idx, safety))
+            ld.pending.append(Pending(idx, safety, ld.line_no))
         return
     v = j.get(root, "thm")
     if v >= 0:
@@ -762,6 +768,8 @@ def finish(mut k: Kernel, mut ld: Loader) raises:
     """Check the bodies of unsafe and partial definitions, which were added before checking."""
     for i in range(len(ld.pending)):
         var idx = ld.pending[i].idx
+        ld.line_no = ld.pending[i].line
+        ld.decl_line = ld.line_no
         ld.current = k.name_str(k.env.consts[idx].name)
         k.reset(k.env.consts[idx].lparams.copy(), ld.pending[i].safety)
         check_value(k, k.env.consts[idx].type, k.env.consts[idx].value)
