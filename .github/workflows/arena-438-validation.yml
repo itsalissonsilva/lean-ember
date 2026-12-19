@@ -1,14 +1,14 @@
-name: Arena 4.38 baseline
+name: Arena 4.38 compatibility validation
 
 on:
   push:
-    branches: [codex/arena-438-baseline]
+    branches: [codex/arena-438-candidate]
 
 permissions:
   contents: read
 
 env:
-  CHECKER_REV: 3e7132648dfd87e31c7264a38ab68db20a18a868
+  CHECKER_REV: ce284a7556ea3932c3ce85cae6d15477409add76
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
-      - name: Build main with Mojo 1.3.0
+      - name: Build the compatibility candidate with Mojo 1.3.0
         run: |
           mkdir -p "$RUNNER_TEMP/checker"
           git archive "$CHECKER_REV" | tar -xf - -C "$RUNNER_TEMP/checker"
@@ -61,6 +61,16 @@ jobs:
               raise SystemExit(f"Missing {sorted(expected.keys() - actual.keys())}")
           print(f"Verified {len(actual)} published test inputs")
           PY
+      - name: Check the Lean prelude export
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/checker/build/mojolean" "$RUNNER_TEMP/arena-suite/good/init-prelude.ndjson" \
+            2>&1 | tee "$RUNNER_TEMP/prelude.txt"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arena-438-prelude
+          path: ${{ runner.temp }}/prelude.txt
       - name: Run the pinned Arena suite
         run: |
           source_dir="$RUNNER_TEMP/checker"
@@ -82,6 +92,28 @@ jobs:
         with:
           name: arena-438-suite
           path: ${{ runner.temp }}/arena-results/
+          if-no-files-found: ignore
+
+  legacy-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CHECKER_REV }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache/restore@v6
+        with:
+          path: build/arena-pinned/lean-arena-tests.tar.gz
+          key: arena-tests-b6f7e70bb287b19eb69cb8ae4a8e1aaaf98f3afa741e0acfae03047948dbfe9e
+      - run: bash scripts/setup.sh
+      - run: bash scripts/test.sh --ci --timeout 900
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arena-legacy-results
+          path: build/arena-results*.json
           if-no-files-found: ignore
 
   mathlib:
