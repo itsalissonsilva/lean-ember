@@ -64,6 +64,9 @@ def main():
     var path = String(args[1])
     var k = Kernel()
     var ld = Loader()
+    for i in range(len(args)):
+        if String(args[i]) == "--nbe-check":
+            k.nbe_check = True
     var t0 = perf_counter_ns()
     try:
         run(k, ld, path)
@@ -92,6 +95,12 @@ def main():
         k.exprs.size(),
         "expressions",
     )
+    if k.nbe_check:
+        print(
+            "nbe check:", k.nbe_checked, "normal forms,", k.nbe_whnf_checked, "whnf results and",
+            k.nbe_type_checked, "types agree;", k.nbe_type_defeq, "more types by defeq;",
+            k.nbe_modulo_lets, "only modulo lets;", k.nbe_skipped, "over budget;", k.nbe_declined, "declined",
+        )
     for i in range(len(args)):
         if String(args[i]) == "--stats":
             comptime if not STATS:
