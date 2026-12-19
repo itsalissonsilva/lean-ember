@@ -125,7 +125,19 @@ struct Json(Movable):
                 break
             if c == 92:
                 esc = True
-                self.pos += 2
+                self.pos += 1
+                if self.pos >= self.end:
+                    raise Error("REJECT: incomplete JSON string escape")
+                var x = self.buf[self.pos]
+                self.pos += 1
+                if x == 117:
+                    self.pos = _unicode_escape(self.buf, self.pos, self.end)[1]
+                elif x != 34 and x != 47 and x != 92 and x != 98 and x != 102 and x != 110 and x != 114 and x != 116:
+                    raise Error("REJECT: invalid JSON string escape")
+            elif c < 32:
+                raise Error("REJECT: unescaped control character in JSON string")
+            elif c >= 0x80:
+                self.pos = _utf8_char_end(self.buf, self.pos, self.end)
             else:
                 self.pos += 1
         var e = self.pos
@@ -350,13 +362,9 @@ struct Json(Movable):
             elif x == 102:
                 out.append(12)
             elif x == 117:
-                var cp = _hex4(self.buf, i, e)
-                i += 4
-                if cp >= 0xD800 and cp < 0xDC00 and i + 1 < e and self.buf[i] == 92 and self.buf[i + 1] == 117:
-                    var lo = _hex4(self.buf, i + 2, e)
-                    i += 6
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
-                _utf8(out, cp)
+                var decoded = _unicode_escape(self.buf, i, e)
+                i = decoded[1]
+                _utf8(out, decoded[0])
             else:
                 out.append(x)
         return String(unsafe_from_utf8=out)
@@ -445,7 +453,7 @@ struct Json(Movable):
 
 def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
     if end - i < 4:
-        raise Error("incomplete Unicode escape in JSON string")
+        raise Error("REJECT: incomplete Unicode escape in JSON string")
     var r: UInt32 = 0
     for j in range(4):
         var c = buf[i + j]
@@ -456,7 +464,39 @@ def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
             r |= UInt32(c - 87)
         elif c >= 65 and c <= 70:
             r |= UInt32(c - 55)
+        else:
+            raise Error("REJECT: invalid hexadecimal digit in JSON string escape")
     return r
+
+
+def _unicode_escape(buf: List[UInt8], i: Int, end: Int) raises -> Tuple[UInt32, Int]:
+    var hi = _hex4(buf, i, end)
+    var next = i + 4
+    if hi < 0xD800 or hi >= 0xE000:
+        return (hi, next)
+    if hi >= 0xDC00 or next + 1 >= end or buf[next] != 92 or buf[next + 1] != 117:
+        raise Error("REJECT: unpaired Unicode surrogate in JSON string")
+    var lo = _hex4(buf, next + 2, end)
+    if lo < 0xDC00 or lo >= 0xE000:
+        raise Error("REJECT: unpaired Unicode surrogate in JSON string")
+    return (0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00), next + 6)
+
+
+def _utf8_char_end(buf: List[UInt8], i: Int, end: Int) raises -> Int:
+    var lead = buf[i]
+    if lead < 0xC2 or lead > 0xF4:
+        raise Error("REJECT: invalid UTF-8 in JSON string")
+    var size = 2 if lead < 0xE0 else (3 if lead < 0xF0 else 4)
+    if end - i < size:
+        raise Error("REJECT: incomplete UTF-8 in JSON string")
+    var second = buf[i + 1]
+    if ((lead == 0xE0 and second < 0xA0) or (lead == 0xED and second > 0x9F)
+        or (lead == 0xF0 and second < 0x90) or (lead == 0xF4 and second > 0x8F)):
+        raise Error("REJECT: invalid Unicode scalar in JSON string")
+    for j in range(i + 1, i + size):
+        if buf[j] < 0x80 or buf[j] > 0xBF:
+            raise Error("REJECT: invalid UTF-8 continuation byte in JSON string")
+    return i + size
 
 
 def _utf8(mut out: List[UInt8], cp: UInt32):
