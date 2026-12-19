@@ -15,8 +15,9 @@ Kinds and fields:
 An environment is an interned list of values: ENV_EMPTY, or a cell (head value, tail
 environment). De Bruijn index 0 is the head.
 
-Values hold expression ids, which `ExprStore.truncate` invalidates. The store is cleared at
-the start of each self-check and is never read across declarations.
+Values hold expression ids, which `ExprStore.truncate` invalidates. Under --nbe-check the store
+is cleared in `Kernel.reset`, so it is kept within a declaration and never read across
+declarations; `nbe_selfcheck` also clears it.
 """
 
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
@@ -55,6 +56,11 @@ struct ValueStore(Movable):
     var quoted: U64Scratch
     # memo of the substitution-based normal form the self-check compares against
     var ref_nf: U32Scratch
+    # weak head normal forms (nbe_whnf.mojo): whnf_core and whnf
+    var whnf_core_v: U32Scratch
+    var whnf_v: U32Scratch
+    # set while --nbe-check compares a whnf result, so the check is not reentered
+    var busy: Bool
     # work budget and recursion depth; running out raises NBE_FUEL
     var fuel: Int
     var depth: Int
@@ -74,6 +80,9 @@ struct ValueStore(Movable):
         self.memo = U64Scratch()
         self.quoted = U64Scratch()
         self.ref_nf = U32Scratch()
+        self.whnf_core_v = U32Scratch()
+        self.whnf_v = U32Scratch()
+        self.busy = False
         self.fuel = 0
         self.depth = 0
 
@@ -93,6 +102,8 @@ struct ValueStore(Movable):
         self.memo.clear()
         self.quoted.clear()
         self.ref_nf.clear()
+        self.whnf_core_v.clear()
+        self.whnf_v.clear()
         self.depth = 0
 
     def size(self) -> Int:

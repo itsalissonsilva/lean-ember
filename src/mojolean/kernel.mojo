@@ -112,7 +112,9 @@ struct Kernel(Movable):
     var vals: ValueStore
     var nbe_check: Bool
     var nbe_checked: Int
+    var nbe_whnf_checked: Int
     var nbe_skipped: Int
+    var nbe_declined: Int
 
     # well-known names
     var n_Nat: UInt32
@@ -195,7 +197,9 @@ struct Kernel(Movable):
         self.vals = ValueStore()
         self.nbe_check = False
         self.nbe_checked = 0
+        self.nbe_whnf_checked = 0
         self.nbe_skipped = 0
+        self.nbe_declined = 0
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
@@ -286,6 +290,8 @@ struct Kernel(Movable):
         self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
+        if self.nbe_check:
+            self.vals.clear()  # values hold expression ids of the previous declaration
 
     # ------------------------------------------------------------------
     # term construction helpers

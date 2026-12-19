@@ -39,8 +39,9 @@ branches add up to the `defeq` total.
 
 `build/mojolean FILE.ndjson --nbe-check` also normalizes the type and value of every
 definition, theorem and opaque declaration twice, by evaluation and readback (docs/NBE.md)
-and by substitution, and fails with an internal error (exit 3) if the two differ. It
-prints how many expressions agreed and how many were over the step budget, and does not
+and by substitution, and compares the weak head normal forms the type checker computes
+with the ones computed on values. It fails with an internal error (exit 3) if any pair
+differs, prints how many agreed, were over the step budget or declined, and does not
 change verdicts.
 
 ## Continuous integration

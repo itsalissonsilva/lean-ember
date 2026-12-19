@@ -2,7 +2,7 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: in progress. Phase 1a is implemented; see [Progress](#progress).
+Status: in progress. Phases 1a and 1b are implemented; see [Progress](#progress).
 
 ## Progress
 
@@ -17,6 +17,16 @@ Status: in progress. Phase 1a is implemented; see [Progress](#progress).
   level. Two departures from the layout below: applications are binary (`V_APP` of a
   function and one argument) rather than a head with a slice of an argument pool, and
   readback locals are identified by depth only.
+- **1b. Weak head reduction on values** (`nbe_whnf.mojo`). `nbe_whnf_core` and `nbe_whnf`
+  follow `whnf_core` and `whnf` rule for rule: iota through the derived recursor rules,
+  quotients, projections of constructor applications, delta by evaluating the unfolded body,
+  and the native Nat operations. K-like and structure-eta iota and the literal expansions
+  read the value back and call the expression-level functions, until value types exist
+  (1c). With `--nbe-check`, every result the expression-level `whnf` computes outside the
+  check's own fallbacks is compared with the readback of `nbe_whnf`: all 1,487,124 agree on
+  `init` and 2,202,811 on `std` (16 and 17 checks over budget, none declined). The shared
+  expression-level functions (fallbacks, literal expansions, Nat arithmetic, unfolding, the
+  derived recursor rules) are not tested independently by this comparison.
 
 ## Why
 
