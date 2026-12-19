@@ -68,6 +68,34 @@ jobs:
           cat "$OUTPUT/perf-probe.log"
           lscpu | awk '/^Model name:/{print}' | tee -a "$OUTPUT/summary.txt"
           head -1 /proc/meminfo | tee -a "$OUTPUT/summary.txt"
+      - name: Verify the user-space instruction counter
+        run: |
+          if [[ -f "$OUTPUT/perf-event" ]]; then exit 0; fi
+          dr_parent="$(dirname "$ARENA_PATH")/dynamorio"
+          mkdir -p "$dr_parent" "$OUTPUT/instrumented"
+          tarball="$dr_parent/dynamorio.tar.gz"
+          curl -fsSL --retry 3 --max-time 240 \
+            https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20806/DynamoRIO-Linux-11.92.20806.tar.gz \
+            -o "$tarball"
+          echo "2c716dc8273623d0b4dc1bbf343bb02af0231412d7d3e568fdd0404c8834314a  $tarball" | sha256sum --check -
+          tar -xzf "$tarball" -C "$dr_parent"
+          rm -f "$tarball"
+          library="$(find "$dr_parent" -path '*/lib64/release/libdynamorio.so' -type f -print -quit)"
+          if [[ -z "$library" ]]; then
+            find "$dr_parent" -name 'libdynamorio.so' -print
+            exit 1
+          fi
+          dr_root="${library%/lib64/release/libdynamorio.so}"
+          drrun="$dr_root/bin64/drrun"
+          if [[ ! -x "$drrun" ]]; then
+            drrun="$(find "$dr_parent" -path '*/bin64/drrun' -type f -print -quit)"
+          fi
+          client="$(find "$dr_parent" -path '*/bin64/libinscount.so' -type f -print -quit)"
+          test -x "$drrun" && test -f "$client"
+          "$drrun" -root "$dr_root" -c "$client" -- /usr/bin/true > "$OUTPUT/instrumented/probe.log" 2>&1
+          cat "$OUTPUT/instrumented/probe.log"
+          grep -Eq 'Instrumentation results: [1-9][0-9]* instructions executed' "$OUTPUT/instrumented/probe.log"
+          printf 'DR_ROOT=%s\nDR_RUN=%s\nDR_CLIENT=%s\n' "$dr_root" "$drrun" "$client" >> "$GITHUB_ENV"
       - name: Generate the full Lean 4.38 Mathlib export
         run: |
           cd "$ARENA_PATH"
@@ -122,23 +150,9 @@ jobs:
         run: |
           if [[ -f "$OUTPUT/perf-event" ]]; then exit 0; fi
           ulimit -s unlimited
-          dr_parent="$(dirname "$ARENA_PATH")/dynamorio"
-          mkdir -p "$dr_parent" "$OUTPUT/instrumented"
-          tarball="$dr_parent/dynamorio.tar.gz"
-          curl -fsSL --retry 3 --max-time 240 \
-            https://github.com/DynamoRIO/dynamorio/releases/download/cronbuild-11.92.20806/DynamoRIO-Linux-11.92.20806.tar.gz \
-            -o "$tarball"
-          echo "2c716dc8273623d0b4dc1bbf343bb02af0231412d7d3e568fdd0404c8834314a  $tarball" | sha256sum --check -
-          tar -xzf "$tarball" -C "$dr_parent"
-          rm -f "$tarball"
-          drrun="$(find "$dr_parent" -path '*/bin64/drrun' -print -quit)"
-          client="$(find "$dr_parent" -path '*/bin64/libinscount.so' -print -quit)"
-          test -x "$drrun" && test -f "$client"
-          "$drrun" -c "$client" -- /usr/bin/true | tee "$OUTPUT/instrumented/probe.log"
-          grep -Eq 'Instrumentation results: [1-9][0-9]* instructions executed' "$OUTPUT/instrumented/probe.log"
           status=0
           /usr/bin/time -o "$OUTPUT/instrumented/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
-            timeout -k 5s 4h "$drrun" -c "$client" -- "$CHECKER_PATH/build/mojolean" \
+            timeout -k 5s 4h "$DR_RUN" -root "$DR_ROOT" -c "$DR_CLIENT" -- "$CHECKER_PATH/build/mojolean" \
             "$ARENA_PATH/_build/tests/mathlib.ndjson" > "$OUTPUT/instrumented/checker.log" 2>&1 || status=$?
           cat "$OUTPUT/instrumented/checker.log" "$OUTPUT/instrumented/time.txt"
           test "$status" -eq 0
