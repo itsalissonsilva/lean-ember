@@ -63,6 +63,7 @@ def nbe_check_type(mut k: Kernel, e: UInt32, t: UInt32) raises:
     k.vals.busy = True
     k.vals.fuel = SELFCHECK_FUEL
     k.vals.depth = 0
+    k.vals.stack.clear()
     var q: UInt32
     var cmp: Int
     var defeq = False

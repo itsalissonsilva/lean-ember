@@ -24,6 +24,7 @@ from mojolean.nbe_whnf import (
     nbe_whnf,
     nbe_whnf_core,
     _spine,
+    _head,
     _const_head,
     _reduce_nat,
     _unfold,
@@ -134,8 +135,7 @@ def _proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
 
 
 def _delta_index(mut k: Kernel, v: UInt32) -> Int:
-    var args = List[UInt32]()
-    var c = _const_head(k, _spine(k, v, args))
+    var c = _const_head(k, _head(k, v))
     return -1 if c == NONE else delta_index(k, c)
 
 
@@ -148,8 +148,7 @@ def _delta(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 def _unfold_proj_app(mut k: Kernel, v: UInt32) raises -> UInt32:
     """`try_unfold_proj_app` on values."""
-    var args = List[UInt32]()
-    if k.vals.k(_spine(k, v, args)) != V_PROJ:
+    if k.vals.k(_head(k, v)) != V_PROJ:
         return NONE
     var r = nbe_whnf_core(k, v)
     return r if r != v else NONE
@@ -185,8 +184,7 @@ def _args_defeq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 
 def _levels(mut k: Kernel, v: UInt32) -> List[UInt32]:
-    var args = List[UInt32]()
-    return k.const_levels(_const_head(k, _spine(k, v, args)))
+    return k.const_levels(_const_head(k, _head(k, v)))
 
 
 def _lazy_delta_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
@@ -468,6 +466,7 @@ def nbe_check_defeq(mut k: Kernel, t: UInt32, s: UInt32, expected: Bool) raises:
     k.vals.busy = True
     k.vals.fuel = SELFCHECK_FUEL
     k.vals.depth = 0
+    k.vals.stack.clear()
     var got: Bool
     try:
         got = nbe_is_def_eq(k, t, s)
@@ -498,6 +497,7 @@ def nbe_try_defeq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     k.vals.busy = True
     k.vals.fuel = Int.MAX
     k.vals.depth = 0
+    k.vals.stack.clear()
     var r: Bool
     try:
         r = nbe_is_def_eq(k, t, s)

@@ -18,7 +18,7 @@ tc.mojo imports `nbe_check_whnf` from this module and this module imports tc.moj
 """
 
 from mojolean.store import NONE, E_FVAR, E_CONST, E_NAT, E_STR
-from mojolean.env import C_CTOR, C_REC
+from mojolean.env import C_CTOR, C_REC, C_QUOT
 from mojolean.values import V_ATOM, V_APP, V_PROJ, ENV_EMPTY
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
@@ -59,6 +59,15 @@ def _enter(mut k: Kernel) raises:
     k.vals.depth += 1
     if k.vals.fuel < 0 or k.vals.depth > MAX_DEPTH:
         raise Error(NBE_FUEL)
+
+
+@always_inline
+def _head(k: Kernel, v: UInt32) -> UInt32:
+    """The head of the application value `v`, without collecting its arguments."""
+    var h = v
+    while k.vals.k(h) == V_APP:
+        h = k.vals.ga(h)
+    return h
 
 
 def _spine(k: Kernel, v: UInt32, mut args: List[UInt32]) -> UInt32:
@@ -226,14 +235,19 @@ def nbe_whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt3
         if m != NONE:
             r = nbe_whnf_core(k, m, cheap)
     else:
-        var args = List[UInt32]()
-        var h = _spine(k, v, args)
+        # Collect the arguments only when a rule needs them.
+        var h = _head(k, v)
         var h2 = nbe_whnf_core(k, h, cheap)
         if h2 != h:
+            var args = List[UInt32]()
+            _ = _spine(k, v, args)
             r = nbe_whnf_core(k, _apply_range(k, h2, args, 0, len(args)), cheap)
         else:
             var c = _const_head(k, h)
-            if c != NONE:
+            var ci = -1 if c == NONE else const_index(k, c)
+            if ci >= 0 and (k.env.consts[ci].kind == C_REC or k.env.consts[ci].kind == C_QUOT):
+                var args = List[UInt32]()
+                _ = _spine(k, v, args)
                 var red = NONE
                 if k.env.quot_init:
                     red = _quot_reduce(k, c, args)
@@ -251,11 +265,11 @@ def _reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     """`reduce_nat` on values: `Nat.succ` and the native binary operations on literals."""
     if not k.nat_validated or k.vals.k(v) != V_APP:
         return NONE
-    var args = List[UInt32]()
-    var h = _spine(k, v, args)
-    var c = _const_head(k, h)
+    var c = _const_head(k, _head(k, v))
     if c == NONE:
         return NONE
+    var args = List[UInt32]()
+    _ = _spine(k, v, args)
     if len(args) == 1 and c == k.e_nat_succ:
         var l = _nat_lit(k, args[0])
         if l == NONE:
@@ -316,14 +330,14 @@ def nbe_whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 def _unfold(mut k: Kernel, v: UInt32) raises -> UInt32:
     """`unfold_definition` on values: evaluate the head constant's body, then apply it."""
-    var args = List[UInt32]()
-    var h = _spine(k, v, args)
-    var c = _const_head(k, h)
+    var c = _const_head(k, _head(k, v))
     if c == NONE:
         return NONE
     var body = unfold_definition_core(k, c)
     if body == NONE:
         return NONE
+    var args = List[UInt32]()
+    _ = _spine(k, v, args)
     return _apply_range(k, nbe_eval(k, body, ENV_EMPTY), args, 0, len(args))
 
 
@@ -336,6 +350,7 @@ def nbe_check_whnf(mut k: Kernel, e: UInt32, t: UInt32) raises:
     k.vals.busy = True
     k.vals.fuel = SELFCHECK_FUEL
     k.vals.depth = 0
+    k.vals.stack.clear()
     var q: UInt32
     var cmp: Int
     try:

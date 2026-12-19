@@ -56,16 +56,19 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     var r: UInt32
     if kind == E_APP:
         # Evaluate the spine's head once, then apply it to each argument in order.
-        var args = List[UInt32]()
+        # The arguments go on a shared stack, innermost last, so no list is allocated per
+        # application; nested evaluations push above `base` and pop back to it.
+        var base = len(k.vals.stack)
         var f = e
         while k.exprs.kind[Int(f)] == E_APP:
-            args.append(k.exprs.gb(f))
+            k.vals.stack.append(k.exprs.gb(f))
             f = k.exprs.ga(f)
         r = nbe_eval(k, f, env)
-        var i = len(args) - 1
-        while i >= 0:
-            r = nbe_apply(k, r, nbe_eval(k, args[i], env))
+        var i = len(k.vals.stack) - 1
+        while i >= base:
+            r = nbe_apply(k, r, nbe_eval(k, k.vals.stack[i], env))
             i -= 1
+        k.vals.stack.resize(base, 0)
     elif kind == E_LAM or kind == E_PI:
         r = k.vals.clo(e, env, k.exprs.has_fvar(e))
     elif kind == E_LET:

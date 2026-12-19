@@ -71,6 +71,8 @@ struct ValueStore(Movable):
     # pairs of values found definitionally equal (nbe_defeq.mojo), as `eqv` for expressions
     var equal: U64Scratch
     # set while --nbe-check compares a whnf result or a type, so the checks are not reentered
+    # scratch stack for application arguments during evaluation
+    var stack: List[UInt32]
     var busy: Bool
     # work budget and recursion depth; running out raises NBE_FUEL
     var fuel: Int
@@ -99,6 +101,7 @@ struct ValueStore(Movable):
         self.type_v = U32Scratch()
         self.failure = U64Scratch()
         self.equal = U64Scratch()
+        self.stack = List[UInt32]()
         self.busy = False
         self.fuel = 0
         self.depth = 0
@@ -127,6 +130,7 @@ struct ValueStore(Movable):
         self.type_v.clear()
         self.failure.clear()
         self.equal.clear()
+        self.stack.clear()
         self.depth = 0
 
     def size(self) -> Int:
