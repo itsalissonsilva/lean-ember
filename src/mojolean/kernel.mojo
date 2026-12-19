@@ -7,6 +7,7 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 `Error("DECLINE: ...")` when the input uses something this checker does not support.
 """
 
+from mojolean.stats import STATS
 from mojolean.store import (
     NONE,
     NameTable,
@@ -26,6 +27,48 @@ from mojolean.store import (
 from mojolean.env import Env
 from mojolean.bignat import BigNat
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
+
+
+# The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build.
+# Counts are per call: `retry_whnf_core` forwards to a nested call, which is
+# counted again, and lazy delta's nested calls are counted too.
+comptime D_SAME: Int = 0
+comptime D_QUICK: Int = 1
+comptime D_BOOL_TRUE: Int = 2
+comptime D_QUICK_WHNF_CORE: Int = 3
+comptime D_PROOF_IRREL: Int = 4
+comptime D_LAZY_DELTA_TRUE: Int = 5
+comptime D_LAZY_DELTA_FALSE: Int = 6
+comptime D_CONST: Int = 7
+comptime D_FVAR: Int = 8
+comptime D_PROJ: Int = 9
+comptime D_RETRY_WHNF_CORE: Int = 10
+comptime D_APP: Int = 11
+comptime D_ETA: Int = 12
+comptime D_ETA_STRUCT: Int = 13
+comptime D_STRING_LIT: Int = 14
+comptime D_UNIT_LIKE: Int = 15
+comptime D_NOT_EQUAL: Int = 16
+comptime D_COUNT: Int = 17
+comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
+    "same",
+    "quick",
+    "bool_true",
+    "quick_whnf_core",
+    "proof_irrel",
+    "lazy_delta_true",
+    "lazy_delta_false",
+    "const",
+    "fvar",
+    "proj",
+    "retry_whnf_core",
+    "app",
+    "eta",
+    "eta_struct",
+    "string_lit",
+    "unit_like",
+    "not_equal",
+]
 
 
 struct Kernel(Movable):
@@ -57,11 +100,12 @@ struct Kernel(Movable):
     var eqv: U32Scratch
     var failure: U64Scratch
     var lp_map: GenMap
-    # work counters (printed with --stats)
+    # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
     var n_whnf_core: Int
     var n_defeq: Int
     var n_infer: Int
+    var defeq_by: Array[Int, D_COUNT]
 
     # well-known names
     var n_Nat: UInt32
@@ -140,6 +184,7 @@ struct Kernel(Movable):
         self.n_whnf_core = 0
         self.n_defeq = 0
         self.n_infer = 0
+        self.defeq_by = Array[Int, D_COUNT](fill=0)
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
@@ -184,6 +229,36 @@ struct Kernel(Movable):
         self.e_nat_succ = self.exprs.const(self.n_Nat_succ, 0, False)
         self.e_bool_true = self.exprs.const(self.n_Bool_true, 0, False)
         self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
+
+    # ------------------------------------------------------------------
+    # work counters: no-ops unless built with -D STATS
+    # ------------------------------------------------------------------
+
+    @always_inline
+    def count_infer(mut self):
+        comptime if STATS:
+            self.n_infer += 1
+
+    @always_inline
+    def count_whnf(mut self):
+        comptime if STATS:
+            self.n_whnf += 1
+
+    @always_inline
+    def count_whnf_core(mut self):
+        comptime if STATS:
+            self.n_whnf_core += 1
+
+    @always_inline
+    def count_defeq(mut self):
+        comptime if STATS:
+            self.n_defeq += 1
+
+    @always_inline
+    def settled(mut self, branch: Int):
+        """Count the `is_def_eq_core` branch that answered a call."""
+        comptime if STATS:
+            self.defeq_by[branch] += 1
 
     # ------------------------------------------------------------------
     # per-declaration state

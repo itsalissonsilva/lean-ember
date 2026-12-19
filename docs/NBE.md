@@ -164,11 +164,15 @@ Each phase is one PR that keeps the checker correct, with local CI, extra tests,
 a benchmark against main, following the protocol in [RESULTS.md](RESULTS.md) (same
 machine, best of three alternating runs).
 
-0. **Measure.** Counters in `is_def_eq_core` for which branch settles each call (quick,
-   quick after `whnf_core`, proof irrelevance, lazy delta true or false, constant, free
-   variable, projection, application congruence, eta, structure eta, string literal,
-   unit-like), printed with `--stats`, on `init`, `std` and the Mathlib prefix. This decides
-   where values pay off first and gives the baseline for the go/no-go thresholds.
+0. **Measure.** In a `-D STATS` build (see [DEVELOPMENT.md](DEVELOPMENT.md)), `--stats`
+   prints which branch of `is_def_eq_core` answers each call:
+   identical handles, the quick check, the `Bool.true` shortcut, the quick check after
+   `whnf_core`, proof irrelevance, lazy delta true or false, constants, free variables,
+   projections, a retry after full `whnf_core`, application congruence, eta, structure eta,
+   string literals, unit-like types, or not equal. On `init`, 80% of calls compare identical
+   handles and 6% more are settled by the quick check; lazy delta and application
+   congruence settle 10%. This decides where values pay off first and gives the baseline
+   for the go/no-go thresholds.
 1. **Values, evaluation and weak head reduction**: `ValueStore`, environments, the
    evaluator (sort, constant, literal, bound variable, free variable, lambda, Pi,
    application, let, projection), readback, `whnf_core` and delta with the existing hints,

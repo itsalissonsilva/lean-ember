@@ -32,7 +32,26 @@ from mojolean.env import (
     UNSAFE,
     PARTIAL,
 )
-from mojolean.kernel import Kernel
+from mojolean.kernel import (
+    Kernel,
+    D_SAME,
+    D_QUICK,
+    D_BOOL_TRUE,
+    D_QUICK_WHNF_CORE,
+    D_PROOF_IRREL,
+    D_LAZY_DELTA_TRUE,
+    D_LAZY_DELTA_FALSE,
+    D_CONST,
+    D_FVAR,
+    D_PROJ,
+    D_RETRY_WHNF_CORE,
+    D_APP,
+    D_ETA,
+    D_ETA_STRUCT,
+    D_STRING_LIT,
+    D_UNIT_LIKE,
+    D_NOT_EQUAL,
+)
 from mojolean.pp import pp
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
@@ -309,7 +328,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
 
 
 def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
-    k.n_infer += 1
+    k.count_infer()
     if k.exprs.lbr[Int(e)] > 0:
         reject("type checker does not support loose bound variables")
     if infer_only:
@@ -622,7 +641,7 @@ def reduce_proj(mut k: Kernel, idx: Int, struct_e: UInt32, cheap_proj: Bool) rai
 
 
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
-    k.n_whnf_core += 1
+    k.count_whnf_core()
     var kind = k.exprs.kind[Int(e)]
     if kind == E_FVAR:
         var v = k.lc_value[Int(k.exprs.ga(e))]
@@ -806,7 +825,7 @@ def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
 
 
 def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
-    k.n_whnf += 1
+    k.count_whnf()
     var kind = k.exprs.kind[Int(e)]
     if kind == E_BVAR or kind == E_SORT or kind == E_PI or kind == E_NAT or kind == E_STR:
         return e
@@ -1176,26 +1195,32 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 
 def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
-    k.n_defeq += 1
+    k.count_defeq()
     var q = quick_is_def_eq(k, t, s)
     if q != LUNDEF:
+        k.settled(D_SAME if t == s else D_QUICK)
         return q == LTRUE
     if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
         if whnf(k, t) == k.e_bool_true:
+            k.settled(D_BOOL_TRUE)
             return True
     var tn = whnf_core(k, t, True)
     var sn = whnf_core(k, s, True)
     if tn != t or sn != s:
         var q2 = quick_is_def_eq(k, tn, sn)
         if q2 != LUNDEF:
+            k.settled(D_QUICK_WHNF_CORE)
             return q2 == LTRUE
     var pi = is_def_eq_proof_irrel(k, tn, sn)
     if pi != LUNDEF:
+        k.settled(D_PROOF_IRREL)
         return pi == LTRUE
     var ld = lazy_delta_reduction(k, tn, sn)
     if ld[0] == RS_TRUE:
+        k.settled(D_LAZY_DELTA_TRUE)
         return True
     if ld[0] == RS_FALSE:
+        k.settled(D_LAZY_DELTA_FALSE)
         return False
     tn = ld[1]
     sn = ld[2]
@@ -1206,29 +1231,39 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             var lt = k.const_levels(tn)
             var ls = k.const_levels(sn)
             if levels_equiv_list(k, lt, ls):
+                k.settled(D_CONST)
                 return True
     elif tk == E_FVAR and sk == E_FVAR:
         if tn == sn:
+            k.settled(D_FVAR)
             return True
     elif tk == E_PROJ and sk == E_PROJ:
         if k.exprs.gb(tn) == k.exprs.gb(sn):
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), Int(k.exprs.gb(tn))):
+                k.settled(D_PROJ)
                 return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:
+        k.settled(D_RETRY_WHNF_CORE)
         return is_def_eq_core(k, tnn, snn)
     if is_def_eq_app(k, tn, sn):
+        k.settled(D_APP)
         return True
     if try_eta_expansion_core(k, tn, sn) or try_eta_expansion_core(k, sn, tn):
+        k.settled(D_ETA)
         return True
     if try_eta_struct_core(k, tn, sn) or try_eta_struct_core(k, sn, tn):
+        k.settled(D_ETA_STRUCT)
         return True
     var sl = try_string_lit_expansion(k, tn, sn)
     if sl != LUNDEF:
+        k.settled(D_STRING_LIT)
         return sl == LTRUE
     if is_def_eq_unit_like(k, tn, sn):
+        k.settled(D_UNIT_LIKE)
         return True
+    k.settled(D_NOT_EQUAL)
     return False
 
 

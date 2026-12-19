@@ -6,9 +6,10 @@ Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
 """
 
-from std.sys import argv, exit
+from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
+from mojolean.stats import STATS
 from mojolean.loader import Loader, process_line, finish
 from mojolean.json import Json
 
@@ -93,9 +94,17 @@ def main():
     )
     for i in range(len(args)):
         if String(args[i]) == "--stats":
+            comptime if not STATS:
+                print("--stats: counters not compiled in; rebuild with scripts/build.sh -D STATS", file=stderr)
+                continue
             print(
                 "stats: infer", k.n_infer, "whnf", k.n_whnf, "whnf_core", k.n_whnf_core,
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
                 "levels", len(k.levels.kind), "names", len(k.names.kind),
             )
+            var settled = String("stats: defeq settled by")
+            comptime for b in range(D_COUNT):
+                comptime name = DEFEQ_BRANCHES[b]
+                settled.write(" ", name, " ", k.defeq_by[b])
+            print(settled)
     exit(0)

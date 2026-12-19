@@ -13,7 +13,8 @@
 #  6. the extra tests (tests/extra/), every one of which must be correct;
 #  7. the hash map test, the Nat primitive checks, the Arena suite, the ratchet and the extra
 #     tests again on a build with every assertion enabled (-D ASSERT=all), which also
-#     bounds-checks the unsafe_get/unsafe_set accesses of the hot paths.
+#     bounds-checks the unsafe_get/unsafe_set accesses of the hot paths; the same build
+#     compiles the work counters in (-D STATS), and --stats must print non-zero counts.
 # Any step that fails, or cannot run, fails the script.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -112,9 +113,13 @@ extra_tests build/mojolean build/arena-extra.json
 
 # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
 # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
-# range aborts.
+# range aborts. The same build compiles the work counters in (-D STATS) and checks that
+# --stats prints them.
 echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked (-D ASSERT=all)"
-mojo build -D ASSERT=all -I src src/main.mojo -o build/mojolean-checked
+mojo build -D ASSERT=all -D STATS -I src src/main.mojo -o build/mojolean-checked
+stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+grep -q "^stats: infer [1-9]" <<<"$stats"
+grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
 mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
 python3 tests/unit/test_nat_primitives.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
 python3 tests/unit/test_nat_releases.py build/mojolean-checked
