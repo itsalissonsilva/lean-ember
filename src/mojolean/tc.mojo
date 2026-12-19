@@ -54,6 +54,7 @@ from mojolean.kernel import (
 )
 from mojolean.pp import pp
 from mojolean.nbe_whnf import nbe_check_whnf
+from mojolean.nbe_type import nbe_check_type
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
@@ -404,6 +405,8 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         k.infer_i.put(e, r)
     else:
         k.infer_c.put(e, r)
+    if k.nbe_check:
+        nbe_check_type(k, e, r)
     return r
 
 

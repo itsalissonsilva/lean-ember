@@ -113,6 +113,9 @@ struct Kernel(Movable):
     var nbe_check: Bool
     var nbe_checked: Int
     var nbe_whnf_checked: Int
+    var nbe_type_checked: Int
+    var nbe_type_defeq: Int
+    var nbe_modulo_lets: Int
     var nbe_skipped: Int
     var nbe_declined: Int
 
@@ -198,6 +201,9 @@ struct Kernel(Movable):
         self.nbe_check = False
         self.nbe_checked = 0
         self.nbe_whnf_checked = 0
+        self.nbe_type_checked = 0
+        self.nbe_type_defeq = 0
+        self.nbe_modulo_lets = 0
         self.nbe_skipped = 0
         self.nbe_declined = 0
         self.n_Nat = self.names.intern_dotted("Nat")
