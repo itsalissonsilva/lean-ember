@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  CHECKER_REV: fff0422415e65710c80bfee6f62d80a5a5c8a677
+  CHECKER_REV: ${{ github.sha }}
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
 
 jobs:
