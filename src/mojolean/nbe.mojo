@@ -42,6 +42,9 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     var env = env0 if k.exprs.lbr[Int(e)] > 0 else ENV_EMPTY
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
         return k.vals.atom(e, kind == E_FVAR)
+    if kind == E_LAM or kind == E_PI:
+        # Closures are hash-consed on (binder, environment) already: no memo entry needed.
+        return k.vals.clo(e, env, k.exprs.has_fvar(e))
     var key = (UInt64(e) << 32) | UInt64(env)
     var hit = k.vals.memo.get(key)
     if hit != EMPTY32:
