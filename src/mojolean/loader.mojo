@@ -6,6 +6,7 @@ the environment of the declarations before it.
 """
 
 from std.time import perf_counter_ns
+from mojolean.hashmap import IntMap
 from mojolean.store import NONE
 from mojolean.env import (
     ConstInfo,
@@ -49,10 +50,47 @@ struct Pending(Copyable, Movable):
         self.safety = safety
 
 
+struct ExportIndices(Movable):
+    """Keep ordinary contiguous exports in a flat list. Allocate by record for sparse ids."""
+
+    var dense: List[UInt32]
+    var sparse: IntMap[DType.uint64]
+
+    def __init__(out self, has_zero: Bool):
+        self.dense = List[UInt32]()
+        if has_zero:
+            self.dense.append(0)
+        self.sparse = IntMap[DType.uint64]()
+
+    def set(mut self, i: Int, v: UInt32, what: String) raises:
+        if i < 0:
+            reject("negative " + what + " index #" + String(i))
+        var n = len(self.dense)
+        if i == n and self.sparse.count == 0:
+            self.dense.append(v)
+            return
+        var key = UInt64(i)
+        if i < n or self.sparse.get(key) != NONE:
+            reject("duplicate " + what + " index #" + String(i))
+        if i == n:
+            self.dense.append(v)
+        else:
+            self.sparse.put(key, v)
+
+    def get(self, i: Int, what: String) raises -> UInt32:
+        if i >= 0:
+            if i < len(self.dense):
+                return self.dense[i]
+            var found = self.sparse.get(UInt64(i))
+            if found != NONE:
+                return found
+        raise Error("REJECT: reference to undefined " + what + " #" + String(i))
+
+
 struct Loader(Movable):
-    var name_map: List[UInt32]
-    var level_map: List[UInt32]
-    var expr_map: List[UInt32]
+    var name_map: ExportIndices
+    var level_map: ExportIndices
+    var expr_map: ExportIndices
     var pending: List[Pending]
     var nat_refs: List[NatReference]
     var decls: Int
@@ -61,11 +99,9 @@ struct Loader(Movable):
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
 
     def __init__(out self):
-        self.name_map = List[UInt32]()
-        self.name_map.append(0)
-        self.level_map = List[UInt32]()
-        self.level_map.append(0)
-        self.expr_map = List[UInt32]()
+        self.name_map = ExportIndices(True)
+        self.level_map = ExportIndices(True)
+        self.expr_map = ExportIndices(False)
         self.pending = List[Pending]()
         self.nat_refs = List[NatReference]()
         self.decls = 0
@@ -74,20 +110,14 @@ struct Loader(Movable):
         self.check_ns = 0
 
 
-def _set(mut m: List[UInt32], i: Int, v: UInt32):
-    while len(m) <= i:
-        m.append(NONE)
-    m[i] = v
-
-
-def _get(m: List[UInt32], i: Int, what: String) raises -> UInt32:
-    if i < 0 or i >= len(m) or m[i] == NONE:
-        reject("reference to undefined " + what + " #" + String(i))
-    return m[i]
+def _expr_index(i: Int, what: String, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
+    if i < 0 or i > maximum:
+        raise Error("REJECT: " + what + " index exceeds the supported range")
+    return UInt32(i)
 
 
 def _name(ld: Loader, j: Json, v: Int) raises -> UInt32:
-    return _get(ld.name_map, j.int_of(v), "name")
+    return ld.name_map.get(j.int_of(v), "name")
 
 
 def _names(ld: Loader, j: Json, arr: Int) raises -> List[UInt32]:
@@ -98,15 +128,15 @@ def _names(ld: Loader, j: Json, arr: Int) raises -> List[UInt32]:
 
 
 def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
-    return _get(ld.expr_map, j.int_at(obj, key), "expression")
+    return ld.expr_map.get(j.int_at(obj, key), "expression")
 
 
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
     """Decode an object with up to four integer members (any order; other members skipped)."""
-    var r1 = 0
-    var r2 = 0
-    var r3 = 0
-    var r4 = 0
+    var r1 = -1
+    var r2 = -1
+    var r3 = -1
+    var r4 = -1
     j.c_expect(123)
     while True:
         var key = j.c_key()
@@ -136,17 +166,24 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     var x1 = 0
     var x2 = 0
     var x3 = 0
+    var number: UInt64 = 0
     var srng = (0, 0, False)
     var lvls = List[UInt32]()
     while True:
         var key = j.c_key()
         if j.c_is(key, "ie"):
+            if which != 0:
+                reject("multiple indices in one export record")
             which = 3
             idx = j.c_int()
         elif j.c_is(key, "in"):
+            if which != 0:
+                reject("multiple indices in one export record")
             which = 1
             idx = j.c_int()
         elif j.c_is(key, "il"):
+            if which != 0:
+                reject("multiple indices in one export record")
             which = 2
             idx = j.c_int()
         elif j.c_is(key, "app"):
@@ -173,7 +210,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                         j.pos += 1
                     else:
                         while True:
-                            lvls.append(_get(ld.level_map, j.c_int(), "level"))
+                            lvls.append(ld.level_map.get(j.c_int(), "level"))
                             if not j.c_more(93):
                                 break
                 else:
@@ -220,9 +257,17 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                     break
         elif j.c_is(key, "num"):
             code = 2
-            var r = _obj_ints(j, "pre", "i", "", "")
-            x1 = r[0]
-            x2 = r[1]
+            j.c_expect(123)
+            while True:
+                var nk = j.c_key()
+                if j.c_is(nk, "pre"):
+                    x1 = j.c_int()
+                elif j.c_is(nk, "i"):
+                    number = j.c_uint()
+                else:
+                    j.c_skip()
+                if not j.c_more(125):
+                    break
         elif j.c_is(key, "succ"):
             code = 3
             x1 = j.c_int()
@@ -243,54 +288,55 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     if which == 1:
         var id: UInt32
         if code == 1:
-            id = k.names.mk_str(_get(ld.name_map, x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
+            id = k.names.mk_str(ld.name_map.get(x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
         else:
-            id = k.names.mk_num(_get(ld.name_map, x1, "name"), UInt64(x2))
-        _set(ld.name_map, idx, id)
+            id = k.names.mk_num(ld.name_map.get(x1, "name"), number)
+        ld.name_map.set(idx, id, "name")
         return True
     if which == 2:
         var id: UInt32
         if code == 3:
-            id = k.levels.succ(_get(ld.level_map, x1, "level"))
+            id = k.levels.succ(ld.level_map.get(x1, "level"))
         elif code == 4:
-            id = k.levels.max_raw(_get(ld.level_map, x1, "level"), _get(ld.level_map, x2, "level"))
+            id = k.levels.max_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
         elif code == 5:
-            id = k.levels.imax_raw(_get(ld.level_map, x1, "level"), _get(ld.level_map, x2, "level"))
+            id = k.levels.imax_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
         else:
-            id = k.levels.param(_get(ld.name_map, x1, "name"))
-        _set(ld.level_map, idx, id)
+            id = k.levels.param(ld.name_map.get(x1, "name"))
+        ld.level_map.set(idx, id, "level")
         return True
     if which != 3:
         return False
     var e: UInt32
     if code == 10:
-        e = k.exprs.bvar(UInt32(x1))
+        # ExprStore records the loose-variable bound as the index plus one.
+        e = k.exprs.bvar(_expr_index(x1, "bound variable", 0xFFFFFFFE))
     elif code == 11:
-        e = k.mk_sort(_get(ld.level_map, x1, "level"))
+        e = k.mk_sort(ld.level_map.get(x1, "level"))
     elif code == 12:
-        e = k.mk_const(_get(ld.name_map, x1, "name"), lvls)
+        e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
     elif code == 13:
-        e = k.exprs.app(_get(ld.expr_map, x1, "expression"), _get(ld.expr_map, x2, "expression"))
+        e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
     elif code == 14:
-        e = k.exprs.lam(_get(ld.expr_map, x1, "expression"), _get(ld.expr_map, x2, "expression"))
+        e = k.exprs.lam(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
     elif code == 15:
-        e = k.exprs.pi(_get(ld.expr_map, x1, "expression"), _get(ld.expr_map, x2, "expression"))
+        e = k.exprs.pi(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
     elif code == 16:
         e = k.exprs.let_(
-            _get(ld.expr_map, x1, "expression"), _get(ld.expr_map, x2, "expression"), _get(ld.expr_map, x3, "expression")
+            ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"), ld.expr_map.get(x3, "expression")
         )
     elif code == 17:
-        e = k.exprs.proj(_get(ld.name_map, x1, "name"), UInt32(x2), _get(ld.expr_map, x3, "expression"))
+        e = k.exprs.proj(ld.name_map.get(x1, "name"), _expr_index(x2, "projection field"), ld.expr_map.get(x3, "expression"))
     elif code == 18:
         e = k.mk_nat(nat_from_decimal(j.range_string(srng[0], srng[1], srng[2])))
     elif code == 19:
         e = k.mk_str(j.range_string(srng[0], srng[1], srng[2]))
     elif code == 20:
-        e = _get(ld.expr_map, x1, "expression")
+        e = ld.expr_map.get(x1, "expression")
     else:
         # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
         raise Error("DECLINE: unknown expression record (unsupported export format?)")
-    _set(ld.expr_map, idx, e)
+    ld.expr_map.set(idx, e, "expression")
     return True
 
 
@@ -300,6 +346,14 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     var root = j.parse(start, end)
     if j.kind[root] != J_OBJ:
         reject("export record is not an object")
+    var index = -1
+    var key = j.first[root]
+    while key >= 0:
+        if j._key_is(key, "in") or j._key_is(key, "il") or j._key_is(key, "ie"):
+            if index >= 0:
+                reject("multiple indices in one export record")
+            index = key
+        key = j.next[key]
     # names
     var in_ = j.get(root, "in")
     if in_ >= 0:
@@ -310,8 +364,8 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
             id = k.names.mk_str(_name(ld, j, j.get(s, "pre")), j.str_at(s, "str"))
         else:
             var nm = j.get(root, "num")
-            id = k.names.mk_num(_name(ld, j, j.get(nm, "pre")), UInt64(j.int_at(nm, "i")))
-        _set(ld.name_map, idx, id)
+            id = k.names.mk_num(_name(ld, j, j.get(nm, "pre")), j.uint_of(j.get(nm, "i")))
+        ld.name_map.set(idx, id, "name")
         return
     # levels
     var il = j.get(root, "il")
@@ -320,23 +374,25 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         var id: UInt32
         var v = j.get(root, "succ")
         if v >= 0:
-            id = k.levels.succ(_get(ld.level_map, j.int_of(v), "level"))
+            id = k.levels.succ(ld.level_map.get(j.int_of(v), "level"))
         elif j.has(root, "max") or j.has(root, "imax"):
             var is_max = j.has(root, "max")
             var arr = j.elems(j.get(root, "max" if is_max else "imax"))
-            var x = _get(ld.level_map, j.int_of(arr[0]), "level")
-            var y = _get(ld.level_map, j.int_of(arr[1]), "level")
+            if len(arr) != 2:
+                reject("expected two operands for a universe level")
+            var x = ld.level_map.get(j.int_of(arr[0]), "level")
+            var y = ld.level_map.get(j.int_of(arr[1]), "level")
             id = k.levels.max_raw(x, y) if is_max else k.levels.imax_raw(x, y)
         else:
             id = k.levels.param(_name(ld, j, j.get(root, "param")))
-        _set(ld.level_map, idx, id)
+        ld.level_map.set(idx, id, "level")
         return
     # expressions
     var ie = j.get(root, "ie")
     if ie >= 0:
         var idx = j.int_of(ie)
         var id = read_expr(k, ld, j, root)
-        _set(ld.expr_map, idx, id)
+        ld.expr_map.set(idx, id, "expression")
         return
     var meta = j.get(root, "meta")
     if meta >= 0:
@@ -425,15 +481,15 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     var v = j.get(root, "bvar")
     if v >= 0:
-        return k.exprs.bvar(UInt32(j.int_of(v)))
+        return k.exprs.bvar(_expr_index(j.int_of(v), "bound variable", 0xFFFFFFFE))
     v = j.get(root, "sort")
     if v >= 0:
-        return k.mk_sort(_get(ld.level_map, j.int_of(v), "level"))
+        return k.mk_sort(ld.level_map.get(j.int_of(v), "level"))
     v = j.get(root, "const")
     if v >= 0:
         var ls = List[UInt32]()
         for e in j.elems(j.get(v, "us")):
-            ls.append(_get(ld.level_map, j.int_of(e), "level"))
+            ls.append(ld.level_map.get(j.int_of(e), "level"))
         return k.mk_const(_name(ld, j, j.get(v, "name")), ls)
     v = j.get(root, "app")
     if v >= 0:
@@ -450,7 +506,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     v = j.get(root, "proj")
     if v >= 0:
         var sname = _name(ld, j, j.get(v, "typeName"))
-        return k.exprs.proj(sname, UInt32(j.int_at(v, "idx")), _expr(ld, j, v, "struct"))
+        return k.exprs.proj(sname, _expr_index(j.int_at(v, "idx"), "projection field"), _expr(ld, j, v, "struct"))
     v = j.get(root, "natVal")
     if v >= 0:
         if j.kind[v] != J_STR:

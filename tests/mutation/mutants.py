@@ -112,8 +112,8 @@ MUTANTS = [
     # -- universe levels --
     dict(id="level-geq-always", file="store.mojo",
          why="every universe level is >= every other",
-         old="    def is_geq(mut self, x: UInt32, y: UInt32) -> Bool:\n",
-         new="    def is_geq(mut self, x: UInt32, y: UInt32) -> Bool:\n        return True\n"),
+         old="    def is_geq(mut self, x: UInt32, y: UInt32) raises -> Bool:\n",
+         new="    def is_geq(mut self, x: UInt32, y: UInt32) raises -> Bool:\n        return True\n"),
     dict(id="level-equiv-one-way", file="store.mojo",
          why="level equivalence only needs one direction of <=",
          old="        return self.leq(x, y) and self.leq(y, x)",

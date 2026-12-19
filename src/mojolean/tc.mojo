@@ -305,6 +305,8 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         if k.exprs.kind[Int(r)] != E_PI:
             reject("invalid projection")
         r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
+    # As in Lean4Lean's inferProj, inspect skipped field domains only when
+    # the remaining constructor type has loose bound variables.
     var maybe_prop = not k.levels.is_not_zero(get_sort_level(k, type))
     for i in range(idx):
         r = whnf(k, r)
@@ -942,7 +944,7 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.kind[Int(t)] != E_APP and k.exprs.kind[Int(s)] != E_APP
 
 
-def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) -> Bool:
+def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) raises -> Bool:
     if len(a) != len(b):
         return False
     for i in range(len(a)):

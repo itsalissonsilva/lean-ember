@@ -49,6 +49,9 @@ mojo run -I src tests/unit/test_scratchmap.mojo
 echo "== expression rollback"
 mojo run -I src tests/unit/test_truncate.mojo
 
+echo "== universe comparison"
+mojo run -I src tests/unit/test_level_comparison.mojo
+
 echo "== pinned Arena suite"
 URL=$(python3 -c '
 import json, sys

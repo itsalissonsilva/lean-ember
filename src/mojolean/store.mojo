@@ -388,14 +388,14 @@ struct LevelStore(Movable):
         self.norm_cache.put(l, result)
         return result
 
-    def is_equiv(mut self, x: UInt32, y: UInt32) -> Bool:
+    def is_equiv(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if x == y:
             return True
         if self.normalize(x) == self.normalize(y):
             return True
         return self.leq(x, y) and self.leq(y, x)
 
-    def is_geq(mut self, x: UInt32, y: UInt32) -> Bool:
+    def is_geq(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if self._geq_core(self.normalize(x), self.normalize(y)):
             return True
         return self.leq(y, x)
@@ -478,14 +478,14 @@ struct LevelStore(Movable):
             params.append(n)
             offs.append(off)
 
-    def leq(mut self, x: UInt32, y: UInt32) -> Bool:
+    def leq(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if x == y or x == 0:
             return True
         var split = List[UInt32]()
         self._collect_imax_params(x, False, split)
         self._collect_imax_params(y, False, split)
         if len(split) > 16:
-            return False
+            raise Error("DECLINE: universe comparison exceeds the limit of 16 imax parameters")
         for mask in range(1 << len(split)):
             var c1 = 0
             var p1 = List[UInt32]()
@@ -508,7 +508,7 @@ struct LevelStore(Movable):
                     return False
         return True
 
-    def _geq_core(mut self, l1: UInt32, l2: UInt32) -> Bool:
+    def _geq_core(mut self, l1: UInt32, l2: UInt32) raises -> Bool:
         if l1 == l2 or l2 == 0:
             return True
         var k1 = self.kind[Int(l1)]
