@@ -509,11 +509,9 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 def _hex_digit(c: UInt8) raises -> UInt64:
     if c >= 48 and c <= 57:
         return UInt64(c - 48)
-    if c >= 65 and c <= 70:
-        return UInt64(c - 55)
     if c >= 97 and c <= 102:
         return UInt64(c - 87)
-    raise Error("REJECT: invalid hex digit in a byte array literal")
+    raise Error("REJECT: byte array literals require lowercase hexadecimal digits")
 
 
 def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
@@ -592,6 +590,8 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.mk_str(j.string_of(v))
     v = j.get(root, "byteArrayVal")
     if v >= 0 and k.lean_438_rules:
+        if j.kind[v] != J_STR:
+            reject("byteArrayVal must be a hexadecimal string")
         return _read_byte_array(k, j.string_of(v))
     v = j.get(root, "mdata")
     if v >= 0:

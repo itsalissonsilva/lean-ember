@@ -453,7 +453,7 @@ struct Json(Movable):
 
 def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
     if end - i < 4:
-        raise Error("REJECT: incomplete Unicode escape in JSON string")
+        raise Error("incomplete Unicode escape in JSON string")
     var r: UInt32 = 0
     for j in range(4):
         var c = buf[i + j]
@@ -464,6 +464,8 @@ def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
             r |= UInt32(c - 87)
         elif c >= 65 and c <= 70:
             r |= UInt32(c - 55)
+        elif c == 34:
+            raise Error("incomplete Unicode escape in JSON string")
         else:
             raise Error("REJECT: invalid hexadecimal digit in JSON string escape")
     return r
