@@ -53,6 +53,7 @@ from mojolean.kernel import (
     D_NOT_EQUAL,
 )
 from mojolean.pp import pp
+from mojolean.nbe_whnf import nbe_check_whnf
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
@@ -850,6 +851,8 @@ def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
             break
         t = u
     k.whnf_c.put(e, t)
+    if k.nbe_check:
+        nbe_check_whnf(k, e, t)
     return t
 
 

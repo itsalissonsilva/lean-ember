@@ -3,7 +3,7 @@
 `nbe_eval` evaluates an expression in an environment of values. Beta reduction applies a
 closure by extending its environment, without substituting into the body. Let-bound free
 variables evaluate to their definitions. Constants stay neutral: delta, iota and
-projection reduction come in a later phase.
+projection reduction are in nbe_whnf.mojo.
 
 `nbe_quote` reads a value back into an expression. A closure is read back by applying it
 to a local identified by its de Bruijn level, so the result is the beta normal form.
@@ -138,13 +138,13 @@ def nbe_quote(mut k: Kernel, v: UInt32, depth: UInt32) raises -> UInt32:
     return r
 
 
-def _ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
+def ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
     """The beta-zeta normal form of `e` by substitution, independently of the evaluator.
     Constants and projections stay as they are, as in `nbe_eval`."""
     var kind = k.exprs.kind[Int(e)]
     if kind == E_FVAR:
         var def_ = k.lc_value[Int(k.exprs.ga(e))]
-        return _ref_nf(k, def_) if def_ != NONE else e
+        return ref_nf(k, def_) if def_ != NONE else e
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
         return e
     var hit = k.vals.ref_nf.get(e)
@@ -156,13 +156,13 @@ def _ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
         raise Error(NBE_FUEL)
     var r: UInt32
     if kind == E_LAM or kind == E_PI:
-        var dom = _ref_nf(k, k.exprs.ga(e))
-        var body = _ref_nf(k, k.exprs.gb(e))
+        var dom = ref_nf(k, k.exprs.ga(e))
+        var body = ref_nf(k, k.exprs.gb(e))
         r = k.exprs.lam(dom, body) if kind == E_LAM else k.exprs.pi(dom, body)
     elif kind == E_LET:
-        r = _ref_nf(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)))
+        r = ref_nf(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)))
     elif kind == E_PROJ:
-        r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), _ref_nf(k, k.exprs.gc(e)))
+        r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), ref_nf(k, k.exprs.gc(e)))
     else:
         # Reduce the head against the arguments: beta, zeta and let-bound free variables.
         var args = List[UInt32]()  # innermost last
@@ -180,10 +180,10 @@ def _ref_nf(mut k: Kernel, e: UInt32) raises -> UInt32:
                 h = k.lc_value[Int(k.exprs.ga(h))]
             else:
                 break
-        r = _ref_nf(k, h)
+        r = ref_nf(k, h)
         var i = len(args) - 1
         while i >= 0:
-            r = k.exprs.app(r, _ref_nf(k, args[i]))
+            r = k.exprs.app(r, ref_nf(k, args[i]))
             i -= 1
     k.vals.depth -= 1
     k.vals.ref_nf.put(e, r)
@@ -199,7 +199,7 @@ def nbe_selfcheck(mut k: Kernel, e: UInt32) raises:
     var r: UInt32
     try:
         q = nbe_quote(k, nbe_eval(k, e, ENV_EMPTY), 0)
-        r = _ref_nf(k, e)
+        r = ref_nf(k, e)
     except err:
         if String(err) == NBE_FUEL:
             k.nbe_skipped += 1

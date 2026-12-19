@@ -96,7 +96,7 @@ def main():
         "expressions",
     )
     if k.nbe_check:
-        print("nbe check:", k.nbe_checked, "expressions agree,", k.nbe_skipped, "over budget")
+        print("nbe check:", k.nbe_checked, "normal forms and", k.nbe_whnf_checked, "whnf results agree,", k.nbe_skipped, "over budget,", k.nbe_declined, "declined")
     for i in range(len(args)):
         if String(args[i]) == "--stats":
             comptime if not STATS:
