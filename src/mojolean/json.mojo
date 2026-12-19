@@ -14,12 +14,22 @@ comptime J_STR: UInt8 = 4
 comptime J_ARR: UInt8 = 5
 comptime J_OBJ: UInt8 = 6
 comptime J_FLOAT: UInt8 = 7
+comptime J_NEG_INT: UInt8 = 8
+comptime J_INT_OVERFLOW: UInt8 = 9
+
+comptime UINT64_DECIMAL_PREFIX: UInt64 = 1844674407370955161
+comptime INT_MAX_UNSIGNED: UInt64 = 0x7FFFFFFFFFFFFFFF
+
+
+@always_inline
+def _append_overflows(value: UInt64, digit: UInt64) -> Bool:
+    return value > UINT64_DECIMAL_PREFIX or (value == UINT64_DECIMAL_PREFIX and digit > 5)
 
 
 struct Json(Movable):
     var buf: List[UInt8]
     var kind: List[UInt8]
-    var ival: List[Int64]
+    var ival: List[UInt64]
     var s_start: List[Int]  # string value byte range
     var s_end: List[Int]
     var s_esc: List[Bool]
@@ -33,7 +43,7 @@ struct Json(Movable):
     def __init__(out self, var buf: List[UInt8]):
         self.buf = buf^
         self.kind = List[UInt8]()
-        self.ival = List[Int64]()
+        self.ival = List[UInt64]()
         self.s_start = List[Int]()
         self.s_end = List[Int]()
         self.s_esc = List[Bool]()
@@ -193,20 +203,32 @@ struct Json(Movable):
         if c == 45:
             neg = True
             self.pos += 1
-        var v: Int64 = 0
+        var v: UInt64 = 0
         var is_float = False
+        var overflow = False
         while self.pos < self.end:
             var d = self.buf[self.pos]
             if d >= 48 and d <= 57:
-                v = v * 10 + Int64(d - 48)
+                var digit = UInt64(d - 48)
+                if not overflow:
+                    overflow = _append_overflows(v, digit)
+                    if not overflow:
+                        v = v * 10 + digit
                 self.pos += 1
             elif d == 46 or d == 101 or d == 69 or d == 43 or d == 45:
                 is_float = True
                 self.pos += 1
             else:
                 break
-        var n = self._new(J_FLOAT if is_float else J_INT)
-        self.ival[n] = -v if neg else v
+        var tag = J_INT
+        if is_float:
+            tag = J_FLOAT
+        elif neg:
+            tag = J_NEG_INT
+        elif overflow:
+            tag = J_INT_OVERFLOW
+        var n = self._new(tag)
+        self.ival[n] = v
         return n
 
     # -- cursor API: direct decoding without building nodes (fast path) --
@@ -235,13 +257,24 @@ struct Json(Movable):
         return True
 
     def c_int(mut self) raises -> Int:
+        var value = self.c_uint()
+        if value > INT_MAX_UNSIGNED:
+            raise Error("REJECT: export integer exceeds the signed 64-bit range")
+        return Int(value)
+
+    def c_uint(mut self) raises -> UInt64:
         self._ws()
-        var v = 0
+        var v: UInt64 = 0
         var start = self.pos
+        if self.pos < self.end and self.buf[self.pos] == 45:
+            raise Error("REJECT: expected a nonnegative integer in export")
         while self.pos < self.end:
             var d = self.buf[self.pos]
             if d >= 48 and d <= 57:
-                v = v * 10 + Int(d - 48)
+                var digit = UInt64(d - 48)
+                if _append_overflows(v, digit):
+                    raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+                v = v * 10 + digit
                 self.pos += 1
             else:
                 break
@@ -356,9 +389,19 @@ struct Json(Movable):
         return self.get(obj, key) >= 0
 
     def int_of(self, v: Int) raises -> Int:
+        var value = self.uint_of(v)
+        if value > INT_MAX_UNSIGNED:
+            raise Error("REJECT: export integer exceeds the signed 64-bit range")
+        return Int(value)
+
+    def uint_of(self, v: Int) raises -> UInt64:
+        if v >= 0 and self.kind[v] == J_NEG_INT:
+            raise Error("REJECT: expected a nonnegative integer in export")
+        if v >= 0 and self.kind[v] == J_INT_OVERFLOW:
+            raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
         if v < 0 or self.kind[v] != J_INT:
             raise Error("expected integer in export")
-        return Int(self.ival[v])
+        return self.ival[v]
 
     def int_at(self, obj: Int, key: StringSpan) raises -> Int:
         return self.int_of(self.get(obj, key))

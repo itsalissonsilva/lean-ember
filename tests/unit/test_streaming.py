@@ -48,6 +48,24 @@ def main(checker):
          3, "(line 2): expected JSON value"),
         ("truncated Unicode escape", metadata(BUFFER_SIZE) + rb'{"in":1,"str":{"pre":0,"str":"\u12"}}',
          3, "(line 2): incomplete Unicode escape in JSON string"),
+        ("duplicate name", NAME + b"\n" + NAME, 1, "duplicate name index #1"),
+        ("duplicate level", b'{"il":1,"succ":0}\n{"il":1,"succ":0}', 1, "duplicate level index #1"),
+        ("duplicate expression", b'{"ie":0,"sort":0}\n{"extra":true,"ie":0,"sort":0}',
+         1, "duplicate expression index #0"),
+        ("ambiguous index", b'{"ie":0,"ie":1,"sort":0}', 1, "multiple indices in one export record"),
+        ("reserved name zero", b'{"in":0,"str":{"pre":0,"str":"x"}}', 1, "duplicate name index #0"),
+        ("negative index", b'{"ie":-1,"sort":0}', 1, "expected a nonnegative integer"),
+        ("index overflow", b'{"ie":18446744073709551616,"sort":0}',
+         1, "export integer exceeds the unsigned 64-bit range"),
+        ("reference overflow", b'{"extra":true,"ie":0,"sort":18446744073709551616}',
+         1, "export integer exceeds the unsigned 64-bit range"),
+        ("bound variable limit", b'{"ie":0,"bvar":4294967295}', 1, "bound variable index exceeds"),
+        ("slow bound variable limit", b'{"extra":true,"ie":0,"bvar":4294967296}',
+         1, "bound variable index exceeds"),
+        ("sparse table", good.replace(b'"in":1', b'"in":10000000000')
+         .replace(b'"name":1', b'"name":10000000000'), 0, "accepted 1 declarations"),
+        ("uint64 numeric name", b'{"in":1,"num":{"pre":0,"i":18446744073709551615}}\n' + b"\n".join(GOOD[1:]),
+         0, "accepted 1 declarations"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
