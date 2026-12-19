@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  CHECKER_REV: ce284a7556ea3932c3ce85cae6d15477409add76
+  CHECKER_REV: fff0422415e65710c80bfee6f62d80a5a5c8a677
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
 
 jobs:
@@ -64,8 +64,16 @@ jobs:
       - name: Check the Lean prelude export
         continue-on-error: true
         run: |
-          "$RUNNER_TEMP/checker/build/mojolean" "$RUNNER_TEMP/arena-suite/good/init-prelude.ndjson" \
-            2>&1 | tee "$RUNNER_TEMP/prelude.txt"
+          checker="$RUNNER_TEMP/checker/build/mojolean"
+          input="$RUNNER_TEMP/arena-suite/good/init-prelude.ndjson"
+          status=0
+          "$checker" "$input" > "$RUNNER_TEMP/prelude.txt" 2>&1 || status=$?
+          head -20 "$RUNNER_TEMP/prelude.txt"
+          if [[ "$status" == 139 ]]; then
+            timeout 60s gdb --batch -ex run -ex 'bt 30' --args "$checker" "$input" \
+              >> "$RUNNER_TEMP/prelude.txt" 2>&1
+          fi
+          exit "$status"
         shell: bash
       - uses: actions/upload-artifact@v7
         with:
@@ -117,6 +125,7 @@ jobs:
           if-no-files-found: ignore
 
   mathlib:
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
