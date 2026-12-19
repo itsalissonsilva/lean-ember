@@ -86,6 +86,7 @@ def main(checker):
             ([path, path], 3, "expected one input file"),
             ([Path(tmp) / "missing.ndjson"], 3, "missing.ndjson"),
             (["--stats", path], 0, "accepted 1 declarations"),
+            (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
         )
         (Path(tmp) / "-example.ndjson").write_bytes(good)
