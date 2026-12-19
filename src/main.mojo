@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean FILE.ndjson
+    mojolean [--stats] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -56,12 +56,42 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
     finish(k, ld)
 
 
+def usage_error(message: String):
+    print("error:", message, file=stderr)
+    print("Run mojolean --help for usage.", file=stderr)
+    exit(3)
+
+
 def main():
     var args = argv()
-    if len(args) < 2:
-        print("usage: mojolean FILE.ndjson")
-        exit(3)
-    var path = String(args[1])
+    var path = String("")
+    var have_path = False
+    var options = True
+    var show_stats = False
+    for i in range(1, len(args)):
+        var arg = String(args[i])
+        if options and (arg == "--help" or arg == "-h"):
+            print("usage: mojolean [--stats] [--] FILE.ndjson")
+            print("Check declarations in a Lean 4 NDJSON export.")
+            print("  --stats  Print work counters when built with -D STATS.")
+            print("  --       Treat subsequent arguments as paths.")
+            print("Exit status 0 accepted, 1 rejected, 2 declined, 3 usage or internal error.")
+            exit(0)
+        if options and arg == "--":
+            options = False
+            continue
+        if options and arg == "--stats":
+            show_stats = True
+            continue
+        if options and arg.startswith("-"):
+            usage_error("unknown option " + arg)
+        if have_path:
+            usage_error("expected one input file, got an extra argument " + arg)
+        path = arg^
+        have_path = True
+    if not have_path or path == "":
+        usage_error("expected an input NDJSON file")
+
     var k = Kernel()
     var ld = Loader()
     var t0 = perf_counter_ns()
@@ -69,14 +99,20 @@ def main():
         run(k, ld, path)
     except e:
         var msg = String(e)
+        var status = 3
+        var label = String("error:")
         if msg.startswith("DECLINE:"):
-            print("declined:", ld.current, "-", msg)
-            exit(2)
-        if msg.startswith("REJECT:"):
-            print("rejected:", ld.current, "(line", String(ld.line_no) + "):", msg)
-            exit(1)
-        print("error:", ld.current, "(line", String(ld.line_no) + "):", msg)
-        exit(3)
+            status = 2
+            label = "declined:"
+        elif msg.startswith("REJECT:"):
+            status = 1
+            label = "rejected:"
+        if ld.line_no == 0:
+            print(label, path + ":", msg)
+        else:
+            var subject = ld.current if ld.decl_line == ld.line_no and ld.current != "" else path
+            print(label, subject, "(line", String(ld.line_no) + "):", msg)
+        exit(status)
     var ms = Float64(perf_counter_ns() - t0) / 1e6
     var check_ms = Float64(ld.check_ns) / 1e6
     print(
@@ -92,11 +128,8 @@ def main():
         k.exprs.size(),
         "expressions",
     )
-    for i in range(len(args)):
-        if String(args[i]) == "--stats":
-            comptime if not STATS:
-                print("--stats: counters not compiled in; rebuild with scripts/build.sh -D STATS", file=stderr)
-                continue
+    if show_stats:
+        comptime if STATS:
             print(
                 "stats: infer", k.n_infer, "whnf", k.n_whnf, "whnf_core", k.n_whnf_core,
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
@@ -107,4 +140,6 @@ def main():
                 comptime name = DEFEQ_BRANCHES[b]
                 settled.write(" ", name, " ", k.defeq_by[b])
             print(settled)
+        else:
+            print("--stats requested. Rebuild with scripts/build.sh -D STATS to compile the counters.", file=stderr)
     exit(0)
