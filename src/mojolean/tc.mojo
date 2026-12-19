@@ -535,11 +535,9 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt
     var etype = whnf(k, infer(k, e, True))
     if not k.is_const_of(k.exprs.app_fn(etype), induct):
         return e
-    var s = whnf(k, infer(k, etype, True))
     if k.lean_438_rules:
-        if k.exprs.kind[Int(s)] != E_SORT or k.levels.is_always_zero(sort_level(k, s)):
-            return e
         return expand_eta_struct(k, etype, e)
+    var s = whnf(k, infer(k, etype, True))
     if k.exprs.kind[Int(s)] != E_SORT or not k.levels.is_not_zero(sort_level(k, s)):
         return e
     return expand_eta_struct(k, etype, e)
@@ -550,8 +548,12 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var ri = const_index(k, f)
     if ri < 0 or k.env.consts[ri].kind != C_REC:
         return NONE
-    if k.lean_438_rules and len(k.env.consts[ri].rule_ctor) == 0:
-        return NONE
+    if k.lean_438_rules:
+        if len(k.env.consts[ri].rule_ctor) == 0:
+            return NONE
+        var induct = k.env.find(k.env.consts[ri].induct)
+        if induct < 0 or not k.env.consts[induct].has_large_elim:
+            return NONE
     var rec_args = k.exprs.app_args(e)
     var nparams = k.env.consts[ri].num_params
     var nmotives = k.env.consts[ri].num_motives
@@ -563,7 +565,9 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var major = rec_args[major_idx]
     if k.env.consts[ri].k:
         major = to_ctor_when_k(k, ri, major)
-    var m = whnf(k, major)
+    var m = major
+    if not k.lean_438_rules or not is_prop(k, infer(k, major, True)):
+        m = whnf(k, major)
     var mk = k.exprs.kind[Int(m)]
     if mk == E_NAT:
         if not k.nat_validated:
