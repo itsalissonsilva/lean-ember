@@ -189,7 +189,7 @@ jobs:
           if-no-files-found: ignore
 
   mathlib:
-    if: github.event.head_commit.message != 'Validate UTF-8 scalar values in exported strings'
+    if: startsWith(github.event.head_commit.message, 'Benchmark ')
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
