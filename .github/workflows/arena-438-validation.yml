@@ -62,6 +62,7 @@ jobs:
           print(f"Verified {len(actual)} published test inputs")
           PY
       - name: Check the Lean prelude export
+        id: prelude
         continue-on-error: true
         run: |
           checker="$RUNNER_TEMP/checker/build/mojolean"
@@ -70,7 +71,10 @@ jobs:
           "$checker" "$input" > "$RUNNER_TEMP/prelude.txt" 2>&1 || status=$?
           head -20 "$RUNNER_TEMP/prelude.txt"
           if [[ "$status" == 139 ]]; then
-            timeout 60s gdb --batch -ex run -ex 'bt 30' --args "$checker" "$input" \
+            if ! command -v gdb; then
+              sudo apt-get update -qq && sudo apt-get install -yq gdb
+            fi
+            timeout 60s gdb --batch -ex run -ex 'bt 36' --args "$checker" "$input" \
               >> "$RUNNER_TEMP/prelude.txt" 2>&1
           fi
           exit "$status"
@@ -80,6 +84,7 @@ jobs:
           name: arena-438-prelude
           path: ${{ runner.temp }}/prelude.txt
       - name: Run the pinned Arena suite
+        if: steps.prelude.outcome == 'success'
         run: |
           source_dir="$RUNNER_TEMP/checker"
           output="$RUNNER_TEMP/arena-results"
@@ -101,6 +106,9 @@ jobs:
           name: arena-438-suite
           path: ${{ runner.temp }}/arena-results/
           if-no-files-found: ignore
+      - name: Require the Lean prelude to pass
+        if: always()
+        run: test "${{ steps.prelude.outcome }}" = success
 
   legacy-suite:
     runs-on: ubuntu-latest
