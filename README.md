@@ -48,6 +48,8 @@ See the [benchmark report](docs/RESULTS.md) for CPU models, peak memory, and Are
 
 ## Development
 
+See [Contributing](CONTRIBUTING.md) for setup and how to prepare a pull request.
+
 The [development guide](docs/DEVELOPMENT.md) covers the Arena suite, CI, mutation tests,
 and how to reproduce the benchmarks. The [roadmap](docs/ROADMAP.md) tracks the work on
 correctness, CPU performance, and GPU experiments.

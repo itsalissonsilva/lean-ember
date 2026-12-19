@@ -46,7 +46,7 @@ jobs:
         run: bash scripts/setup.sh
 
       - name: Build, unit tests, Arena suite, ratchet and extra tests
-        run: bash scripts/ci.sh --timeout 900
+        run: bash scripts/test.sh --ci --timeout 900
 
       - name: Save the pinned Arena tarball
         if: always() && steps.arena-cache.outputs.cache-hit != 'true' && hashFiles('build/arena-pinned/lean-arena-tests.tar.gz') != ''
