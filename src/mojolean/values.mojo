@@ -41,6 +41,8 @@ struct ValueStore(Movable):
     var kind: List[UInt8]
     var a: List[UInt32]
     var b: List[UInt32]
+    # whether the value mentions a free variable (as `has_fvar` for expressions)
+    var open: List[Bool]
     # hash-consing, one table per kind
     var atoms: U32Scratch
     var lvls: U32Scratch
@@ -50,6 +52,7 @@ struct ValueStore(Movable):
     # environments: cell i is (env_head[i], env_tail[i]); cell 0 is the empty environment
     var env_head: List[UInt32]
     var env_tail: List[UInt32]
+    var env_open: List[Bool]
     var envs: U64Scratch
     # evaluation memo: (expression, environment) -> value
     var memo: U64Scratch
@@ -63,6 +66,10 @@ struct ValueStore(Movable):
     var whnf_v: U32Scratch
     # types of values (nbe_type.mojo)
     var type_v: U32Scratch
+    # lazy delta pairs whose arguments were already found unequal (nbe_defeq.mojo)
+    var failure: U64Scratch
+    # pairs of values found definitionally equal (nbe_defeq.mojo), as `eqv` for expressions
+    var equal: U64Scratch
     # set while --nbe-check compares a whnf result or a type, so the checks are not reentered
     var busy: Bool
     # work budget and recursion depth; running out raises NBE_FUEL
@@ -73,6 +80,7 @@ struct ValueStore(Movable):
         self.kind = List[UInt8]()
         self.a = List[UInt32]()
         self.b = List[UInt32]()
+        self.open = List[Bool]()
         self.atoms = U32Scratch()
         self.lvls = U32Scratch()
         self.apps = U64Scratch()
@@ -80,6 +88,7 @@ struct ValueStore(Movable):
         self.clos = U64Scratch()
         self.env_head = List[UInt32](length=1, fill=0)
         self.env_tail = List[UInt32](length=1, fill=0)
+        self.env_open = List[Bool](length=1, fill=False)
         self.envs = U64Scratch()
         self.memo = U64Scratch()
         self.quoted = U64Scratch()
@@ -88,6 +97,8 @@ struct ValueStore(Movable):
         self.whnf_core_v = U32Scratch()
         self.whnf_v = U32Scratch()
         self.type_v = U32Scratch()
+        self.failure = U64Scratch()
+        self.equal = U64Scratch()
         self.busy = False
         self.fuel = 0
         self.depth = 0
@@ -97,6 +108,7 @@ struct ValueStore(Movable):
         self.kind.clear()
         self.a.clear()
         self.b.clear()
+        self.open.clear()
         self.atoms.clear()
         self.lvls.clear()
         self.apps.clear()
@@ -104,6 +116,7 @@ struct ValueStore(Movable):
         self.clos.clear()
         self.env_head.resize(1, 0)
         self.env_tail.resize(1, 0)
+        self.env_open.resize(1, False)
         self.envs.clear()
         self.memo.clear()
         self.quoted.clear()
@@ -112,6 +125,8 @@ struct ValueStore(Movable):
         self.whnf_core_v.clear()
         self.whnf_v.clear()
         self.type_v.clear()
+        self.failure.clear()
+        self.equal.clear()
         self.depth = 0
 
     def size(self) -> Int:
@@ -129,18 +144,24 @@ struct ValueStore(Movable):
     def gb(self, v: UInt32) -> UInt32:
         return self.b[Int(v)]
 
-    def _new(mut self, k: UInt8, a: UInt32, b: UInt32) -> UInt32:
+    def _new(mut self, k: UInt8, a: UInt32, b: UInt32, open: Bool) -> UInt32:
         var id = UInt32(len(self.kind))
         self.kind.append(k)
         self.a.append(a)
         self.b.append(b)
+        self.open.append(open)
         return id
 
-    def atom(mut self, e: UInt32) -> UInt32:
+    @always_inline
+    def is_open(self, v: UInt32) -> Bool:
+        return self.open[Int(v)]
+
+    def atom(mut self, e: UInt32, open: Bool = False) -> UInt32:
+        """The atom for expression `e`; `open` if `e` is a free variable."""
         var hit = self.atoms.get(e)
         if hit != EMPTY32:
             return hit
-        var v = self._new(V_ATOM, e, 0)
+        var v = self._new(V_ATOM, e, 0, open)
         self.atoms.put(e, v)
         return v
 
@@ -148,7 +169,7 @@ struct ValueStore(Movable):
         var hit = self.lvls.get(l)
         if hit != EMPTY32:
             return hit
-        var v = self._new(V_LVL, l, 0)
+        var v = self._new(V_LVL, l, 0, False)
         self.lvls.put(l, v)
         return v
 
@@ -157,7 +178,7 @@ struct ValueStore(Movable):
         var hit = self.apps.get(key)
         if hit != EMPTY32:
             return hit
-        var v = self._new(V_APP, f, x)
+        var v = self._new(V_APP, f, x, self.open[Int(f)] or self.open[Int(x)])
         self.apps.put(key, v)
         return v
 
@@ -166,16 +187,17 @@ struct ValueStore(Movable):
         var hit = self.projs.get(key)
         if hit != EMPTY32:
             return hit
-        var v = self._new(V_PROJ, e, s)
+        var v = self._new(V_PROJ, e, s, self.open[Int(s)])
         self.projs.put(key, v)
         return v
 
-    def clo(mut self, e: UInt32, env: UInt32) -> UInt32:
+    def clo(mut self, e: UInt32, env: UInt32, body_open: Bool) -> UInt32:
+        """The closure of binder `e` in `env`; `body_open` if `e` mentions a free variable."""
         var key = _pair(e, env)
         var hit = self.clos.get(key)
         if hit != EMPTY32:
             return hit
-        var v = self._new(V_CLO, e, env)
+        var v = self._new(V_CLO, e, env, body_open or self.env_open[Int(env)])
         self.clos.put(key, v)
         return v
 
@@ -188,5 +210,6 @@ struct ValueStore(Movable):
         var id = UInt32(len(self.env_head))
         self.env_head.append(v)
         self.env_tail.append(env)
+        self.env_open.append(self.open[Int(v)] or self.env_open[Int(env)])
         self.envs.put(key, id)
         return id

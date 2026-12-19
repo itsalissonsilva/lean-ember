@@ -189,9 +189,9 @@ def _inductive_reduce(mut k: Kernel, head: UInt32, args: List[UInt32]) raises ->
     return _apply_range(k, r, args, major_idx + 1, len(args))
 
 
-def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32) raises -> UInt32:
-    """`reduce_proj` (not cheap) on values: the field of a constructor application."""
-    var c = nbe_whnf(k, s)
+def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32, cheap: Bool = False) raises -> UInt32:
+    """`reduce_proj` on values: the field of a constructor application."""
+    var c = nbe_whnf_core(k, s, True) if cheap else nbe_whnf(k, s)
     if k.vals.k(c) == V_ATOM and k.exprs.kind[Int(k.vals.ga(c))] == E_STR:
         c = nbe_whnf(k, nbe_eval(k, str_lit_to_ctor(k, k.vals.ga(c)), ENV_EMPTY))
     var cargs = List[UInt32]()
@@ -205,29 +205,32 @@ def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32) raises -> UInt32:
     return cargs[n] if n < len(cargs) else NONE
 
 
-def nbe_whnf_core(mut k: Kernel, v: UInt32) raises -> UInt32:
-    """`whnf_core` on values: let-bound free variables, iota, quotients and projections."""
+def nbe_whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
+    """`whnf_core` on values: let-bound free variables, iota, quotients and projections.
+    `cheap` is `cheap_proj`: a projection's structure is reduced by `whnf_core` instead of
+    `whnf`, and the result is not cached."""
     var kind = k.vals.k(v)
     if kind == V_ATOM:
         var def_ = _let_value(k, v)
-        return v if def_ == NONE else nbe_whnf_core(k, nbe_eval(k, def_, ENV_EMPTY))
+        return v if def_ == NONE else nbe_whnf_core(k, nbe_eval(k, def_, ENV_EMPTY), cheap)
     if kind != V_APP and kind != V_PROJ:
         return v
-    var hit = k.vals.whnf_core_v.get(v)
-    if hit != EMPTY32:
-        return hit
+    if not cheap:
+        var hit = k.vals.whnf_core_v.get(v)
+        if hit != EMPTY32:
+            return hit
     _enter(k)
     var r = v
     if kind == V_PROJ:
-        var m = _proj_reduce(k, k.vals.ga(v), k.vals.gb(v))
+        var m = _proj_reduce(k, k.vals.ga(v), k.vals.gb(v), cheap)
         if m != NONE:
-            r = nbe_whnf_core(k, m)
+            r = nbe_whnf_core(k, m, cheap)
     else:
         var args = List[UInt32]()
         var h = _spine(k, v, args)
-        var h2 = nbe_whnf_core(k, h)
+        var h2 = nbe_whnf_core(k, h, cheap)
         if h2 != h:
-            r = nbe_whnf_core(k, _apply_range(k, h2, args, 0, len(args)))
+            r = nbe_whnf_core(k, _apply_range(k, h2, args, 0, len(args)), cheap)
         else:
             var c = _const_head(k, h)
             if c != NONE:
@@ -237,9 +240,10 @@ def nbe_whnf_core(mut k: Kernel, v: UInt32) raises -> UInt32:
                 if red == NONE:
                     red = _inductive_reduce(k, c, args)
                 if red != NONE:
-                    r = nbe_whnf_core(k, red)
+                    r = nbe_whnf_core(k, red, cheap)
     k.vals.depth -= 1
-    k.vals.whnf_core_v.put(v, r)
+    if not cheap:
+        k.vals.whnf_core_v.put(v, r)
     return r
 
 

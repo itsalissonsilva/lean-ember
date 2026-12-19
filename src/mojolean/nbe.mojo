@@ -41,7 +41,7 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     # A closed expression does not read the environment, so it shares one memo entry.
     var env = env0 if k.exprs.lbr[Int(e)] > 0 else ENV_EMPTY
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
-        return k.vals.atom(e)
+        return k.vals.atom(e, kind == E_FVAR)
     var key = (UInt64(e) << 32) | UInt64(env)
     var hit = k.vals.memo.get(key)
     if hit != EMPTY32:
@@ -64,7 +64,7 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
             r = nbe_apply(k, r, nbe_eval(k, args[i], env))
             i -= 1
     elif kind == E_LAM or kind == E_PI:
-        r = k.vals.clo(e, env)
+        r = k.vals.clo(e, env, k.exprs.has_fvar(e))
     elif kind == E_LET:
         var v = nbe_eval(k, k.exprs.gb(e), env)
         r = nbe_eval(k, k.exprs.gc(e), k.vals.push(env, v))

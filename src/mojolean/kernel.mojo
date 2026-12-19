@@ -111,6 +111,9 @@ struct Kernel(Movable):
     # normalization by evaluation (docs/NBE.md), checked against the type checker with --nbe-check
     var vals: ValueStore
     var nbe_check: Bool
+    var nbe_mode: Bool  # --nbe: decide definitional equality on values
+    var nbe_fallbacks: Int
+    var nbe_defeq_checked: Int
     var nbe_checked: Int
     var nbe_whnf_checked: Int
     var nbe_type_checked: Int
@@ -199,6 +202,9 @@ struct Kernel(Movable):
         self.defeq_by = Array[Int, D_COUNT](fill=0)
         self.vals = ValueStore()
         self.nbe_check = False
+        self.nbe_mode = False
+        self.nbe_fallbacks = 0
+        self.nbe_defeq_checked = 0
         self.nbe_checked = 0
         self.nbe_whnf_checked = 0
         self.nbe_type_checked = 0
@@ -296,7 +302,7 @@ struct Kernel(Movable):
         self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
-        if self.nbe_check:
+        if self.nbe_check or self.nbe_mode:
             self.vals.clear()  # values hold expression ids of the previous declaration
 
     # ------------------------------------------------------------------

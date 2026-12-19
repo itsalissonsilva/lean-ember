@@ -55,6 +55,7 @@ from mojolean.kernel import (
 from mojolean.pp import pp
 from mojolean.nbe_whnf import nbe_check_whnf
 from mojolean.nbe_type import nbe_check_type
+from mojolean.nbe_defeq import nbe_check_defeq, nbe_try_defeq
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
@@ -1297,7 +1298,15 @@ def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         k.count_defeq()
         k.settled(D_SAME)
         return True
+    if k.nbe_mode:
+        var v = nbe_try_defeq(k, t, s)
+        if v != LUNDEF:
+            if v == LTRUE:
+                eqv_add(k, t, s)
+            return v == LTRUE
     var r = is_def_eq_core(k, t, s)
     if r:
         eqv_add(k, t, s)
+    if k.nbe_check:
+        nbe_check_defeq(k, t, s, r)
     return r
