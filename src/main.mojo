@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean [--stats] [--] FILE.ndjson
+    mojolean [--stats] [--nbe-check] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -68,13 +68,15 @@ def main():
     var have_path = False
     var options = True
     var show_stats = False
+    var nbe_check = False
     for i in range(1, len(args)):
         var arg = String(args[i])
         if options and (arg == "--help" or arg == "-h"):
-            print("usage: mojolean [--stats] [--] FILE.ndjson")
+            print("usage: mojolean [--stats] [--nbe-check] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
-            print("  --stats  Print work counters when built with -D STATS.")
-            print("  --       Treat subsequent arguments as paths.")
+            print("  --stats      Print work counters when built with -D STATS.")
+            print("  --nbe-check  Compare normalization by evaluation with the kernel.")
+            print("  --           Treat subsequent arguments as paths.")
             print("Exit status 0 accepted, 1 rejected, 2 declined, 3 usage or internal error.")
             exit(0)
         if options and arg == "--":
@@ -82,6 +84,9 @@ def main():
             continue
         if options and arg == "--stats":
             show_stats = True
+            continue
+        if options and arg == "--nbe-check":
+            nbe_check = True
             continue
         if options and arg.startswith("-"):
             usage_error("unknown option " + arg)
@@ -94,6 +99,7 @@ def main():
 
     var k = Kernel()
     var ld = Loader()
+    k.nbe_check = nbe_check
     var t0 = perf_counter_ns()
     try:
         run(k, ld, path)
@@ -128,6 +134,12 @@ def main():
         k.exprs.size(),
         "expressions",
     )
+    if k.nbe_check:
+        print(
+            "nbe check:", k.nbe_checked, "normal forms,", k.nbe_whnf_checked, "whnf results and",
+            k.nbe_type_checked, "types agree;", k.nbe_type_defeq, "more types by defeq;",
+            k.nbe_modulo_lets, "only modulo lets;", k.nbe_skipped, "over budget;", k.nbe_declined, "declined",
+        )
     if show_stats:
         comptime if STATS:
             print(

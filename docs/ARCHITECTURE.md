@@ -27,6 +27,11 @@ declarations before it. The first failure rejects the file.
 | `env.mojo` | `ConstInfo`, `Env` |
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
+| `values.mojo` | `ValueStore`: hash-consed semantic values and interned environments for normalization by evaluation ([NBE.md](NBE.md)) |
+| `nbe.mojo` | Evaluation, readback, and the `--nbe-check` differential self-check |
+| `nbe_whnf.mojo` | Weak head reduction on values (iota, quotients, projections, delta, native Nat), checked against `whnf` with `--nbe-check` |
+| `nbe_type.mojo` | Types of values, checked against `infer` with `--nbe-check` |
+| `stats.mojo` | `STATS`: whether the work counters are compiled in (`-D STATS`) |
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
 | `primitives.mojo` | Shape checks of the `Bool`, `Char.ofNat` and `String.ofList` primitives |
