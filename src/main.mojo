@@ -101,6 +101,6 @@ def main():
             var settled = String("stats: defeq settled by")
             comptime for b in range(D_COUNT):
                 comptime name = DEFEQ_BRANCHES[b]
-                settled += " " + name + " " + String(k.defeq_by[b])
+                settled.write(" ", name, " ", k.defeq_by[b])
             print(settled)
     exit(0)
