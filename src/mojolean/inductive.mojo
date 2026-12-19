@@ -1,9 +1,8 @@
 """Inductive declarations and the quotient package.
 
 `add_inductive` is a port of Lean4Lean's `AddInductive.run` (Lean4Lean/Inductive/Add.lean,
-Apache-2.0) for non-nested (possibly mutual) inductive types. The checker derives the
-recursors itself and only compares them with the ones in the export; nothing in the
-export's recursor data is trusted. Nested inductive types are declined.
+Apache-2.0). The checker derives recursors for mutual and nested inductive types and
+compares them with the export.
 """
 
 from mojolean.store import NONE, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
@@ -222,6 +221,44 @@ def map_ih_conclusion(
 # ---------------------------------------------------------------------------
 
 
+struct CheckedInductiveTypes(Movable):
+    var names: List[UInt32]
+    var consts: List[UInt32]
+    var params: List[UInt32]
+    var num_indices: List[Int]
+    var result_level: UInt32
+
+    def __init__(out self):
+        self.names = List[UInt32]()
+        self.consts = List[UInt32]()
+        self.params = List[UInt32]()
+        self.num_indices = List[Int]()
+        self.result_level = 0
+
+
+struct CheckedConstructors(Movable):
+    # Flattened in inductive type order, then in constructor order.
+    var types: List[UInt32]
+    var fields: List[List[UInt32]]
+
+    def __init__(out self):
+        self.types = List[UInt32]()
+        self.fields = List[List[UInt32]]()
+
+
+struct RecursorInfo(Movable):
+    var motives: List[UInt32]
+    var indices: List[List[UInt32]]
+    var majors: List[UInt32]
+    var minors: List[UInt32]
+
+    def __init__(out self):
+        self.motives = List[UInt32]()
+        self.indices = List[List[UInt32]]()
+        self.majors = List[UInt32]()
+        self.minors = List[UInt32]()
+
+
 def _add_inductive_core(
     mut k: Kernel, lparams: List[UInt32], nparams: Int, types: List[IndSpec], is_unsafe: Bool, num_nested: Int
 ) raises -> List[ConstInfo]:
@@ -234,15 +271,26 @@ def _add_inductive_core(
     var lvls = List[UInt32]()
     for i in range(len(lparams)):
         lvls.append(k.levels.param(lparams[i]))
-    var ind_names = List[UInt32]()
-    var ind_consts = List[UInt32]()
-    for t in range(len(types)):
-        ind_names.append(types[t].name)
+    var ind = _check_inductive_types(k, types, lvls, nparams)
+    _declare_inductive_types(k, types, lparams, nparams, safety, num_nested, ind)
+    var constructors = _check_constructors(k, types, nparams, is_unsafe, ind)
+    _declare_constructors(k, types, lparams, nparams, safety)
+    var elim = _elimination_level(k, types, lparams, ind.result_level, constructors)
+    var k_target = _is_k_target(k, types, nparams, ind.result_level)
+    var rec_info = _make_motives(k, types, nparams, elim[0], ind)
+    _make_minors(k, types, lvls, nparams, ind, constructors, rec_info)
+    return _make_recursors(
+        k, types, lparams, lvls, nparams, safety, elim[0], elim[1], k_target,
+        ind, constructors, rec_info,
+    )
 
-    # -- check the inductive types (checkInductiveTypes) --
-    var params = List[UInt32]()
-    var nindices = List[Int]()
-    var result_level: UInt32 = 0
+
+def _check_inductive_types(
+    mut k: Kernel, types: List[IndSpec], lvls: List[UInt32], nparams: Int
+) raises -> CheckedInductiveTypes:
+    var ind = CheckedInductiveTypes()
+    for d in range(len(types)):
+        ind.names.append(types[d].name)
     for d in range(len(types)):
         var type = types[d].type
         _ = infer(k, type, False)
@@ -255,12 +303,12 @@ def _add_inductive_core(
             if i < nparams:
                 if d == 0:
                     var p = k.mk_local(k.consume_type_annotations(dom))
-                    params.append(p)
+                    ind.params.append(p)
                     cur = whnf(k, k.exprs.instantiate1(body, p))
                 else:
-                    if not is_def_eq(k, dom, k.fvar_type(params[i])):
+                    if not is_def_eq(k, dom, k.fvar_type(ind.params[i])):
                         reject("parameters of all inductive datatypes must match")
-                    cur = whnf(k, k.exprs.instantiate1(body, params[i]))
+                    cur = whnf(k, k.exprs.instantiate1(body, ind.params[i]))
                 i += 1
             else:
                 var a = k.mk_local(k.consume_type_annotations(dom))
@@ -271,16 +319,20 @@ def _add_inductive_core(
         var s = ensure_sort(k, cur, cur)
         var lvl = sort_level(k, s)
         if d == 0:
-            result_level = lvl
-        elif not k.levels.is_equiv(lvl, result_level):
+            ind.result_level = lvl
+        elif not k.levels.is_equiv(lvl, ind.result_level):
             reject("mutually inductive types must live in the same universe")
         if types[d].num_indices >= 0 and types[d].num_indices != nidx:
             reject("exported number of indices disagrees with the derived one")
-        nindices.append(nidx)
-        ind_consts.append(k.mk_const(types[d].name, lvls))
-    var is_not_zero = k.levels.is_not_zero(result_level)
+        ind.num_indices.append(nidx)
+        ind.consts.append(k.mk_const(types[d].name, lvls))
+    return ind^
 
-    # -- declare the inductive types --
+
+def _declare_inductive_types(
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], nparams: Int,
+    safety: UInt8, num_nested: Int, ind: CheckedInductiveTypes,
+) raises:
     var is_rec = False
     var is_refl = False
     for d in range(len(types)):
@@ -288,7 +340,7 @@ def _add_inductive_core(
             var t = types[d].ctor_types[c]
             while k.exprs.kind[Int(t)] == E_PI:
                 var dom = k.exprs.ga(t)
-                if has_ind_occ(k, dom, ind_names):
+                if has_ind_occ(k, dom, ind.names):
                     is_rec = True
                     if k.exprs.kind[Int(dom)] == E_PI:
                         is_refl = True
@@ -298,17 +350,19 @@ def _add_inductive_core(
         var ci = ConstInfo(C_INDUCT, types[d].name, lparams.copy(), types[d].type)
         ci.safety = safety
         ci.num_params = nparams
-        ci.num_indices = nindices[d]
-        ci.all = ind_names.copy()
+        ci.num_indices = ind.num_indices[d]
+        ci.all = ind.names.copy()
         ci.ctors = types[d].ctor_names.copy()
         ci.is_rec = is_rec
         ci.is_reflexive = is_refl
         ci.num_nested = num_nested
         k.env.add(ci^)
 
-    # -- check the constructors (checkConstructors) --
-    var cd_type = List[UInt32]()  # per (type, ctor), flattened in declaration order
-    var cd_fields = List[List[UInt32]]()
+
+def _check_constructors(
+    mut k: Kernel, types: List[IndSpec], nparams: Int, is_unsafe: Bool, ind: CheckedInductiveTypes
+) raises -> CheckedConstructors:
+    var constructors = CheckedConstructors()
     for d in range(len(types)):
         for c in range(len(types[d].ctor_names)):
             var n = types[d].ctor_names[c]
@@ -321,34 +375,37 @@ def _add_inductive_core(
             for j in range(nparams):
                 if k.exprs.kind[Int(ctype)] != E_PI:
                     reject("invalid return type for constructor")
-                var dom = k.exprs.instantiate_rev(k.exprs.ga(ctype), _prefix(params, j))
-                if not is_def_eq(k, dom, k.fvar_type(params[j])):
+                var dom = k.exprs.instantiate_rev(k.exprs.ga(ctype), _prefix(ind.params, j))
+                if not is_def_eq(k, dom, k.fvar_type(ind.params[j])):
                     reject("constructor does not match inductive datatype parameters")
                 ctype = k.exprs.gb(ctype)
-            ctype = consume_field_annotations(k, k.exprs.instantiate_rev(ctype, params))
+            ctype = consume_field_annotations(k, k.exprs.instantiate_rev(ctype, ind.params))
             var bvs = List[UInt32]()
             var fields = List[UInt32]()
             var cur = ctype
             while k.exprs.kind[Int(cur)] == E_PI:
                 var dom = k.exprs.instantiate_rev(k.exprs.ga(cur), bvs)
                 var s = ensure_type(k, dom)
-                if not (k.levels.is_always_zero(result_level) or k.levels.is_geq(result_level, sort_level(k, s))):
+                if not (k.levels.is_always_zero(ind.result_level) or k.levels.is_geq(ind.result_level, sort_level(k, s))):
                     reject("universe level of constructor argument is too big for the inductive datatype")
                 var ndom = deep_whnf_field(k, dom)
                 if not is_unsafe:
-                    check_positivity(k, ndom, ind_consts, ind_names, params, nindices)
+                    check_positivity(k, ndom, ind.consts, ind.names, ind.params, ind.num_indices)
                 var arg = k.mk_local(dom)
                 fields.append(k.exprs.abstract(ndom, bvs))
                 bvs.append(arg)
                 cur = k.exprs.gb(cur)
             var res = k.exprs.instantiate_rev(cur, bvs)
-            if not valid_ind_app_idx(k, res, d, ind_consts, ind_names, params, nindices):
+            if not valid_ind_app_idx(k, res, d, ind.consts, ind.names, ind.params, ind.num_indices):
                 reject("invalid return type for constructor")
-            cd_type.append(ctype)
-            cd_fields.append(fields^)
+            constructors.types.append(ctype)
+            constructors.fields.append(fields^)
+    return constructors^
 
-    # -- declare the constructors --
-    var flat = 0
+
+def _declare_constructors(
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], nparams: Int, safety: UInt8
+) raises:
     for d in range(len(types)):
         for c in range(len(types[d].ctor_names)):
             var n = types[d].ctor_names[c]
@@ -366,10 +423,13 @@ def _add_inductive_core(
             ci.num_params = nparams
             ci.num_fields = arity - nparams
             k.env.add(ci^)
-            flat += 1
 
-    # -- elimination level --
-    var large = is_not_zero
+
+def _elimination_level(
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], result_level: UInt32,
+    constructors: CheckedConstructors,
+) raises -> Tuple[UInt32, UInt32]:
+    var large = k.levels.is_not_zero(result_level)
     if not large:
         if len(types) == 1:
             var nctors = len(types[0].ctor_names)
@@ -378,7 +438,7 @@ def _add_inductive_core(
             elif nctors == 1:
                 var fvs = List[UInt32]()
                 var to_check = List[UInt32]()
-                var cur = cd_type[0]
+                var cur = constructors.types[0]
                 while k.exprs.kind[Int(cur)] == E_PI:
                     var dom = k.exprs.instantiate_rev(k.exprs.ga(cur), fvs)
                     var arg = k.mk_local(dom)
@@ -399,14 +459,16 @@ def _add_inductive_core(
     var elim_param: UInt32 = NONE
     if large:
         var u = k.names.intern_dotted("u")
-        var ii = 1
+        var suffix = 1
         while _contains(lparams, u):
-            u = k.names.intern_dotted("u_" + String(ii))
-            ii += 1
+            u = k.names.intern_dotted("u_" + String(suffix))
+            suffix += 1
         elim_param = u
         elim_level = k.levels.param(u)
+    return (elim_level, elim_param)
 
-    # -- K-target --
+
+def _is_k_target(k: Kernel, types: List[IndSpec], nparams: Int, result_level: UInt32) -> Bool:
     var k_target = False
     if len(types) == 1 and k.levels.is_always_zero(result_level) and len(types[0].ctor_names) == 1:
         var t = types[0].ctor_types[0]
@@ -417,69 +479,92 @@ def _add_inductive_core(
                 k_target = False
             i += 1
             t = k.exprs.gb(t)
+    return k_target
 
-    # -- motives (mkRecInfos, first pass) --
-    var motives = List[UInt32]()
-    var rec_indices = List[List[UInt32]]()
-    var majors = List[UInt32]()
+
+def _make_motives(
+    mut k: Kernel, types: List[IndSpec], nparams: Int, elim_level: UInt32, ind: CheckedInductiveTypes
+) raises -> RecursorInfo:
+    var info = RecursorInfo()
     for d in range(len(types)):
         var cur = whnf(k, types[d].type)
         var i = 0
         var indices = List[UInt32]()
         while k.exprs.kind[Int(cur)] == E_PI:
             if i < nparams:
-                cur = whnf(k, k.exprs.instantiate1(k.exprs.gb(cur), params[i]))
+                cur = whnf(k, k.exprs.instantiate1(k.exprs.gb(cur), ind.params[i]))
                 i += 1
             else:
                 var a = k.mk_local(k.consume_type_annotations(k.exprs.ga(cur)))
                 indices.append(a)
                 cur = whnf(k, k.exprs.instantiate1(k.exprs.gb(cur), a))
-        var t_ty = k.exprs.mk_apps(k.exprs.mk_apps(ind_consts[d], params), indices)
+        var t_ty = k.exprs.mk_apps(k.exprs.mk_apps(ind.consts[d], ind.params), indices)
         var major = k.mk_local(k.consume_type_annotations(t_ty))
         var mi = indices.copy()
         mi.append(major)
         var motive_ty = k.mk_pi_fvars(mi, k.mk_sort(elim_level))
-        motives.append(k.mk_local(k.consume_type_annotations(motive_ty)))
-        rec_indices.append(indices^)
-        majors.append(major)
+        info.motives.append(k.mk_local(k.consume_type_annotations(motive_ty)))
+        info.indices.append(indices^)
+        info.majors.append(major)
+    return info^
 
-    # -- minor premises (mkRecInfos, second pass) --
-    var minors = List[UInt32]()
-    var minor_count = List[Int]()
-    flat = 0
+
+def _open_constructor_fields(
+    mut k: Kernel,
+    ind: CheckedInductiveTypes,
+    constructors: CheckedConstructors,
+    ctor_offset: Int,
+    mut fields: List[UInt32],
+    mut recursive_args: List[UInt32],
+    mut recursive_types: List[UInt32],
+) raises -> UInt32:
+    """Open the field telescope shared by the minor premises and recursor rules."""
+    var cur = constructors.types[ctor_offset]
+    while k.exprs.kind[Int(cur)] == E_PI:
+        var arg = k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), fields))
+        var domain = k.exprs.instantiate_rev(constructors.fields[ctor_offset][len(fields)], fields)
+        if rec_arg_idx(k, domain, ind.consts, ind.names, ind.params, ind.num_indices) >= 0:
+            recursive_args.append(arg)
+            recursive_types.append(domain)
+        fields.append(arg)
+        cur = k.exprs.gb(cur)
+    return cur
+
+
+def _make_minors(
+    mut k: Kernel, types: List[IndSpec], lvls: List[UInt32], nparams: Int,
+    ind: CheckedInductiveTypes, constructors: CheckedConstructors, mut info: RecursorInfo,
+) raises:
+    var ctor_offset = 0
     for d in range(len(types)):
-        var count = 0
         for c in range(len(types[d].ctor_names)):
             var bu = List[UInt32]()
             var u_args = List[UInt32]()
             var u_types = List[UInt32]()
-            var cur = cd_type[flat]
-            while k.exprs.kind[Int(cur)] == E_PI:
-                var arg = k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), bu))
-                var ndom = k.exprs.instantiate_rev(cd_fields[flat][len(bu)], bu)
-                if rec_arg_idx(k, ndom, ind_consts, ind_names, params, nindices) >= 0:
-                    u_args.append(arg)
-                    u_types.append(ndom)
-                bu.append(arg)
-                cur = k.exprs.gb(cur)
-            var res = k.exprs.instantiate_rev(cur, bu)
-            var it = valid_ind_app(k, res, ind_consts, ind_names, params, nindices)
+            var result = _open_constructor_fields(
+                k, ind, constructors, ctor_offset, bu, u_args, u_types
+            )
+            var res = k.exprs.instantiate_rev(result, bu)
+            var it = valid_ind_app(k, res, ind.consts, ind.names, ind.params, ind.num_indices)
             var res_args = k.exprs.app_args(res)
-            var intro = k.exprs.mk_apps(k.exprs.mk_apps(k.mk_const(types[d].ctor_names[c], lvls), params), bu)
-            var motive_app = k.exprs.app(k.exprs.mk_app_range(motives[it], res_args, nparams, len(res_args)), intro)
+            var intro = k.exprs.mk_apps(k.exprs.mk_apps(k.mk_const(types[d].ctor_names[c], lvls), ind.params), bu)
+            var motive_app = k.exprs.app(k.exprs.mk_app_range(info.motives[it], res_args, nparams, len(res_args)), intro)
             var v = List[UInt32]()
             for ui in range(len(u_args)):
                 var vty = map_ih_conclusion(
-                    k, u_args[ui], True, motives, u_types[ui], 0, ind_consts, ind_names, params, nindices
+                    k, u_args[ui], True, info.motives, u_types[ui], 0, ind.consts, ind.names, ind.params, ind.num_indices
                 )
                 v.append(k.mk_local(vty))
             var minor_ty = k.mk_pi_fvars(bu, k.mk_pi_fvars(v, motive_app))
-            minors.append(k.mk_local(k.consume_type_annotations(minor_ty)))
-            count += 1
-            flat += 1
-        minor_count.append(count)
+            info.minors.append(k.mk_local(k.consume_type_annotations(minor_ty)))
+            ctor_offset += 1
 
-    # -- recursors --
+
+def _make_recursors(
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], lvls: List[UInt32],
+    nparams: Int, safety: UInt8, elim_level: UInt32, elim_param: UInt32, k_target: Bool,
+    ind: CheckedInductiveTypes, constructors: CheckedConstructors, info: RecursorInfo,
+) raises -> List[ConstInfo]:
     var rec_lparams = List[UInt32]()
     var rec_lvls = List[UInt32]()
     if elim_param != NONE:
@@ -492,61 +577,55 @@ def _add_inductive_core(
     for d in range(len(types)):
         var rn = k.names.mk_str(types[d].name, "rec")
         var ra = k.mk_const(rn, rec_lvls)
-        ra = k.exprs.mk_apps(ra, params)
-        ra = k.exprs.mk_apps(ra, motives)
-        ra = k.exprs.mk_apps(ra, minors)
+        ra = k.exprs.mk_apps(ra, ind.params)
+        ra = k.exprs.mk_apps(ra, info.motives)
+        ra = k.exprs.mk_apps(ra, info.minors)
         rec_apps.append(ra)
 
-    flat = 0
+    var ctor_offset = 0
     var minor_idx = 0
     var out_recs = List[ConstInfo]()
     for d in range(len(types)):
         var rn = k.names.mk_str(types[d].name, "rec")
-        var tail = rec_indices[d].copy()
-        tail.append(majors[d])
-        var concl = k.exprs.app(k.exprs.mk_apps(motives[d], rec_indices[d]), majors[d])
+        var tail = info.indices[d].copy()
+        tail.append(info.majors[d])
+        var concl = k.exprs.app(k.exprs.mk_apps(info.motives[d], info.indices[d]), info.majors[d])
         var ty = k.mk_pi_fvars(tail, concl)
-        ty = k.mk_pi_fvars(minors, ty)
-        ty = k.mk_pi_fvars(motives, ty)
-        ty = k.mk_pi_fvars(params, ty)
+        ty = k.mk_pi_fvars(info.minors, ty)
+        ty = k.mk_pi_fvars(info.motives, ty)
+        ty = k.mk_pi_fvars(ind.params, ty)
         var ci = ConstInfo(C_REC, rn, rec_lparams.copy(), ty)
         ci.safety = safety
         ci.num_params = nparams
-        ci.num_indices = nindices[d]
-        ci.num_motives = len(motives)
-        ci.num_minors = len(minors)
-        ci.all = ind_names.copy()
+        ci.num_indices = ind.num_indices[d]
+        ci.num_motives = len(info.motives)
+        ci.num_minors = len(info.minors)
+        ci.all = ind.names.copy()
         ci.k = k_target
         ci.induct = types[d].name
         for c in range(len(types[d].ctor_names)):
             var bu = List[UInt32]()
             var u_args = List[UInt32]()
             var u_types = List[UInt32]()
-            var cur = cd_type[flat]
-            while k.exprs.kind[Int(cur)] == E_PI:
-                var arg = k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), bu))
-                var ndom = k.exprs.instantiate_rev(cd_fields[flat][len(bu)], bu)
-                if rec_arg_idx(k, ndom, ind_consts, ind_names, params, nindices) >= 0:
-                    u_args.append(arg)
-                    u_types.append(ndom)
-                bu.append(arg)
-                cur = k.exprs.gb(cur)
+            _ = _open_constructor_fields(
+                k, ind, constructors, ctor_offset, bu, u_args, u_types
+            )
             var v = List[UInt32]()
             for ui in range(len(u_args)):
                 v.append(
                     map_ih_conclusion(
-                        k, u_args[ui], False, rec_apps, u_types[ui], 0, ind_consts, ind_names, params, nindices
+                        k, u_args[ui], False, rec_apps, u_types[ui], 0, ind.consts, ind.names, ind.params, ind.num_indices
                     )
                 )
-            var body = k.exprs.mk_apps(k.exprs.mk_apps(minors[minor_idx], bu), v)
+            var body = k.exprs.mk_apps(k.exprs.mk_apps(info.minors[minor_idx], bu), v)
             var rhs = k.mk_lam_fvars(bu, body)
-            rhs = k.mk_lam_fvars(minors, rhs)
-            rhs = k.mk_lam_fvars(motives, rhs)
-            rhs = k.mk_lam_fvars(params, rhs)
+            rhs = k.mk_lam_fvars(info.minors, rhs)
+            rhs = k.mk_lam_fvars(info.motives, rhs)
+            rhs = k.mk_lam_fvars(ind.params, rhs)
             ci.rule_ctor.append(types[d].ctor_names[c])
             ci.rule_nfields.append(len(bu))
             ci.rule_rhs.append(rhs)
-            flat += 1
+            ctor_offset += 1
             minor_idx += 1
         out_recs.append(ci^)
     return out_recs^
@@ -593,11 +672,14 @@ def _is_nested_app(mut k: Kernel, st: NestedState, e: UInt32) raises -> Int:
     var f = k.exprs.app_fn(e)
     if k.exprs.kind[Int(f)] != E_CONST:
         return -1
-    var ii = k.env.find(k.exprs.ga(f))
-    if ii < 0 or k.env.consts[ii].kind != C_INDUCT:
+    var ind_idx = k.env.find(k.exprs.ga(f))
+    if ind_idx < 0:
+        return -1
+    ref ind = k.env.consts[ind_idx]
+    if ind.kind != C_INDUCT:
         return -1
     var args = k.exprs.app_args(e)
-    var np = k.env.consts[ii].num_params
+    var np = ind.num_params
     if np > len(args):
         return -1
     var names = _new_type_names(st)
@@ -612,7 +694,7 @@ def _is_nested_app(mut k: Kernel, st: NestedState, e: UInt32) raises -> Int:
         return -1
     if loose:
         reject("invalid nested inductive datatype, nested inductive datatypes parameters cannot contain local variables")
-    return ii
+    return ind_idx
 
 
 def _inst_forall_params(mut k: Kernel, e: UInt32, hi: Int, args: List[UInt32]) raises -> UInt32:
@@ -636,14 +718,14 @@ def _mk_unique_name(mut k: Kernel, mut st: NestedState, n: UInt32) -> UInt32:
 
 
 def _replace_if_nested(mut k: Kernel, mut st: NestedState, As: List[UInt32], e: UInt32) raises -> UInt32:
-    var ii = _is_nested_app(k, st, e)
-    if ii < 0:
+    var ind_idx = _is_nested_app(k, st, e)
+    if ind_idx < 0:
         return NONE
     var f = k.exprs.app_fn(e)
     var args = k.exprs.app_args(e)
     var I_name = k.exprs.ga(f)
     var I_lvls = k.const_levels(f)
-    var I_np = k.env.consts[ii].num_params
+    var I_np = k.env.consts[ind_idx].num_params
     var IAs = k.exprs.mk_app_range(f, args, 0, I_np)
     var Iparams = k.exprs.instantiate_rev(k.exprs.abstract(IAs, As), st.params)
     for j in range(len(st.aux_key)):
@@ -651,7 +733,7 @@ def _replace_if_nested(mut k: Kernel, mut st: NestedState, As: List[UInt32], e: 
             var aux = k.exprs.mk_apps(k.mk_const(st.aux_name[j], st.lvls), As)
             return k.exprs.mk_app_range(aux, args, I_np, len(args))
     var result = NONE
-    var all_names = k.env.consts[ii].all.copy()
+    var all_names = k.env.consts[ind_idx].all.copy()
     var nested_prefix = k.names.intern_dotted("_nested")
     for jn in range(len(all_names)):
         var J_name = all_names[jn]
@@ -893,8 +975,8 @@ def add_inductive(
             k.env.remove(st.new_types[spec_i].ctor_names[c])
         k.env.remove(st.new_types[spec_i].name)
     for t in range(ntypes):
-        var ii = k.env.find(types[t].name)
-        k.env.consts[ii].all = orig_names.copy()
+        var ind_idx = k.env.find(types[t].name)
+        k.env.consts[ind_idx].all = orig_names.copy()
         for c in range(len(types[t].ctor_names)):
             var cc = k.env.find(types[t].ctor_names[c])
             k.env.consts[cc].type = types[t].ctor_types[c]
