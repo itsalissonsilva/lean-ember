@@ -29,7 +29,8 @@ from mojolean.bignat import BigNat
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
-# The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build.
+# The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build
+# (`same` is also counted by the identical-handle shortcut in `is_def_eq`).
 # Counts are per call: `retry_whnf_core` forwards to a nested call, which is
 # counted again, and lazy delta's nested calls are counted too.
 comptime D_SAME: Int = 0
@@ -256,7 +257,7 @@ struct Kernel(Movable):
 
     @always_inline
     def settled(mut self, branch: Int):
-        """Count the `is_def_eq_core` branch that answered a call."""
+        """Count the `is_def_eq`/`is_def_eq_core` branch that answered a call."""
         comptime if STATS:
             self.defeq_by[branch] += 1
 

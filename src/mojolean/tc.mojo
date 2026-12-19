@@ -1198,6 +1198,7 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     k.count_defeq()
     var q = quick_is_def_eq(k, t, s)
     if q != LUNDEF:
+        # Direct callers of is_def_eq_core still reach here with t == s.
         k.settled(D_SAME if t == s else D_QUICK)
         return q == LTRUE
     if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
@@ -1268,6 +1269,13 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 
 def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    # Most calls compare an expression with itself (`same` in a -D STATS run on the init
+    # export). Answer those before the quick check and the union-find update, which has
+    # nothing to record.
+    if t == s:
+        k.count_defeq()
+        k.settled(D_SAME)
+        return True
     var r = is_def_eq_core(k, t, s)
     if r:
         eqv_add(k, t, s)
