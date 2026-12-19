@@ -28,10 +28,12 @@ python3 tests/extra/gen.py --check-official LEANCHECKER
 
 ## Work counters
 
-`build/mojolean FILE.ndjson --stats` prints two extra lines after the verdict: totals for
-`infer`, `whnf`, `whnf_core`, `is_def_eq` and interning, then which branch of
-`is_def_eq_core` answered each call. The counts are per call: `retry_whnf_core` hands off
-to a nested call, which is counted again, so the branches add up to the `defeq` total.
+The work counters are compiled in only with `-D STATS`, so the default build pays nothing
+for them. With `scripts/build.sh -D STATS`, `build/mojolean FILE.ndjson --stats` prints
+two extra lines after the verdict: totals for `infer`, `whnf`, `whnf_core`, `is_def_eq`
+and interning, then which branch of `is_def_eq_core` answered each call. The counts are
+per call: `retry_whnf_core` hands off to a nested call, which is counted again, so the
+branches add up to the `defeq` total.
 
 ## Continuous integration
 

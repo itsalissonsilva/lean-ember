@@ -6,6 +6,7 @@ Expressions are kept as a structure of arrays (kind, a, b, c columns) together w
 two cached attributes: the loose bound-variable range and a flag byte.
 """
 
+from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
 comptime NONE: UInt32 = 0xFFFFFFFF
@@ -776,7 +777,8 @@ struct ExprStore(Movable):
         self.slots.unsafe_set(hole, SLOT_EMPTY)
 
     def intern(mut self, k: UInt8, a: UInt32, b: UInt32, c: UInt32, lbr: UInt32, flags: UInt8) -> UInt32:
-        self.n_intern += 1
+        comptime if STATS:
+            self.n_intern += 1
         var tag = _etag(k, a, b, c)
         var h = Int(tag) & self.mask
         while True:

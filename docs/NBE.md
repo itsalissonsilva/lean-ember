@@ -164,7 +164,8 @@ Each phase is one PR that keeps the checker correct, with local CI, extra tests,
 a benchmark against main, following the protocol in [RESULTS.md](RESULTS.md) (same
 machine, best of three alternating runs).
 
-0. **Measure.** `--stats` prints which branch of `is_def_eq_core` answers each call:
+0. **Measure.** In a `-D STATS` build (see [DEVELOPMENT.md](DEVELOPMENT.md)), `--stats`
+   prints which branch of `is_def_eq_core` answers each call:
    identical handles, the quick check, the `Bool.true` shortcut, the quick check after
    `whnf_core`, proof irrelevance, lazy delta true or false, constants, free variables,
    projections, a retry after full `whnf_core`, application congruence, eta, structure eta,

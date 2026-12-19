@@ -7,6 +7,7 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 `Error("DECLINE: ...")` when the input uses something this checker does not support.
 """
 
+from mojolean.stats import STATS
 from mojolean.store import (
     NONE,
     NameTable,
@@ -28,7 +29,7 @@ from mojolean.bignat import BigNat
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
-# The branch of `is_def_eq_core` that answers each call, counted for --stats.
+# The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build.
 # Counts are per call: `retry_whnf_core` forwards to a nested call, which is
 # counted again, and lazy delta's nested calls are counted too.
 comptime D_SAME: Int = 0
@@ -99,7 +100,7 @@ struct Kernel(Movable):
     var eqv: U32Scratch
     var failure: U64Scratch
     var lp_map: GenMap
-    # work counters (printed with --stats)
+    # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
     var n_whnf_core: Int
     var n_defeq: Int
@@ -228,6 +229,36 @@ struct Kernel(Movable):
         self.e_nat_succ = self.exprs.const(self.n_Nat_succ, 0, False)
         self.e_bool_true = self.exprs.const(self.n_Bool_true, 0, False)
         self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
+
+    # ------------------------------------------------------------------
+    # work counters: no-ops unless built with -D STATS
+    # ------------------------------------------------------------------
+
+    @always_inline
+    def count_infer(mut self):
+        comptime if STATS:
+            self.n_infer += 1
+
+    @always_inline
+    def count_whnf(mut self):
+        comptime if STATS:
+            self.n_whnf += 1
+
+    @always_inline
+    def count_whnf_core(mut self):
+        comptime if STATS:
+            self.n_whnf_core += 1
+
+    @always_inline
+    def count_defeq(mut self):
+        comptime if STATS:
+            self.n_defeq += 1
+
+    @always_inline
+    def settled(mut self, branch: Int):
+        """Count the `is_def_eq_core` branch that answered a call."""
+        comptime if STATS:
+            self.defeq_by[branch] += 1
 
     # ------------------------------------------------------------------
     # per-declaration state
