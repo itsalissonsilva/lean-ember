@@ -536,10 +536,11 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt
     if not k.is_const_of(k.exprs.app_fn(etype), induct):
         return e
     var s = whnf(k, infer(k, etype, True))
-    if k.exprs.kind[Int(s)] != E_SORT:
-        return e
-    var level = sort_level(k, s)
-    if (k.levels.is_always_zero(level) if k.lean_438_rules else not k.levels.is_not_zero(level)):
+    if k.lean_438_rules:
+        if k.exprs.kind[Int(s)] != E_SORT or k.levels.is_always_zero(sort_level(k, s)):
+            return e
+        return expand_eta_struct(k, etype, e)
+    if k.exprs.kind[Int(s)] != E_SORT or not k.levels.is_not_zero(sort_level(k, s)):
         return e
     return expand_eta_struct(k, etype, e)
 
@@ -1019,19 +1020,24 @@ def try_eta_struct_core(mut k: Kernel, var t: UInt32, var s: UInt32) raises -> B
     var nargs = k.exprs.app_nargs(s)
     if nargs > nparams + nfields or (not k.lean_438_rules and nargs != nparams + nfields):
         return False
+    if nargs < nparams + nfields:
+        if not is_non_rec_structure(k, induct):
+            return False
+        var stype = infer(k, s, True)
+        if not is_def_eq(k, infer(k, t, True), stype):
+            return False
+        for _ in range(nargs, nparams + nfields):
+            stype = whnf(k, stype)
+            if k.exprs.kind[Int(stype)] != E_PI:
+                return False
+            var x = k.mk_local(k.exprs.ga(stype))
+            stype = k.exprs.instantiate1(k.exprs.gb(stype), x)
+            t = k.exprs.app(t, x)
+            s = k.exprs.app(s, x)
     if not is_non_rec_structure(k, induct):
         return False
-    var stype = infer(k, s, True)
-    if not is_def_eq(k, infer(k, t, True), stype):
+    if not is_def_eq(k, infer(k, t, True), infer(k, s, True)):
         return False
-    for _ in range(nargs, nparams + nfields):
-        stype = whnf(k, stype)
-        if k.exprs.kind[Int(stype)] != E_PI:
-            return False
-        var x = k.mk_local(k.exprs.ga(stype))
-        stype = k.exprs.instantiate1(k.exprs.gb(stype), x)
-        t = k.exprs.app(t, x)
-        s = k.exprs.app(s, x)
     var args = k.exprs.app_args(s)
     for i in range(nparams, len(args)):
         if not is_def_eq(k, k.exprs.proj(induct, UInt32(i - nparams), t), args[i]):
