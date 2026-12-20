@@ -19,10 +19,22 @@ agreed within 0.2% for each binary. Other tests ran concurrently, so the table
 omits wall time.
 
 The 444 small Arena exports gave 443 correct verdicts and the same decline as
-v0.1.0 on `bad/bugs/nat-pow-huge`. All 34 project regression cases passed. The
-local suite allowed 2,400 seconds per case to check verdicts on this machine.
-For example, `magma-list-deep-n36` took 428 seconds, longer than its 360-second
-Arena limit. The [discarded argument chain](https://github.com/leanprover/lean-kernel-arena/blob/990640a2f18a6985ab6bf4b2460f914a21e0ea80/tests/perf/discarded-argument-chain.yaml)
+v0.1.0 on `bad/bugs/nat-pow-huge`. The checker also passed all 238 cases in the
+pinned CI suite and all 34 project regression cases. The local runs allowed
+2,400 seconds per case to check verdicts on this machine.
+Three stress tests exceeded their [published limits](https://arena.lean-lang.org/results.json)
+while other jobs were running on the same machine. `app-lam` took 186 seconds
+against a limit of 70, `magma-list-deep-n36` took 428 against 360, and
+`magma-list-pair-n21` took 266 against 240. These are local timings.
+
+An isolated run of `app-lam` accepted all 22 declarations in 81 seconds including
+profiling overhead, with peak RSS of 2.39 GiB. Of the user-space instructions
+sampled by `perf record`, 38.8% fell in `ExprStore.intern`, 37.2% in
+`ExprStore._inst1` and 20.7% in `ScratchMap.put`. This case is a candidate for
+testing whether delayed substitution under lambdas reduces the number of
+temporary expressions.
+
+The [discarded argument chain](https://github.com/leanprover/lean-kernel-arena/blob/990640a2f18a6985ab6bf4b2460f914a21e0ea80/tests/perf/discarded-argument-chain.yaml)
 completed in 62 ms in the suite and used 76.0 million instructions in a separate run.
 
 The checker delays substitution while checking dependent applications, reuses
