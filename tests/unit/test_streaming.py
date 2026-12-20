@@ -40,6 +40,10 @@ FORWARD = (
 # stops it and `d` is checked first, as when declarations were checked on reading.
 OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_bytes()
 
+# The same `d`, then `e : d := fun x => x`, whose check unfolds `d` without end. A worker
+# process (--jobs) may start `e` before `d` fails; it is stopped once `d`'s failure is final.
+OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").read_bytes()
+
 
 def metadata(size):
     prefix = b'{"meta":{"padding":"'
@@ -47,7 +51,8 @@ def metadata(size):
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
 
 
-def main(checker):
+def main(checker, options):
+    """Run every case with `options` (such as `--jobs 4`) before the case's own arguments."""
     checker = Path(checker).resolve()
     split_utf8 = metadata(BUFFER_SIZE - 1 - NAME.index(b"\xc3"))
     good = b"\n".join(GOOD)
@@ -108,13 +113,16 @@ def main(checker):
          1, "rejected: cafÃ© (line 5): REJECT: declaration type mismatch"),
         ("forward reference", b"\n".join(FORWARD), 1, "rejected: cafÃ© (line 5): REJECT: unknown constant"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
+        ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
         for name, data, code, diagnostic in cases:
             path.write_bytes(data)
-            result = subprocess.run([checker, path], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            result = subprocess.run(
+                [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30
+            )
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
         path.write_bytes(good)
@@ -127,17 +135,21 @@ def main(checker):
             (["--stats", path], 0, "accepted 1 declarations"),
             (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
+            (["--jobs", "3", path], 0, "accepted 1 declarations"),
+            (["--jobs", "0", path], 3, "--jobs expects a positive number, got 0"),
+            (["--jobs", "x", path], 3, "--jobs expects a positive number, got x"),
+            (["--jobs"], 3, "--jobs expects a number"),
         )
         (Path(tmp) / "-example.ndjson").write_bytes(good)
         for args, code, diagnostic in cli_cases:
             result = subprocess.run(
-                [checker, *args], cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                [checker, *options, *args], cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=30,
             )
             output = result.stdout + result.stderr
             if result.returncode != code or diagnostic not in output:
                 raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
-    print(f"Streaming input: {len(cases)} cases passed")
+    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases)} cases passed")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])

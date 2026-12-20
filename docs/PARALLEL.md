@@ -2,7 +2,7 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phases 1 and 2 done. Work happens on the `parallel` branch, one PR per phase.
+Status: phases 1 to 3 done. Work happens on the `parallel` branch, one PR per phase.
 
 ## Progress
 
@@ -24,9 +24,9 @@ Status: phases 1 and 2 done. Work happens on the `parallel` branch, one PR per p
    the bound to 16, so some inductives roll back. Verdicts and messages match `main` on all
    274 test files. On `init` and `std` instructions are 0.7% above `main` (`std`: 199.1G
    against 197.8G), while cycles (146.5G to 148.4G against 148.0G to 151.6G) and peak RSS
-   (728 MB both) are within noise. The recursion depth limit moves to phase 4: with one
+   (728 MB both) are within noise. A recursion depth limit was left for later (with one
    thread, nothing is checked after an unchecked failure except by the reader, under the
-   step bound.
+   step bound); worker processes made it unnecessary (phase 3).
 2. **Store accessors.** Outside `store.mojo` and `kernel.mojo`, expression kinds and flags,
    level kinds and parameter flags, level lists, Nat and String literals and the local
    context are read through methods (`exprs.k`, `exprs.flg`, `exprs.has_loose`,
@@ -36,6 +36,26 @@ Status: phases 1 and 2 done. Work happens on the `parallel` branch, one PR per p
    No behavior change: `std` runs 197.4G instructions against 199.1G (the expression
    accessors skip bounds checks, which the `-D ASSERT=all` build still makes), with cycles
    and peak RSS within noise.
+3. **Worker processes.** `--jobs N` (default 1) checks the queue in N worker processes,
+   started with `fork`: each inherits the reader's stores and environment copy on write, so
+   the checking code is unchanged and a run with one job is the same as before (`std`:
+   197.43G instructions both). Workers claim queued declarations in file order from a
+   counter in shared memory; the first failure in file order is the verdict, final once
+   every declaration before it is checked, and the workers still running are then killed. A
+   worker that dies fails the declaration it was checking. With workers the queue is checked
+   at the end of the export (or when a reader bound is reached, `-D PAR_BATCH`). Checking
+   `std` takes 34.6 s with one job and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12
+   threads); the run takes 40 s, 18.6, 16.1 and 15.0 s, of which reading is 5.9 s. A worker
+   hash-conses its new expressions in a table of its own and starts its caches afresh
+   (`Kernel.freeze`), since writing the inherited ones would copy them: the peak memory of
+   the run (proportional set size of all processes) is 1.0 GB with 4 workers and 1.1 GB with
+   12, against 0.72 GB with one job, and was 1.9 and 4.0 GB before. CI runs the suite and
+   the extra tests with `--jobs 4` and compares every verdict and diagnostic.
+
+   Per-worker overlays on a shared store, the plan for threads, were built first and
+   measured: every store access chooses between the base and the overlay, and interning
+   probes two tables, which cost 16% more cycles on `init` with no worker at all (5% from
+   the accessors alone). Processes need neither.
 
 ## Why
 
@@ -59,7 +79,9 @@ Scaling is not linear (the synthetic test below gives about 9× on 12 workers), 
 threads would take `init` from 34 s to about 8 s. Inductive declarations are rare and
 cheap, so they can stay on the reading thread.
 
-## Threads in Mojo 1.3
+## Threads or processes
+
+The checker uses processes (Progress, item 3). What was measured for threads:
 
 The `mojo` package ships only the standard library, which has `Atomic` but no threads and
 no `parallelize`. `parallelize` is in MAX: `from max.algorithm import parallelize`, from
@@ -77,6 +99,10 @@ compiler). Measured on the development machine (12 logical CPUs):
 - Built binaries link `libAsyncRTMojoBindings.so` and the other runtime libraries from the
   environment, as they already link `libKGENCompilerRTShared.so`.
 
+The same synthetic job with 12 `fork`ed processes and the counter in shared memory took 398
+ms. Processes need no new dependency, keep the checking code and its single-job cost as
+they are, and isolate a worker that overflows its stack.
+
 ## Design
 
 ### Two stages
@@ -88,9 +114,9 @@ compiler). Measured on the development machine (12 logical CPUs):
    types for lookups and values for unfolding); and check inductive and quotient
    declarations on the spot, since they derive recursors that later declarations use.
    Definitions, theorems and opaque declarations become tasks.
-2. **Checking**, on N workers: each takes the next task from an atomic counter. The stores
-   are not written by the reader while workers run; every entry of `env.consts` that
-   inductive checking edits after `add` is final before the first worker starts.
+2. **Checking**, in N worker processes: each takes the next task from a counter in shared
+   memory. The reader waits while workers run; every entry of `env.consts` that inductive
+   checking edits after `add` is final before the first worker starts.
 
 ### Same verdict as the streaming checker
 
@@ -125,53 +151,35 @@ holds later declarations and unchecked earlier bodies, gets the same verdict as 
   non-terminating body can then exhaust the fuel (2^30 steps, in practice a timeout) or
   the stack (`ulimit -s unlimited` turns deep recursion into running out of memory). Three
   rules handle this. The verdict is final as soon as every task before the earliest
-  failure, in (stage, line) order, has finished; one thread then prints it and exits the
-  process without waiting for the others. A recursion depth limit declines; it counts
-  every recursive path (`infer`, `whnf_core`, `is_def_eq`, level instantiation and
-  normalization, the store's instantiate, lift, lower and abstract functions, the NbE
-  modules), and it is set above the deepest recursion that any accepted test, `init`,
-  `std` and the Mathlib prefix need, which phase 1 measures. The reader checks inductives
-  with a much lower soft fuel bound: when it is reached, the tasks before the reader's
-  position are checked first, and if none fails the reader resumes with the full fuel.
+  failure, in (stage, line) order, has finished; the workers still running are then
+  killed. A worker that dies, from a stack overflow or otherwise, fails only the task it
+  was checking, which is the verdict only if no task before it fails. (With threads, one
+  overflow would end the whole run, so the plan had a recursion depth limit; processes
+  make it unnecessary.) The reader checks inductives with a much lower soft fuel bound:
+  when it is reached, the tasks before the reader's position are checked first, and if
+  none fails the reader resumes with the full fuel.
 
 Stage-2 tasks (unsafe and partial values) use the end of the file as their position, for
 the limit and for every flag, which is exactly what `finish` sees today: the full
 environment, `nat_validated` and `quot_init` as the last declaration left them, and every
 native Nat operation (with no stage-1 failure, all of their checks passed).
 
-### Shared store and per-worker state
+### Worker processes
 
-Reading builds the stores; once it ends they are frozen and shared, and each worker has
-its own overlay on top of each of them. Today only the expression store and the local
-context are truncated after a declaration; levels, level lists and the Nat and String
-literal tables keep growing during checking. So each table has its own base size:
+A worker is a `fork` of the checker made when the queue is checked (`procs.mojo`,
+`_drain_parallel` in `loader.mojo`). It shares every page with the reader until it writes
+one, so it reads the stores, the environment and the position-indexed flags as the reader
+left them, with no locking and no change to the checking code. One anonymous shared
+mapping holds the next task to claim, the first failed task, each worker's current task,
+failure message and work counters (summed for `--stats`), and one byte per task set once it
+is checked. The parent polls it to stop the workers early, and reaps them; a worker is
+killed when the parent exits (`PR_SET_PDEATHSIG`), so a run stopped by a timeout leaves
+none behind. Linux only.
 
-- Ids below a table's base size refer to the shared arrays; ids from it up refer to the
-  worker's own arrays, which every worker numbers from the same base. This holds for the
-  local context too, for reads as well as new ids: free-variable ids start at its base
-  length, which keeps the free variables inductive checks created (their expressions are
-  kept, and the base is frozen after the last inductive, so their ids stay valid).
-- `intern` looks up the shared hash table (read only, no locking), then the worker's own.
-- The names table gets no overlay: checking does not create names, which phase 3 enforces
-  by making it part of the immutable shared reference.
-- Overlays are emptied after each declaration.
-- Per worker: the caches that are reset per declaration (`infer`, `whnf`, `whnf_core`,
-  unfolding, `eqv`, failure, level instantiation, the NbE value store) and also state that
-  lives inside the stores today: `LevelStore.norm_cache`, which is never reset, the
-  `ExprStore` memo tables and scratch space for instantiation, lifting, lowering and
-  abstraction, and the work counters.
-
-The shared part is passed as an immutable reference, so the compiler rejects any write to
-it during checking. Before phase 2 the code read store columns directly in about 110
-places (`k.exprs.kind[Int(e)]` and similar), plus about 10 reads of level, level-list, Nat
-and String columns; phase 2 put them behind methods like the `ga`, `gb` and `gc`
-accessors. In phase 3 those methods and the store internals (`intern`, `instantiate`,
-`abstract`) pick the shared or the overlay array, at the cost of one comparison per access.
-
-`Kernel` becomes the per-worker state (overlays, local context, caches, counters) with a
-reference to the shared part (environment, base stores, well-known names and ids, the
-position-indexed flags). The final line keeps the same fields; "checking" becomes the wall
-time of the checking stage, and the expression count is the shared store's.
+What a worker writes is copied page by page, so a worker writes as little inherited memory
+as it can: `Kernel.freeze` keeps the expression table read only (new expressions are
+hash-consed in a table of the worker's own, probed first) and replaces the caches with empty
+ones. The columns of the stores only grow at their end.
 
 ## Phases
 
@@ -183,41 +191,31 @@ suite, the extra tests, `init` and `std`.
    checks on the reader; failures ordered by (stage, line). Check time and peak RSS within
    2% of `main`. Done; see Progress.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
-   time within 2% of `main`. Done; see Progress.
-3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
-   per-task overlay, empty it per declaration, move the store-internal caches to the
-   worker. Check time within 2% of `main` (`intern` now probes two tables for a new node).
-4. **Workers**: depend on `max-core`; `--jobs N` (default 1 until the Arena question below
-   is settled); one `Kernel` per worker; atomic task counter; early stop after the first
-   failure; a recursion depth limit, calibrated on the deepest recursion the accepted
-   tests, `init`, `std` and the Mathlib prefix reach; counters summed for `--stats`. CI runs the suite with `--jobs 1` and `--jobs
-   4` and compares verdicts. Benchmark `init` and `std` at 1, 2, 4, 8 and 12 threads, with
-   peak RSS.
-5. **Optional**: overlap reading with checking (stable chunked arrays instead of growing
-   lists, so workers can read while the reader appends), and parallel parsing.
+   time within 2% of `main`. Done; see Progress. (Overlays, which these accessors were for,
+   were dropped in phase 3.)
+3. **Worker processes**: `--jobs N`, early stop after the first failure, CI comparing the
+   suite with and without workers. Done; see Progress.
+4. **Overlap reading with checking**: start workers on the declarations read so far while
+   the reader goes on, since reading is now a third of the run with 12 workers. Benchmark
+   `init` and `std` at 1, 2, 4, 6 and 12 jobs, with peak memory.
 
 GPU work follows on a machine with an NVIDIA GPU, starting from the GPU items in the
-roadmap, on top of the shared, read-only store that phase 3 builds.
+roadmap.
 
 ## Risks
 
-- **Overlay overhead** on the single-threaded path. Measured in phase 2; the plan stops if
-  the accessors cost more than 2% and cannot be made cheaper.
-- **Memory** grows with workers: each has its own caches and overlay. Measured in phase 4;
-  `--jobs` lets a run trade speed for memory.
-- **Hidden shared mutable state**: any write to shared data during checking is a data
-  race. Phase 3 passes the shared part as an immutable reference, so such writes fail to
-  compile before any worker exists.
-- **Overlapping reading with checking** (phase 5) would let workers see entries of
-  `env.consts` that inductive checking still edits; it needs its own design.
-- **Dependency**: `max-core` must be installable wherever the checker is built (CI and the
-  Arena build script). Its version is tied to the Mojo version.
+- **Memory** grows with workers: each has its own caches and new expressions, and copies
+  the pages it writes. Measured in phase 3; `--jobs` lets a run trade speed for memory.
+- **Overlapping reading with checking** (phase 4) would let workers see entries of
+  `env.consts` that inductive checking still edits; workers forked after an inductive is
+  read do not, since they see a snapshot.
+- **Portability**: workers use `fork`, `mmap`, `prctl` and `waitpid`, so `--jobs` above 1
+  needs Linux (as CI and the Arena use).
 
 ## Open questions
 
-- Does the Arena allow several threads, and does it measure wall time? The checker should
-  default to one thread there until this is known.
-- How many threads does the CI runner have, and should the extra tests run in parallel?
+- Does the Arena allow several processes, and does it measure wall time? The checker
+  defaults to one job until this is known.
 
 ## References
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run the checker on the Lean Kernel Arena test suite and score it like the Arena.
 
-    python3 tests/run_arena.py [--checker build/mojolean] [--tests tests/arena]
-                               [--jobs N] [--timeout SECONDS] [--filter SUBSTRING]
-                               [--json results.json] [-v]
+    python3 tests/run_arena.py [--checker build/mojolean] [--checker-option OPTION]...
+                               [--tests tests/arena] [--jobs N] [--timeout SECONDS]
+                               [--filter SUBSTRING] [--json results.json] [-v]
 
 A good/ test must be accepted (exit 0) and a bad/ test rejected (exit 1); exit 2 is a
 decline, which the Arena ignores for scoring. Anything else is an error. The most
@@ -21,11 +21,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def run_one(checker: str, path: Path, timeout: float):
+def run_one(checker: str, options: list, path: Path, timeout: float):
     t0 = time.perf_counter()
     try:
         p = subprocess.run(
-            ["bash", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$1"', checker, str(path)],
+            ["bash", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"', checker, *options, str(path)],
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -52,6 +52,7 @@ def classify(expected: str, code) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--checker", default=str(ROOT / "build" / "mojolean"))
+    ap.add_argument("--checker-option", action="append", default=[], help="pass an option to the checker (repeatable)")
     ap.add_argument("--tests", default=str(ROOT / "tests" / "arena"))
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--timeout", type=float, default=120.0)
@@ -69,7 +70,7 @@ def main() -> int:
 
     results = []
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futs = {pool.submit(run_one, args.checker, f, args.timeout): (e, n, f) for e, n, f in tests}
+        futs = {pool.submit(run_one, args.checker, args.checker_option, f, args.timeout): (e, n, f) for e, n, f in tests}
         for fut in cf.as_completed(futs):
             e, n, f = futs[fut]
             code, msg, secs = fut.result()

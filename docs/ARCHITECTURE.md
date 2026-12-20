@@ -35,7 +35,8 @@ declarations before it. The first failure rejects the file.
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
 | `primitives.mojo` | Shape checks of the `Bool`, `Char.ofNat` and `String.ofList` primitives |
-| `loader.mojo` | Export decoding, declaration checks (axiom, definition, theorem, opaque, quotient, inductive) |
+| `loader.mojo` | Export decoding, declaration checks (axiom, definition, theorem, opaque, quotient, inductive), the queue of declarations to check, in process or in worker processes |
+| `procs.mojo` | Worker processes (`--jobs N`): `fork`, memory shared with the workers, reaping ([PARALLEL.md](PARALLEL.md)) |
 | `pp.mojo` | Expression printer for rejection messages |
 | `../main.mojo` | Command line, exit codes |
 
