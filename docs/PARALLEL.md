@@ -147,9 +147,9 @@ suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,
    then check the tasks in file order. `Env.find` with a limit; flags with positions; name
-   checks on the reader; failures ordered by (stage, line); a recursion depth limit, calibrated on the deepest
-   recursion the accepted tests, `init`, `std` and the Mathlib prefix reach. Check
-   time and peak RSS within 2% of `main`.
+   checks on the reader; failures ordered by (stage, line); a recursion depth limit,
+   calibrated on the deepest recursion the accepted tests, `init`, `std` and the Mathlib
+   prefix reach. Check time and peak RSS within 2% of `main`.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
    time within 2% of `main`.
 3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
