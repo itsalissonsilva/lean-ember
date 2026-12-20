@@ -504,7 +504,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     # nothing once it is in the environment (the closed cache excludes them), so the
     # expression store and local context are rolled back afterwards. Inductive and
     # quotient declarations keep theirs: derived recursors live in the environment.
-    var mark_lc = len(k.lc_type)
+    var mark_lc = k.lc_size()
     var keeps = j.has(root, "inductive") or j.has(root, "quot")
     if keeps and len(ld.tasks) > 0:
         _read_bounded(k, ld, j, root, mark_lc)
@@ -522,8 +522,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         if not keeps:
             k.stable_limit = 0
             k.exprs.rollback()
-            k.lc_type.shrink(mark_lc)
-            k.lc_value.shrink(mark_lc)
+            k.lc_truncate(mark_lc)
     # `drain` counts its own time; this keeps it from being counted twice
     ld.check_ns = c0 + Int(perf_counter_ns() - t0)
     if len(ld.tasks) - ld.next_task >= TASK_BATCH:
@@ -554,8 +553,7 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
         k.env.truncate(mark_env)
         k.env.quot_added = quot_added
         k.env.quot_init = quot_init
-        k.lc_type.shrink(mark_lc)
-        k.lc_value.shrink(mark_lc)
+        k.lc_truncate(mark_lc)
         drain(k, ld)
         read_decl(k, ld, j, root)
         return
@@ -750,7 +748,7 @@ def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
     if safety == SAFE:
-        k.stable_limit = k.exprs.temp_start
+        k.stable_limit = k.exprs.temp_mark()
     var s = infer(k, type, False)
     _ = ensure_sort(k, s, type)
 
@@ -819,7 +817,7 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
     var line = ld.line_no
     var decl_line = ld.decl_line
     var current = ld.current
-    var mark_lc = len(k.lc_type)
+    var mark_lc = k.lc_size()
     while ld.next_task < len(ld.tasks):
         var t0 = perf_counter_ns()
         k.exprs.begin_temps()
@@ -833,8 +831,7 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
         ld.next_task += 1
         k.stable_limit = 0
         k.exprs.rollback()
-        k.lc_type.shrink(mark_lc)
-        k.lc_value.shrink(mark_lc)
+        k.lc_truncate(mark_lc)
         ld.check_ns += Int(perf_counter_ns() - t0)
     ld.tasks.clear()
     ld.next_task = 0

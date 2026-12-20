@@ -38,7 +38,7 @@ def nbe_type(mut k: Kernel, v: UInt32) raises -> UInt32:
         r = nbe_type(k, h)
         for i in range(len(args)):
             r = nbe_whnf(k, r)
-            if k.vals.k(r) != V_CLO or k.exprs.kind[Int(k.vals.ga(r))] != E_PI:
+            if k.vals.k(r) != V_CLO or k.exprs.k(k.vals.ga(r)) != E_PI:
                 raise Error("NBE: the type of a function is not a Pi")
             var pi = k.vals.ga(r)
             r = nbe_eval(k, k.exprs.gb(pi), k.vals.push(k.vals.gb(r), args[i]))

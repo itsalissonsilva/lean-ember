@@ -35,11 +35,11 @@ def _tick(mut k: Kernel) raises:
 
 def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     """The value of `e`, whose loose bound variables take their values from `env0`."""
-    var kind = k.exprs.kind[Int(e)]
+    var kind = k.exprs.k(e)
     if kind == E_BVAR:
         return _bound(k, env0, k.exprs.ga(e))
     # A closed expression does not read the environment, so it shares one memo entry.
-    var env = env0 if k.exprs.lbr[Int(e)] > 0 else ENV_EMPTY
+    var env = env0 if k.exprs.has_loose(e) else ENV_EMPTY
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
         return k.vals.atom(e)
     var key = (UInt64(e) << 32) | UInt64(env)
@@ -55,7 +55,7 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         # Evaluate the spine's head once, then apply it to each argument in order.
         var args = List[UInt32]()
         var f = e
-        while k.exprs.kind[Int(f)] == E_APP:
+        while k.exprs.k(f) == E_APP:
             args.append(k.exprs.gb(f))
             f = k.exprs.ga(f)
         r = nbe_eval(k, f, env)
@@ -92,7 +92,7 @@ def nbe_apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
     """`f` applied to `x`: beta reduction for a lambda closure, else a neutral application."""
     if k.vals.k(f) == V_CLO:
         var be = k.vals.ga(f)
-        if k.exprs.kind[Int(be)] == E_LAM:
+        if k.exprs.k(be) == E_LAM:
             return nbe_eval(k, k.exprs.gb(be), k.vals.push(k.vals.gb(f), x))
     return k.vals.app(f, x)
 
@@ -125,7 +125,7 @@ def nbe_quote(mut k: Kernel, v: UInt32, depth: UInt32) raises -> UInt32:
         var dom = nbe_quote(k, nbe_eval(k, k.exprs.ga(be), env), depth)
         var local = k.vals.lvl(depth)
         var body = nbe_quote(k, nbe_eval(k, k.exprs.gb(be), k.vals.push(env, local)), depth + 1)
-        if k.exprs.kind[Int(be)] == E_LAM:
+        if k.exprs.k(be) == E_LAM:
             r = k.exprs.lam(dom, body)
         else:
             r = k.exprs.pi(dom, body)
@@ -139,9 +139,9 @@ def ref_nf(mut k: Kernel, e: UInt32, unfold_lets: Bool = False) raises -> UInt32
     Constants, projections and free variables stay as they are, as in `nbe_eval`. With
     `unfold_lets`, let-bound free variables are replaced by their definitions too, so two
     terms that differ only by such unfoldings get the same normal form."""
-    var kind = k.exprs.kind[Int(e)]
+    var kind = k.exprs.k(e)
     if unfold_lets and kind == E_FVAR:
-        var def_ = k.lc_value[Int(k.exprs.ga(e))]
+        var def_ = k.fvar_value(e)
         return e if def_ == NONE else ref_nf(k, def_, True)
     if kind != E_APP and kind != E_LAM and kind != E_PI and kind != E_LET and kind != E_PROJ:
         return e
@@ -166,7 +166,7 @@ def ref_nf(mut k: Kernel, e: UInt32, unfold_lets: Bool = False) raises -> UInt32
         var args = List[UInt32]()  # innermost last
         var h = e
         while True:
-            var hk = k.exprs.kind[Int(h)]
+            var hk = k.exprs.k(h)
             if hk == E_APP:
                 args.append(k.exprs.gb(h))
                 h = k.exprs.ga(h)
@@ -174,8 +174,8 @@ def ref_nf(mut k: Kernel, e: UInt32, unfold_lets: Bool = False) raises -> UInt32
                 h = k.exprs.instantiate1(k.exprs.gb(h), args.pop())
             elif hk == E_LET:
                 h = k.exprs.instantiate1(k.exprs.gc(h), k.exprs.gb(h))
-            elif unfold_lets and hk == E_FVAR and k.lc_value[Int(k.exprs.ga(h))] != NONE:
-                h = k.lc_value[Int(k.exprs.ga(h))]
+            elif unfold_lets and hk == E_FVAR and k.fvar_value(h) != NONE:
+                h = k.fvar_value(h)
             else:
                 break
         r = ref_nf(k, h, unfold_lets)

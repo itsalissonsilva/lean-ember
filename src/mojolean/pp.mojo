@@ -22,7 +22,7 @@ from mojolean.bignat import nat_to_decimal
 
 
 def pp_level(k: Kernel, l: UInt32) -> String:
-    var kind = k.levels.kind[Int(l)]
+    var kind = k.levels.k(l)
     if kind == L_ZERO:
         return String("0")
     if kind == L_SUCC:
@@ -48,7 +48,7 @@ def pp(k: Kernel, e: UInt32, limit: Int = 600) -> String:
 def _pp(k: Kernel, e: UInt32, mut out: String, limit: Int):
     if out.byte_length() >= limit:
         return
-    var kind = k.exprs.kind[Int(e)]
+    var kind = k.exprs.k(e)
     if kind == E_BVAR:
         out += "#" + String(k.exprs.ga(e))
     elif kind == E_FVAR:
@@ -89,9 +89,9 @@ def _pp(k: Kernel, e: UInt32, mut out: String, limit: Int):
         _pp(k, k.exprs.gc(e), out, limit)
         out += ")"
     elif kind == E_NAT:
-        out += nat_to_decimal(k.nats[Int(k.exprs.ga(e))])
+        out += nat_to_decimal(k.nat_at(k.exprs.ga(e)))
     elif kind == E_STR:
-        out += '"' + k.strs[Int(k.exprs.ga(e))] + '"'
+        out += '"' + k.str_at(k.exprs.ga(e)) + '"'
     elif kind == E_PROJ:
         _pp(k, k.exprs.gc(e), out, limit)
         out += "." + String(k.exprs.gb(e) + 1)

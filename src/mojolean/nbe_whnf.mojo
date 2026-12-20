@@ -83,7 +83,7 @@ def _const_head(k: Kernel, h: UInt32) -> UInt32:
     if k.vals.k(h) != V_ATOM:
         return NONE
     var e = k.vals.ga(h)
-    return e if k.exprs.kind[Int(e)] == E_CONST else NONE
+    return e if k.exprs.k(e) == E_CONST else NONE
 
 
 def _let_value(k: Kernel, v: UInt32) -> UInt32:
@@ -91,9 +91,9 @@ def _let_value(k: Kernel, v: UInt32) -> UInt32:
     if k.vals.k(v) != V_ATOM:
         return NONE
     var e = k.vals.ga(v)
-    if k.exprs.kind[Int(e)] != E_FVAR:
+    if k.exprs.k(e) != E_FVAR:
         return NONE
-    return k.lc_value[Int(k.exprs.ga(e))]
+    return k.fvar_value(e)
 
 
 def _is_ctor_app(k: Kernel, v: UInt32) -> Bool:
@@ -151,11 +151,11 @@ def _inductive_reduce(mut k: Kernel, head: UInt32, args: List[UInt32]) raises ->
             major = nbe_eval(k, c1, ENV_EMPTY)
     var m = nbe_whnf(k, major)
     var me = k.vals.ga(m) if k.vals.k(m) == V_ATOM else NONE
-    if me != NONE and k.exprs.kind[Int(me)] == E_NAT:
+    if me != NONE and k.exprs.k(me) == E_NAT:
         if not k.nat_validated:
             return NONE
         major = nbe_eval(k, nat_lit_to_ctor(k, me), ENV_EMPTY)
-    elif me != NONE and k.exprs.kind[Int(me)] == E_STR:
+    elif me != NONE and k.exprs.k(me) == E_STR:
         major = nbe_whnf(k, nbe_eval(k, str_lit_to_ctor(k, me), ENV_EMPTY))
     elif is_non_rec_structure(k, induct) and not _is_ctor_app(k, m):
         var me2 = nbe_quote(k, m, 0)
@@ -192,7 +192,7 @@ def _inductive_reduce(mut k: Kernel, head: UInt32, args: List[UInt32]) raises ->
 def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32) raises -> UInt32:
     """`reduce_proj` (not cheap) on values: the field of a constructor application."""
     var c = nbe_whnf(k, s)
-    if k.vals.k(c) == V_ATOM and k.exprs.kind[Int(k.vals.ga(c))] == E_STR:
+    if k.vals.k(c) == V_ATOM and k.exprs.k(k.vals.ga(c)) == E_STR:
         c = nbe_whnf(k, nbe_eval(k, str_lit_to_ctor(k, k.vals.ga(c)), ENV_EMPTY))
     var cargs = List[UInt32]()
     var ch = _const_head(k, _spine(k, c, cargs))
@@ -327,7 +327,7 @@ def nbe_check_whnf(mut k: Kernel, e: UInt32, t: UInt32) raises:
     """--nbe-check: `t` is the expression-level `whnf` of `e`. Its normal form by
     substitution must equal the readback of `nbe_whnf` of `e`'s value. Not reentrant: the
     rules that fall back to tc.mojo call `whnf` again, which then skips the check."""
-    if k.vals.busy or k.exprs.lbr[Int(e)] > 0:
+    if k.vals.busy or k.exprs.has_loose(e):
         return
     k.vals.busy = True
     k.vals.fuel = SELFCHECK_FUEL

@@ -274,6 +274,22 @@ struct Kernel(Movable):
         self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
 
     @always_inline
+    def nat_at(self, i: UInt32) -> BigNat:
+        return self.nats[Int(i)].copy()
+
+    @always_inline
+    def nat_eq(self, i: UInt32, v: BigNat) -> Bool:
+        return self.nats[Int(i)].eq(v)
+
+    @always_inline
+    def nat_is_zero(self, i: UInt32) -> Bool:
+        return self.nats[Int(i)].is_zero()
+
+    @always_inline
+    def str_at(self, i: UInt32) -> String:
+        return self.strs[Int(i)]
+
+    @always_inline
     def native_nat_op(self, n: UInt32) -> Bool:
         """Whether the Nat operation `n` reduces natively for the declaration being checked:
         `native_nat_ops` maps it to the index of its definition, which must be visible."""
@@ -347,7 +363,7 @@ struct Kernel(Movable):
         # Both ids must survive rollback. Neither may depend on the current
         # universe parameters or local context. infer already checked lbr(e).
         if Int(max(e, t)) < self.stable_limit:
-            if (self.exprs.flags[Int(e)] | self.exprs.flags[Int(t)]) == 0 and not self.exprs.has_loose(t):
+            if (self.exprs.flg(e) | self.exprs.flg(t)) == 0 and not self.exprs.has_loose(t):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
@@ -370,11 +386,11 @@ struct Kernel(Movable):
     # ------------------------------------------------------------------
 
     def mk_sort(mut self, l: UInt32) -> UInt32:
-        return self.exprs.sort(l, self.levels.hasp[Int(l)])
+        return self.exprs.sort(l, self.levels.has_param(l))
 
     def mk_const(mut self, n: UInt32, ls: List[UInt32]) -> UInt32:
         var ll = self.lls.intern(ls, self.levels)
-        return self.exprs.const(n, ll, self.lls.hasp[Int(ll)])
+        return self.exprs.const(n, ll, self.lls.has_param(ll))
 
     def const_levels(self, e: UInt32) -> List[UInt32]:
         return self.lls.get(self.exprs.gb(e))
@@ -388,7 +404,7 @@ struct Kernel(Movable):
             var found = self.nat_index.get(h)
             if found == EMPTY32:
                 break
-            if self.nats[Int(found)].eq(v):
+            if self.nat_eq(found, v):
                 return found
             h += 1
         var id = UInt32(len(self.nats))
@@ -402,7 +418,7 @@ struct Kernel(Movable):
 
     def nat_val(self, e: UInt32) -> BigNat:
         """Value of a Nat literal expression."""
-        return self.nats[Int(self.exprs.ga(e))].copy()
+        return self.nat_at(self.exprs.ga(e))
 
     def mk_str(mut self, s: String) -> UInt32:
         var found = self.str_index.get(s)
@@ -421,9 +437,20 @@ struct Kernel(Movable):
         self.lc_value.append(value)
         return self.exprs.fvar(id)
 
+    @always_inline
+    def lc_size(self) -> Int:
+        return len(self.lc_type)
+
+    def lc_truncate(mut self, n: Int):
+        """Drop the local declarations from index `n` on."""
+        self.lc_type.shrink(n)
+        self.lc_value.shrink(n)
+
+    @always_inline
     def fvar_type(self, fv: UInt32) -> UInt32:
         return self.lc_type[Int(self.exprs.ga(fv))]
 
+    @always_inline
     def fvar_value(self, fv: UInt32) -> UInt32:
         return self.lc_value[Int(self.exprs.ga(fv))]
 
@@ -471,7 +498,7 @@ struct Kernel(Movable):
         var hit = self.lp_map.get(UInt64(e))
         if hit != EMPTY32:
             return hit
-        var k = self.exprs.kind[Int(e)]
+        var k = self.exprs.k(e)
         var r: UInt32
         if k == E_SORT:
             r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
@@ -507,9 +534,9 @@ struct Kernel(Movable):
 
     def level_params_ok(self, l: UInt32) -> Bool:
         """Every universe parameter in `l` is one of the current declaration's."""
-        if not self.levels.hasp[Int(l)]:
+        if not self.levels.has_param(l):
             return True
-        var k = self.levels.kind[Int(l)]
+        var k = self.levels.k(l)
         if k == L_PARAM:
             var n = self.levels.ga(l)
             for i in range(len(self.lparams)):
@@ -521,7 +548,7 @@ struct Kernel(Movable):
         return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
 
     def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
-        return self.exprs.kind[Int(e)] == E_CONST and self.exprs.ga(e) == n
+        return self.exprs.k(e) == E_CONST and self.exprs.ga(e) == n
 
     def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
         return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity

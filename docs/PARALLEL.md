@@ -2,7 +2,7 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
+Status: phases 1 and 2 done. Work happens on the `parallel` branch, one PR per phase.
 
 ## Progress
 
@@ -27,6 +27,15 @@ Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
    (728 MB both) are within noise. The recursion depth limit moves to phase 4: with one
    thread, nothing is checked after an unchecked failure except by the reader, under the
    step bound.
+2. **Store accessors.** Outside `store.mojo` and `kernel.mojo`, expression kinds and flags,
+   level kinds and parameter flags, level lists, Nat and String literals and the local
+   context are read through methods (`exprs.k`, `exprs.flg`, `exprs.has_loose`,
+   `levels.k`, `levels.has_param`, `lls.has_param`, `nat_at`, `nat_eq`, `nat_is_zero`,
+   `str_at`, `fvar_type`, `fvar_value`), and the loader marks and rolls back the local
+   context and temporaries through methods too (`lc_size`, `lc_truncate`, `temp_mark`).
+   No behavior change: `std` runs 197.4G instructions against 199.1G (the expression
+   accessors skip bounds checks, which the `-D ASSERT=all` build still makes), with cycles
+   and peak RSS within noise.
 
 ## Why
 
@@ -153,11 +162,11 @@ literal tables keep growing during checking. So each table has its own base size
   abstraction, and the work counters.
 
 The shared part is passed as an immutable reference, so the compiler rejects any write to
-it during checking. The code reads store columns directly in about 110 places
-(`k.exprs.kind[Int(e)]` and similar), plus about 10 reads of level, level-list, Nat and
-String columns and the store internals (`intern`, `instantiate`, `abstract`); the `ga`,
-`gb` and `gc` accessors are already methods. These go through accessors that pick the
-shared or the overlay array, at the cost of one comparison per access.
+it during checking. Before phase 2 the code read store columns directly in about 110
+places (`k.exprs.kind[Int(e)]` and similar), plus about 10 reads of level, level-list, Nat
+and String columns; phase 2 put them behind methods like the `ga`, `gb` and `gc`
+accessors. In phase 3 those methods and the store internals (`intern`, `instantiate`,
+`abstract`) pick the shared or the overlay array, at the cost of one comparison per access.
 
 `Kernel` becomes the per-worker state (overlays, local context, caches, counters) with a
 reference to the shared part (environment, base stores, well-known names and ids, the
@@ -174,7 +183,7 @@ suite, the extra tests, `init` and `std`.
    checks on the reader; failures ordered by (stage, line). Check time and peak RSS within
    2% of `main`. Done; see Progress.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
-   time within 2% of `main`.
+   time within 2% of `main`. Done; see Progress.
 3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
    per-task overlay, empty it per declaration, move the store-internal caches to the
    worker. Check time within 2% of `main` (`intern` now probes two tables for a new node).

@@ -188,6 +188,14 @@ struct LevelStore(Movable):
         var j = Int(i)
         return self.b[j]
 
+    @always_inline
+    def k(self, l: UInt32) -> UInt8:
+        return self.kind[Int(l)]
+
+    @always_inline
+    def has_param(self, l: UInt32) -> Bool:
+        return self.hasp[Int(l)]
+
     def zero(self) -> UInt32:
         return 0
 
@@ -551,6 +559,10 @@ struct LevelLists(Movable):
         self.length.append(0)
         self.hasp.append(False)
 
+    @always_inline
+    def has_param(self, ll: UInt32) -> Bool:
+        return self.hasp[Int(ll)]
+
     def _same(self, id: UInt32, ls: List[UInt32]) -> Bool:
         if Int(self.length[Int(id)]) != len(ls):
             return False
@@ -750,6 +762,11 @@ struct ExprStore(Movable):
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
 
+    @always_inline
+    def temp_mark(self) -> Int:
+        """The first id of the current group of temporaries (-1 outside a group)."""
+        return self.temp_start
+
     def commit_temps(mut self):
         """Keep the expressions inserted since begin_temps: they become permanent."""
         debug_assert(self.temp_start >= 0)
@@ -848,6 +865,10 @@ struct ExprStore(Movable):
 
     def k(self, e: UInt32) -> UInt8:
         return self.kind.unsafe_get(Int(e))
+
+    @always_inline
+    def flg(self, e: UInt32) -> UInt8:
+        return self.flags.unsafe_get(Int(e))
 
     def has_fvar(self, e: UInt32) -> Bool:
         return (self.flags.unsafe_get(Int(e)) & F_FVAR) != 0
