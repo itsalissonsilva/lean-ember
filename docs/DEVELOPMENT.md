@@ -118,6 +118,22 @@ The fetch script installs [elan](https://github.com/leanprover/elan) if needed.
 for the official checker when its toolchain is installed. Lean Ember also reports
 how much time it spent reading and checking declarations.
 
+To reproduce the Lean 4.38.0-rc1 comparison on Linux, build each revision with
+the pinned Mojo compiler and run it on the same exports. The versioned names keep
+the Lean 4.36.0 files in place. The command below counts user-space instructions
+on machines that expose a hardware performance counter.
+
+```sh
+scripts/fetch-large.sh init-4.38.0-rc1 std-4.38.0-rc1
+scripts/build.sh
+ulimit -s unlimited
+for module in init std; do
+  file="${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}/$module-4.38.0-rc1.ndjson"
+  sha256sum "$file"
+  /usr/bin/time -f 'peak RSS %M KiB' perf stat -e instructions:u -- ./build/mojolean "$file"
+done
+```
+
 ## Repository layout
 
 - [`src/main.mojo`](../src/main.mojo) implements the command line.

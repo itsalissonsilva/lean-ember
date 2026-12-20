@@ -1,5 +1,37 @@
 # Results
 
+## Lean 4.38.0-rc1 CPU optimizations
+
+Both v0.1.0 and `734b09f` accepted all 68,493 declarations in Init and all 120,898
+in Std. The optimized checker used about a quarter fewer instructions on each
+export. Peak memory increased by 6.6 MiB on Init and 4.0 MiB on Std.
+
+| Export | v0.1.0 instructions | `734b09f` instructions | Reduction | v0.1.0 peak RSS | `734b09f` peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Init | 187,096,022,802 | 138,570,284,316 | 25.9% | 399.7 MiB | 406.4 MiB |
+| Std | 302,739,920,327 | 227,152,666,215 | 25.0% | 733.0 MiB | 737.1 MiB |
+
+Each build ran once per export with Mojo 1.3.0 on an Intel Core i7-8650U under
+Ubuntu 24.04 on WSL 2. Both inputs matched the [Arena hashes](https://arena.lean-lang.org/results.json).
+The baseline used Linux `perf_event_open` and the optimized build used `perf stat`
+to count retired user-space instructions. On the Init prelude the two methods
+agreed within 0.2% for each binary. Other tests ran concurrently, so the table
+omits wall time.
+
+The 444 small Arena exports gave 443 correct verdicts and the same decline as
+v0.1.0 on `bad/bugs/nat-pow-huge`. All 34 project regression cases passed. The
+local suite allowed 2,400 seconds per case to check verdicts on this machine.
+For example, `magma-list-deep-n36` took 428 seconds, longer than its 360-second
+Arena limit. The [discarded argument chain](https://github.com/leanprover/lean-kernel-arena/blob/990640a2f18a6985ab6bf4b2460f914a21e0ea80/tests/perf/discarded-argument-chain.yaml)
+completed in 62 ms in the suite and used 76.0 million instructions in a separate run.
+
+The checker delays substitution while checking dependent applications, reuses
+closed types across declarations, and records temporary hash slots for rollback.
+It also consumes lambda arguments when unfolding definitions and decodes the
+usual application record directly. The [architecture notes](ARCHITECTURE.md#applications-and-reduction)
+explain the cache and reduction rules. See the [development guide](DEVELOPMENT.md#reproduce-the-benchmarks)
+to repeat the comparison. The Mathlib result below is for the earlier build.
+
 ## Lean 4.38.0-rc1 baseline
 
 Lean Ember accepted all 820,355 declarations in the full Arena Mathlib export with Mojo
