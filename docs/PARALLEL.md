@@ -261,10 +261,21 @@ roadmap.
 - **Portability**: workers use `fork`, `mmap`, `prctl` and `waitpid`, so `--jobs` above 1
   needs Linux (as CI and the Arena use).
 
-## Open questions
+## The Arena
 
-- Does the Arena allow several processes, and does it measure wall time? The checker
-  defaults to one job until this is known.
+The [Arena](https://arena.lean-lang.org/) ranks checkers by soundness and completeness
+first, then by the time of the `mathlib` test: a virtual CPU time computed from instruction
+counts (6.0 G instructions per second), which, it notes, "does not reflect parallel
+processing capabilities that some checkers may use". Wall time is recorded, not ranked.
+Several processes are not forbidden (checkers run unsandboxed), but `perf stat` counts the
+user-space instructions of every child process and thread, so workers do not improve the
+ranked time and can raise it a little (caches each worker builds again). The timeouts of
+the real-world and performance tests are set from the official checker's wall times
+([lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)), and enforced on
+wall time, which workers do help with. Checkers run on the `nscloud-ubuntu-22.04-amd64-8x16`
+runner (8 vCPU, 16 GB, no GPU requested), per the Arena's
+`.github/workflows/build-and-deploy.yml`. So the checker defaults to one job, and `--jobs N`
+serves runs where wall time matters.
 
 ## References
 
