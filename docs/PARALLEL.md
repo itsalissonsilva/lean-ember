@@ -2,7 +2,26 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: proposal. Work happens on the `parallel` branch, one PR per phase.
+Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
+
+## Progress
+
+1. **Two-stage driver** (single-threaded). Definitions, theorems, opaques and axioms are
+   queued as tasks when read and added to the environment; a task records its index and the
+   flags at its line, and is checked with `Env.find` limited to the constants before it. A
+   native Nat operation reduces only for tasks after its definition. The reader still checks
+   names, inductives and quotients. The queue is checked every 64 tasks (`-D TASK_BATCH`),
+   while their expressions are in cache: checking all of them after reading cost 8% more
+   cycles and 50 MB on `std`. A failure while reading comes after the queued tasks, which
+   are checked first. Inductives and quotients read while tasks wait have a bound of 2^20
+   reduction steps (`-D SOFT_STEPS`; the most any takes in `init` and `std` is 792); past
+   it they are rolled back, the waiting tasks are checked, and they run again without the
+   bound. CI's checked build defers every task to the end and sets the bound to 16, so some
+   inductives roll back. Verdicts and messages match `main` on all 273 test files;
+   instructions, cycles and peak RSS on `init` and `std` are within noise of `main` (`std`:
+   261.0G against 261.3G instructions, 722 against 719 to 724 MB). The recursion depth
+   limit moves to phase 4: with one thread, nothing is checked after an unchecked failure
+   except by the reader, under the step bound.
 
 ## Why
 
@@ -147,9 +166,8 @@ suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,
    then check the tasks in file order. `Env.find` with a limit; flags with positions; name
-   checks on the reader; failures ordered by (stage, line); a recursion depth limit,
-   calibrated on the deepest recursion the accepted tests, `init`, `std` and the Mathlib
-   prefix reach. Check time and peak RSS within 2% of `main`.
+   checks on the reader; failures ordered by (stage, line). Check time and peak RSS within
+   2% of `main`. Done; see Progress.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
    time within 2% of `main`.
 3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
@@ -157,7 +175,8 @@ suite, the extra tests, `init` and `std`.
    worker. Check time within 2% of `main` (`intern` now probes two tables for a new node).
 4. **Workers**: depend on `max-core`; `--jobs N` (default 1 until the Arena question below
    is settled); one `Kernel` per worker; atomic task counter; early stop after the first
-   failure; counters summed for `--stats`. CI runs the suite with `--jobs 1` and `--jobs
+   failure; a recursion depth limit, calibrated on the deepest recursion the accepted
+   tests, `init`, `std` and the Mathlib prefix reach; counters summed for `--stats`. CI runs the suite with `--jobs 1` and `--jobs
    4` and compares verdicts. Benchmark `init` and `std` at 1, 2, 4, 8 and 12 threads, with
    peak RSS.
 5. **Optional**: overlap reading with checking (stable chunked arrays instead of growing

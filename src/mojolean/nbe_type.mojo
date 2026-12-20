@@ -16,7 +16,7 @@ imports tc.mojo.
 
 from mojolean.store import E_PI
 from mojolean.values import V_ATOM, V_LVL, V_APP, V_CLO, ENV_EMPTY
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.hashmap import EMPTY32
 from mojolean.nbe import nbe_eval, nbe_quote, compare_nf, NF_DIFFER, NF_SAME_MODULO_LETS, NBE_FUEL, SELFCHECK_FUEL
 from mojolean.nbe_whnf import nbe_whnf, _spine, _enter
@@ -77,6 +77,8 @@ def nbe_check_type(mut k: Kernel, e: UInt32, t: UInt32) raises:
     except err:
         k.vals.busy = False
         var msg = String(err)
+        if msg == SOFT_LIMIT:
+            raise err^
         if msg == NBE_FUEL:
             k.nbe_skipped += 1
             return

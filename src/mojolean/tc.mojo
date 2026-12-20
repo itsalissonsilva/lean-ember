@@ -768,6 +768,7 @@ def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
 
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
     k.count_whnf_core()
+    k.tick()
     var kind = k.exprs.kind[Int(e)]
     if kind == E_FVAR:
         var v = k.lc_value[Int(k.exprs.ga(e))]
@@ -942,7 +943,7 @@ def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.kind[Int(f)] != E_CONST:
             return NONE
         var n = k.exprs.ga(f)
-        if is_nat_bin_op(k, n) and k.exprs.gb(f) == 0 and k.native_nat_ops.get(n) != EMPTY32:
+        if is_nat_bin_op(k, n) and k.exprs.gb(f) == 0 and k.native_nat_op(n):
             return reduce_bin_nat(k, n, k.exprs.gb(fa), k.exprs.gb(e))
     return NONE
 
@@ -1406,6 +1407,7 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     k.count_defeq()
+    k.tick()
     var q = quick_is_def_eq(k, t, s)
     if q != LUNDEF:
         # Direct callers of is_def_eq_core still reach here with t == s.

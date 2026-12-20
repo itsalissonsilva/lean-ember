@@ -104,22 +104,29 @@ struct ConstInfo(Copyable, Movable):
         return (self.kind == C_DEFN or self.kind == C_THM) and self.value != NONE
 
 
+comptime NO_LIMIT = Int(1) << 62
+
+
 struct Env(Movable):
     var consts: List[ConstInfo]
     var by_name: U32Map
     var quot_added: Int  # quotient constants added so far, in the order of the `Q_*` kinds
     var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce
+    # Constants at this index or later are invisible: a declaration checked after the whole
+    # export is read sees only the declarations before it (docs/PARALLEL.md).
+    var limit: Int
 
     def __init__(out self):
         self.consts = List[ConstInfo]()
         self.by_name = U32Map()
         self.quot_added = 0
         self.quot_init = False
+        self.limit = NO_LIMIT
 
     def find(self, name: UInt32) -> Int:
-        """Index of the constant named `name`, or -1."""
+        """Index of the constant named `name`, or -1 if there is none before `limit`."""
         var r = self.by_name.get(name)
-        if r >= REMOVED:
+        if r >= REMOVED or Int(r) >= self.limit:
             return -1
         return Int(r)
 
@@ -133,6 +140,13 @@ struct Env(Movable):
 
     def size(self) -> Int:
         return len(self.consts)
+
+    def truncate(mut self, n: Int):
+        """Drop the constants from index `n` on (a declaration being rolled back). Their names
+        are unique, since `check_name` rejects duplicates, so they become unknown again."""
+        while len(self.consts) > n:
+            self.by_name.put(self.consts[len(self.consts) - 1].name, REMOVED)
+            _ = self.consts.pop()
 
     def remove(mut self, name: UInt32):
         """Forget a constant (used to drop auxiliary nested-inductive types)."""

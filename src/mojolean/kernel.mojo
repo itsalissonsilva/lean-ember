@@ -76,6 +76,9 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 comptime CLOSED_SLOTS = 1 << 16
 
 
+comptime SOFT_LIMIT = "SOFT: step limit of the reader reached"
+
+
 struct Kernel(Movable):
     var names: NameTable
     var levels: LevelStore
@@ -98,6 +101,10 @@ struct Kernel(Movable):
     var lparams: List[UInt32]
     var safety: UInt8
     var eager_reduce: Bool
+    # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
+    # SOFT_LIMIT: the reader bounds inductive checks with it (loader.mojo)
+    var steps: Int
+    var step_limit: Int
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -194,6 +201,8 @@ struct Kernel(Movable):
         self.lparams = List[UInt32]()
         self.safety = 0
         self.eager_reduce = False
+        self.steps = 0
+        self.step_limit = Int(1) << 62
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -269,6 +278,18 @@ struct Kernel(Movable):
     # ------------------------------------------------------------------
 
     @always_inline
+    def native_nat_op(self, n: UInt32) -> Bool:
+        """Whether the Nat operation `n` reduces natively for the declaration being checked:
+        `native_nat_ops` maps it to the index of its definition, which must be visible."""
+        var at = self.native_nat_ops.get(n)
+        return at != EMPTY32 and Int(at) < self.env.limit
+
+    @always_inline
+    def tick(mut self) raises:
+        self.steps += 1
+        if self.steps > self.step_limit:
+            raise Error(SOFT_LIMIT)
+
     def count_infer(mut self):
         comptime if STATS:
             self.n_infer += 1

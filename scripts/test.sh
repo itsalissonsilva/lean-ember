@@ -131,11 +131,15 @@ print(d["tarball_url"])')
   # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
   # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
   # range aborts. The same build compiles the work counters in (-D STATS) and checks that
-  # --stats prints them.
-  echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked (-D ASSERT=all)"
-  mojo build -D ASSERT=all -D STATS -I src src/main.mojo -o build/mojolean-checked
+  # --stats prints them, and it checks every declaration after the whole export is read
+  # (-D TASK_BATCH), so declarations are checked against the environment before them, not the
+  # environment as read so far. Its low step bound for inductives read while declarations wait
+  # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
+  echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
+  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D SOFT_STEPS=16 -I src src/main.mojo -o build/mojolean-checked
   stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
   grep -q "^stats: infer [1-9]" <<<"$stats"
+  grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
   nbe_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
