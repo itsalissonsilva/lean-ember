@@ -15,8 +15,11 @@ unit_tests() {
   bash scripts/build.sh
   test -x build/mojolean
   python3 tests/unit/test_streaming.py build/mojolean
-  # the released build with worker processes, as shipped (their batches start at 2,048)
-  python3 tests/unit/test_streaming.py build/mojolean --jobs 4
+  # the released build with worker processes, as shipped (their batches start at 2,048);
+  # workers need Linux
+  if [ "$(uname)" = Linux ]; then
+    python3 tests/unit/test_streaming.py build/mojolean --jobs 4
+  fi
 
   echo "== bignat"
   mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
@@ -159,6 +162,7 @@ print(d["tarball_url"])')
   # so larger tests start them many times while the export is still being read, and some
   # inductives roll back (-D SOFT_STEPS) and wait for them. A worker waits 0.2 s before it
   # records a failure (-D FAILURE_DELAY_US), so the others take the declarations after it.
+  [ "$(uname)" = Linux ] || return 0  # workers need Linux
   echo "== worker processes: streaming input, Arena suite and extra tests with --jobs 4"
   python3 tests/unit/test_streaming.py build/mojolean-checked --jobs 4
   rm -f build/arena-results-jobs.json build/arena-extra-jobs.json

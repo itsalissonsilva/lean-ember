@@ -99,7 +99,7 @@ def main():
         if options and (arg == "--help" or arg == "-h"):
             print("usage: mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
-            print("  --jobs N     Check declarations in N worker processes (default 1: none).")
+            print("  --jobs N     Check declarations in N worker processes (default 1: none; Linux).")
             print("  --stats      Print work counters when built with -D STATS.")
             print("  --nbe-check  Compare normalization by evaluation with the kernel.")
             print("  --           Treat subsequent arguments as paths.")

@@ -44,8 +44,8 @@ Status: done. Each phase was one PR to the `parallel` branch, merged into `main`
    every declaration before it is checked, and the workers still running are then killed. A
    worker that dies fails the declaration it was checking. In this phase the queue was
    checked with workers at the end of the export, or when an inductive reached the reader's
-   step bound (phase 4 starts them while reading). Checking `std` takes 34.6 s with one job and 12.7, 10.2
-   and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
+   step bound (phase 4 starts them while reading). Checking `std` takes 34.6 s with one job
+   and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
    15.0 s, of which reading is 5.9 s. A worker hash-conses its new expressions in a table of
    its own and starts its per-declaration caches afresh (`Kernel.freeze`), since writing the
    inherited ones would copy them: the peak memory of the run (proportional set size of all
@@ -230,7 +230,7 @@ uses nothing from the runtime but memory allocation, which `fork` keeps working.
 
 ## Phases
 
-Each phase is one PR to `parallel`, with CI green and verdicts identical on the Arena
+Each phase was one PR to `parallel`, with CI green and verdicts identical on the Arena
 suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,
