@@ -7,7 +7,7 @@ the environment of the declarations before it.
 
 from std.time import perf_counter_ns
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE
+from mojolean.store import NONE, E_LAM, E_APP, E_CONST
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -169,9 +169,32 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     return (r1, r2, r3, r4)
 
 
+def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
+    """Match leanexport's usual application layout before scanning individual keys."""
+    if not j.c_match('{"app":{"arg":'):
+        return False
+    var arg = j.c_int()
+    if not j.c_match(',"fn":'):
+        return False
+    var f = j.c_int()
+    if not j.c_match('},"ie":'):
+        return False
+    var idx = j.c_int()
+    if not j.c_match("}") or j.pos != j.end:
+        return False
+    # Only a complete record may change the stores. Use the same index checks
+    # as the general decoder, including for sparse or out-of-order references.
+    var e = k.exprs.app(ld.expr_map.get(f, "expression"), ld.expr_map.get(arg, "expression"))
+    ld.expr_map.set(idx, e, "expression")
+    return True
+
+
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path."""
+    j.cur_begin(start, end)
+    if _app_record(k, ld, j):
+        return True
     j.cur_begin(start, end)
     j.c_expect(123)
     var which = 0  # 1 name, 2 level, 3 expr
@@ -426,18 +449,19 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     ld.current = String("")
     var t0 = perf_counter_ns()
     # Temporaries created while checking a definition-like declaration are referenced by
-    # nothing once it is in the environment (all caches are per declaration), so the
+    # nothing once it is in the environment (the closed cache excludes them), so the
     # expression store and local context are rolled back afterwards. Inductive and
     # quotient declarations keep theirs: derived recursors live in the environment.
-    var mark_e = k.exprs.size()
     var mark_lc = len(k.lc_type)
     var keeps = j.has(root, "inductive") or j.has(root, "quot")
+    if not keeps:
+        k.exprs.begin_temps()
     read_decl(k, ld, j, root)
     if not keeps:
-        k.exprs.truncate(mark_e)
-        while len(k.lc_type) > mark_lc:
-            _ = k.lc_type.pop()
-            _ = k.lc_value.pop()
+        k.stable_limit = 0
+        k.exprs.rollback()
+        k.lc_type.shrink(mark_lc)
+        k.lc_value.shrink(mark_lc)
     ld.check_ns += Int(perf_counter_ns() - t0)
 
 
@@ -620,6 +644,10 @@ def check_type_header(
     check_name(k, name)
     check_dup_lparams(k, lparams)
     k.reset(lparams.copy(), safety)
+    # Here the environment grows only by adding fresh names. The inductive
+    # checker, which can temporarily add and remove names, leaves this disabled.
+    if safety == SAFE:
+        k.stable_limit = k.exprs.temp_start
     var s = infer(k, type, False)
     _ = ensure_sort(k, s, type)
 
@@ -631,6 +659,22 @@ def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
     if k.nbe_check:
         nbe_selfcheck(k, type)
         nbe_selfcheck(k, value)
+
+
+def discards_argument(k: Kernel, value: UInt32) -> Bool:
+    """Recognize a constant function, including a call to an earlier one."""
+    if k.exprs.k(value) != E_LAM:
+        return False
+    var body = k.exprs.gb(value)
+    if not k.exprs.has_loose(body):
+        return True
+    if k.exprs.k(body) != E_APP:
+        return False
+    var f = k.exprs.ga(body)
+    if k.exprs.k(f) != E_CONST:
+        return False
+    var i = k.env.find(k.exprs.ga(f))
+    return i >= 0 and k.env.consts[i].unfold_first
 
 
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
@@ -668,6 +712,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
             reject("invalid definition for primitive " + k.name_str(name))
         if safety == SAFE:
             check_value(k, type, value)
+            ci.unfold_first = discards_argument(k, value)
             if string_prim:
                 check_string_primitive(k, ci)
             k.env.add(ci^)

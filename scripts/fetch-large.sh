@@ -3,6 +3,7 @@
 # Init and Std use a one-module Lake project. CSLib uses the Arena's pinned checkout.
 #
 #   scripts/fetch-large.sh [init] [std] [cslib] [init-4.34.1]
+#   scripts/fetch-large.sh init-4.38.0-rc1 std-4.38.0-rc1
 #
 # init-4.34.1 is the Lean 4.34.1 Init export behind the second native Nat reference. Lean 4.34.1
 # bundles no `leanexport`, so it uses lean4export v4.34.0 built on that toolchain.
@@ -11,7 +12,7 @@
 # the native Linux filesystem, because the exports are hundreds of MB.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
-TOOLCHAIN="leanprover/lean4:v4.36.0"   # the Lean version of the current Arena round
+TOOLCHAIN="leanprover/lean4:v4.36.0"
 LEAN4EXPORT_REV="076e8e57707e813375e8f9da8bf989799ace9680"  # lean4export v4.34.0
 # https://github.com/leanprover/lean-kernel-arena/blob/0702640f/tests/cslib.yaml
 CSLIB_REV="e60b7760d6300ca790bc6a9adf6ded47f5773953"
@@ -43,11 +44,13 @@ for t in "${tests[@]}"; do
   dir="$DATA/work/$t"
   unset EXPORTER
   case "$t" in
-    init|std)
+    init|std|init-4.38.0-rc1|std-4.38.0-rc1)
       mod="Init"
-      [ "$t" = std ] && mod="Std"
+      [[ "$t" == std* ]] && mod="Std"
+      version="$TOOLCHAIN"
+      [[ "$t" == *-4.38.0-rc1 ]] && version="leanprover/lean4:v4.38.0-rc1"
       mkdir -p "$dir"
-      echo "$TOOLCHAIN" > "$dir/lean-toolchain"
+      echo "$version" > "$dir/lean-toolchain"
       printf 'name = "test"\n\n[[lean_lib]]\nname = "Test"\n' > "$dir/lakefile.toml"
       echo "import $mod" > "$dir/Test.lean"
       mod="Test"

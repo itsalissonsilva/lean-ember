@@ -268,6 +268,15 @@ struct Json(Movable):
                 return False
         return True
 
+    @always_inline
+    def c_match(mut self, literal: StringSpan) -> Bool:
+        """Consume a literal byte sequence only if it fits within this record."""
+        var stop = self.pos + len(literal.as_bytes())
+        if stop > self.end or not self.c_is((self.pos, stop), literal):
+            return False
+        self.pos = stop
+        return True
+
     def c_int(mut self) raises -> Int:
         var value = self.c_uint()
         if value > INT_MAX_UNSIGNED:

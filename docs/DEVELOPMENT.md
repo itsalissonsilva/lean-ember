@@ -118,6 +118,51 @@ The fetch script installs [elan](https://github.com/leanprover/elan) if needed.
 for the official checker when its toolchain is installed. Lean Ember also reports
 how much time it spent reading and checking declarations.
 
+To reproduce the Lean 4.38.0-rc1 comparison on Linux, build each revision with
+the pinned Mojo compiler and run it on the same exports. The versioned names keep
+the Lean 4.36.0 files in place. The command below counts user-space instructions
+on machines that expose a hardware performance counter.
+
+```sh
+scripts/fetch-large.sh init-4.38.0-rc1 std-4.38.0-rc1
+scripts/build.sh
+ulimit -s unlimited
+for module in init std; do
+  file="${MOJO_LEAN_DATA:-$HOME/mojo-lean-data}/$module-4.38.0-rc1.ndjson"
+  sha256sum "$file"
+  /usr/bin/time -f 'peak RSS %M KiB' perf stat -e instructions:u -- ./build/mojolean "$file"
+done
+```
+
+For the [Lean 4.38.0-rc1 Mathlib test](https://arena.lean-lang.org/test/mathlib/),
+use a fresh work directory on a Linux filesystem with room for the Lean
+toolchain, Lake cache, build and 6.3 GiB export. The following commands run
+from the project root after `scripts/build.sh`. They check the exact revision
+and export digest before running the checker.
+
+```sh
+(
+  set -eu
+  checker="$PWD/build/mojolean"
+  work=$(mktemp -d "$HOME/mathlib-438.XXXXXX")
+  echo "Mathlib work directory $work"
+  git clone --depth 1 --branch v4.38.0-rc1 https://github.com/leanprover-community/mathlib4.git "$work/mathlib"
+  cd "$work/mathlib"
+  test "$(git rev-parse HEAD)" = 59eeb892afd065d2c2235b764388c2ea2f47e00b
+  lake exe cache get
+  lake build Mathlib
+  lake env "$(elan which leanexport)" Mathlib > "$work/mathlib.ndjson"
+  cd "$work"
+  echo "69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290  mathlib.ndjson" | sha256sum -c -
+  ulimit -s unlimited
+  /usr/bin/time -f 'wall %e s, peak RSS %M KiB' perf stat -e instructions:u -- "$checker" mathlib.ndjson
+)
+```
+
+The Arena counts `instructions` and limits wall time to 4,120 seconds. The
+local command counts user-space instructions and runs to completion, so it
+also works on a slower machine where the full counter is unavailable.
+
 ## Repository layout
 
 - [`src/main.mojo`](../src/main.mojo) implements the command line.

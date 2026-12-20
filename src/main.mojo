@@ -145,7 +145,7 @@ def main():
             print(
                 "stats: infer", k.n_infer, "whnf", k.n_whnf, "whnf_core", k.n_whnf_core,
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
-                "levels", len(k.levels.kind), "names", len(k.names.kind),
+                "levels", len(k.levels.kind), "names", len(k.names.kind), "closed_hits", k.n_closed_hits,
             )
             var settled = String("stats: defeq settled by")
             comptime for b in range(D_COUNT):
