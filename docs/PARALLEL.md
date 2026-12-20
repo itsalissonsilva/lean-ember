@@ -263,15 +263,18 @@ roadmap.
 
 ## The Arena
 
-The [Arena](https://arena.lean-lang.org/) ranks checkers by a virtual CPU time computed
-from instruction counts (6.0 G instructions per second), which, it notes, "does not reflect
-parallel processing capabilities that some checkers may use"; wall time is recorded but not
-ranked. Several processes are not forbidden (checkers run unsandboxed), but they add their
-instructions together, so workers do not improve the ranked time and can raise it a little
-(each `fork`, and caches each worker builds again). Timeouts are set from the official
-checker's wall times ([lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)),
-which workers do help with. The machine's cores, memory and any GPU are not published. So
-the checker defaults to one job, and `--jobs N` serves runs where wall time matters.
+The [Arena](https://arena.lean-lang.org/) ranks checkers by soundness and completeness
+first, then by the time of the `mathlib` test: a virtual CPU time computed from instruction
+counts (6.0 G instructions per second), which, it notes, "does not reflect parallel
+processing capabilities that some checkers may use". Wall time is recorded, not ranked.
+Several processes are not forbidden (checkers run unsandboxed), but `perf stat` counts the
+user-space instructions of every child process and thread, so workers do not improve the
+ranked time and can raise it a little (caches each worker builds again). The timeouts of
+the real-world and performance tests are set from the official checker's wall times
+([lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)), and enforced on
+wall time, which workers do help with. Checkers run on an 8-vCPU, 16 GB runner with no GPU
+(its `build-and-deploy.yml` workflow). So the checker defaults to one job, and `--jobs N`
+serves runs where wall time matters.
 
 ## References
 
