@@ -48,8 +48,8 @@ branches add up to the `defeq` total.
 
 ## Worker processes
 
-`build/mojolean --jobs N FILE.ndjson` checks the queued declarations in N worker processes on Linux
-(docs/PARALLEL.md); the verdict and diagnostic are the same as with one job. CI runs the
+`build/mojolean --jobs N FILE.ndjson` checks the queued declarations in N worker processes
+on Linux (docs/PARALLEL.md); the verdict and diagnostic are the same as with one job. CI runs the
 suite and the extra tests with `--jobs 4` and compares them with the run without workers
 (`tests/compare_results.py`); `tests/run_arena.py --checker-option=--jobs --checker-option=4`
 passes the option to each run. Work counters (`--stats`) add up the workers' counts; some

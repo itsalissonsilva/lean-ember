@@ -45,13 +45,13 @@ Status: done. Each phase was one PR to the `parallel` branch, merged into `main`
    worker that dies fails the declaration it was checking. In this phase the queue was
    checked with workers at the end of the export, or when an inductive reached the reader's
    step bound (phase 4 starts them while reading). Checking `std` takes 34.6 s with one job
-   and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
-   15.0 s, of which reading is 5.9 s. A worker hash-conses its new expressions in a table of
-   its own and starts its per-declaration caches afresh (`Kernel.freeze`), since writing the
-   inherited ones would copy them: the peak memory of the run (proportional set size of all
-   processes) is 1.0 GB with 4 workers and 1.1 GB with 12, against 0.72 GB with one job, and
-   was 1.9 and 4.0 GB before. CI runs the suite and
-   the extra tests with `--jobs 4` and compares every verdict and diagnostic.
+   and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s,
+   18.6, 16.1 and 15.0 s, of which reading is 5.9 s. A worker hash-conses its new
+   expressions in a table of its own and starts its per-declaration caches afresh
+   (`Kernel.freeze`), since writing the inherited ones would copy them: the peak memory of
+   the run (proportional set size of all processes) is 1.0 GB with 4 workers and 1.1 GB
+   with 12, against 0.72 GB with one job, and was 1.9 and 4.0 GB before. CI runs the suite
+   and the extra tests with `--jobs 4` and compares every verdict and diagnostic.
 
    Per-worker overlays on a shared store, the plan for threads, were built first and
    measured: every store access chooses between the base and the overlay, and interning
