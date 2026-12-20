@@ -538,7 +538,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     # quotient declarations keep theirs: derived recursors live in the environment.
     var mark_lc = k.lc_size()
     var keeps = j.has(root, "inductive") or j.has(root, "quot")
-    if keeps and len(ld.tasks) > 0:
+    if keeps and (len(ld.tasks) > ld.next_task or len(ld.flight) > 0):
         _read_bounded(k, ld, j, root, mark_lc)
     else:
         if not keeps:
@@ -1113,11 +1113,6 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
             raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
         ld.next_task = ld.launched
-        if ld.next_task == len(ld.tasks):
-            # nothing waits, so inductives are read without the step bound again
-            ld.tasks.clear()
-            ld.next_task = 0
-            ld.launched = 0
         return
     var t = ld.tasks[ld.next_task + fail].copy()
     ld.next_task += fail

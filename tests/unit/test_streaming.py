@@ -2,6 +2,7 @@
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
 import resource
+import signal
 import subprocess
 import sys
 import time
@@ -164,6 +165,15 @@ def main(checker, options):
             # Without the early stop, the worker checking `e` runs until it runs out of memory.
             if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
+        # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
+        # worker processes, instead of having them reaped out of its sight.
+        path.write_bytes(FAIL_THEN_DUPLICATE)
+        result = subprocess.run(
+            [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
+            preexec_fn=lambda: (unlimited_stack(), signal.signal(signal.SIGCHLD, signal.SIG_IGN)),
+        )
+        if result.returncode != 1 or "rejected: bad (line 220)" not in result.stdout:
+            raise AssertionError(f"SIGCHLD ignored: exit {result.returncode}\n{result.stdout}{result.stderr}")
         path.write_bytes(good)
         cli_cases = (
             (["--help"], 0, "usage: mojolean"),
