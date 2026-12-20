@@ -110,13 +110,6 @@ def const_index(k: Kernel, e: UInt32) -> Int:
     return k.env.find(k.exprs.ga(e))
 
 
-def instantiate_rev_range(mut k: Kernel, e: UInt32, start: Int, end: Int, args: List[UInt32]) -> UInt32:
-    var sub = List[UInt32](capacity=end - start)
-    for i in range(start, end):
-        sub.append(args[i])
-    return k.exprs.instantiate_rev(e, sub)
-
-
 def cheap_beta_reduce(mut k: Kernel, e: UInt32) -> UInt32:
     if k.exprs.kind[Int(e)] != E_APP:
         return e
@@ -199,20 +192,22 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var idx = k.env.find(name)
     if idx < 0:
         reject("unknown constant '" + k.name_str(name) + "'")
-    var ls = k.const_levels(e)
-    var lparams = k.env.consts[idx].lparams.copy()
-    if len(lparams) != len(ls):
+    var ll = k.exprs.gb(e)
+    var nl = k.lls.size(ll)
+    if len(k.env.consts[idx].lparams) != nl:
         reject("incorrect number of universe levels for '" + k.name_str(name) + "'")
     if not infer_only:
         if k.env.consts[idx].safety == UNSAFE and k.safety != UNSAFE:
             reject("invalid declaration, it uses unsafe declaration '" + k.name_str(name) + "'")
         if k.env.consts[idx].kind == C_DEFN and k.env.consts[idx].safety == PARTIAL and k.safety == SAFE:
             reject("invalid declaration, safe declaration must not contain partial declaration '" + k.name_str(name) + "'")
-        for i in range(len(ls)):
-            if not k.level_params_ok(ls[i]):
+        for i in range(nl):
+            if not k.level_params_ok(k.lls.at(ll, i)):
                 reject("invalid reference to undefined universe level parameter")
     var t = k.env.consts[idx].type
-    return k.instantiate_lparams(t, lparams, ls)
+    if nl == 0 or not k.exprs.has_lparam(t):
+        return t
+    return k.instantiate_lparams(t, k.env.consts[idx].lparams.copy(), k.const_levels(e))
 
 
 def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
@@ -258,11 +253,70 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.kind[Int(ftype)] == E_PI:
             ftype = k.exprs.gb(ftype)
         else:
-            ftype = instantiate_rev_range(k, ftype, j, i, args)
+            ftype = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
             ftype = ensure_pi(k, ftype, e)
             ftype = k.exprs.gb(ftype)
             j = i
-    return instantiate_rev_range(k, ftype, j, len(args), args)
+    return k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+
+
+def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
+    var atype = infer(k, a, False)
+    if dtype == atype:
+        k.count_defeq()
+        k.settled(D_SAME)
+        return
+    var ok: Bool
+    if k.is_app_of_arity(a, k.n_eagerReduce, 2):
+        var saved = k.eager_reduce
+        k.eager_reduce = True
+        ok = is_def_eq(k, dtype, atype)
+        k.eager_reduce = saved
+    else:
+        ok = is_def_eq(k, dtype, atype)
+    if not ok:
+        reject(
+            "application type mismatch: argument "
+            + pp(k, a, 300)
+            + " has type "
+            + pp(k, atype, 400)
+            + " but is expected to have type "
+            + pp(k, dtype, 400)
+        )
+
+
+def check_app(mut k: Kernel, e: UInt32) raises -> UInt32:
+    """Check arguments in order, substituting only the domain needed at each step.
+
+    A Pi body and the arguments so far represent the remaining type. Materialize it
+    when a reduction is needed to expose the next Pi, or when returning the result.
+    Bound each group so shared prefixes of long spines still get cached by infer.
+    """
+    comptime width = 8
+    var args = Array[UInt32, width](fill=0)
+    var start = width
+    var f = e
+    var t: UInt32
+    while True:
+        start -= 1
+        args[start] = k.exprs.gb(f)
+        f = k.exprs.ga(f)
+        if start == 0 or k.exprs.kind[Int(f)] != E_APP:
+            t = infer(k, f, False)
+            break
+        t = k.checked_type(f)
+        if t != EMPTY32:
+            break
+    var base = start
+    for i in range(start, width):
+        if k.exprs.kind[Int(t)] != E_PI:
+            t = k.exprs.instantiate_rev_span(t, Span(args)[base:i])
+            t = ensure_pi(k, t, e)
+            base = i
+        var domain = k.exprs.instantiate_rev_span(k.exprs.ga(t), Span(args)[base:i])
+        check_arg(k, args[i], domain)
+        t = k.exprs.gb(t)
+    return k.exprs.instantiate_rev_span(t, Span(args)[base:width])
 
 
 def infer_let(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
@@ -347,7 +401,7 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         if hit != EMPTY32:
             return hit
     else:
-        var hit = k.infer_c.get(e)
+        var hit = k.checked_type(e)
         if hit != EMPTY32:
             return hit
     var kind = k.exprs.kind[Int(e)]
@@ -365,29 +419,7 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         if infer_only:
             r = infer_app(k, e)
         else:
-            var f = k.exprs.ga(e)
-            var a = k.exprs.gb(e)
-            var ftype = ensure_pi(k, infer(k, f, infer_only), e)
-            var atype = infer(k, a, infer_only)
-            var dtype = k.exprs.ga(ftype)
-            var ok: Bool
-            if k.is_app_of_arity(a, k.n_eagerReduce, 2):
-                var saved = k.eager_reduce
-                k.eager_reduce = True
-                ok = is_def_eq(k, dtype, atype)
-                k.eager_reduce = saved
-            else:
-                ok = is_def_eq(k, dtype, atype)
-            if not ok:
-                reject(
-                    "application type mismatch: argument "
-                    + pp(k, a, 300)
-                    + " has type "
-                    + pp(k, atype, 400)
-                    + " but is expected to have type "
-                    + pp(k, dtype, 400)
-                )
-            r = k.exprs.instantiate1(k.exprs.gb(ftype), a)
+            r = check_app(k, e)
     elif kind == E_LAM:
         r = infer_lambda(k, e, infer_only)
     elif kind == E_PI:
@@ -414,6 +446,7 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         k.infer_i.put(e, r)
     else:
         k.infer_c.put(e, r)
+        k.remember_type(e, r)
     if k.nbe_check:
         nbe_check_type(k, e, r)
     return r
@@ -672,6 +705,17 @@ def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_
     return reduce_proj_core(k, sname, idx, c)
 
 
+def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
+    """Consume the leading lambdas and reapply any remaining arguments."""
+    var m = 0
+    var body = f
+    while m < len(args) and k.exprs.kind[Int(body)] == E_LAM:
+        body = k.exprs.gb(body)
+        m += 1
+    var inst = k.exprs.instantiate_rev_span(body, Span(args)[:m])
+    return k.exprs.mk_app_range(inst, args, m, len(args))
+
+
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
     k.count_whnf_core()
     var kind = k.exprs.kind[Int(e)]
@@ -690,14 +734,7 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
         var f0 = k.exprs.app_fn(e)
         var f = whnf_core(k, f0, cheap_proj)
         if k.exprs.kind[Int(f)] == E_LAM:
-            var args = k.exprs.app_args(e)
-            var m = 0
-            var body = f
-            while m < len(args) and k.exprs.kind[Int(body)] == E_LAM:
-                body = k.exprs.gb(body)
-                m += 1
-            var inst = instantiate_rev_range(k, body, 0, m, args)
-            r = whnf_core(k, k.exprs.mk_app_range(inst, args, m, len(args)), cheap_proj)
+            r = whnf_core(k, apply_lambda(k, f, k.exprs.app_args(e)), cheap_proj)
         elif f == f0:
             var red = reduce_recursor(k, e)
             if red != NONE:
@@ -739,14 +776,14 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
     if i < 0:
         return NONE
     var nl = k.lls.size(k.exprs.gb(e))
-    if nl > 0:
-        var hit = k.unfold_c.get(e)
-        if hit != EMPTY32:
-            return hit
+    if nl == 0:
+        return k.env.consts[i].value
+    var hit = k.unfold_c.get(e)
+    if hit != EMPTY32:
+        return hit
     var lparams = k.env.consts[i].lparams.copy()
     var r = k.instantiate_lparams(k.env.consts[i].value, lparams, k.const_levels(e))
-    if nl > 0:
-        k.unfold_c.put(e, r)
+    k.unfold_c.put(e, r)
     return r
 
 
@@ -757,6 +794,10 @@ def unfold_definition(mut k: Kernel, e: UInt32) -> UInt32:
         if f == NONE:
             return NONE
         var args = k.exprs.app_args(e)
+        # Both callers continue with whnf_core. Consume a leading lambda now
+        # to avoid interning the intermediate application and unpacking it again.
+        if k.exprs.kind[Int(f)] == E_LAM:
+            return apply_lambda(k, f, args)
         return k.exprs.mk_apps(f, args)
     return unfold_definition_core(k, e)
 
@@ -1111,6 +1152,14 @@ def _cont(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UI
     return (RS_FALSE, tn, sn)
 
 
+def has_argument(k: Kernel, var app: UInt32, target: UInt32) -> Bool:
+    while k.exprs.k(app) == E_APP:
+        if k.exprs.gb(app) == target:
+            return True
+        app = k.exprs.ga(app)
+    return False
+
+
 def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var dt = delta_index(k, tn)
     var ds = delta_index(k, sn)
@@ -1130,15 +1179,24 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
     var ht = k.env.consts[dt].hint_height
     var hsk = k.env.consts[ds].hint_kind
     var hs = k.env.consts[ds].hint_height
+    # Reducing an enclosing application can expose the other side unchanged,
+    # for example when the selected branch of a conditional is the target.
     if hint_lt(htk, ht, hsk, hs):
+        if has_argument(k, tn, sn):
+            return _cont(k, _delta(k, tn), sn)
         return _cont(k, tn, _delta(k, sn))
     if hint_lt(hsk, hs, htk, ht):
+        if has_argument(k, sn, tn):
+            return _cont(k, tn, _delta(k, sn))
         return _cont(k, _delta(k, tn), sn)
     if (
         k.exprs.kind[Int(tn)] == E_APP
         and k.exprs.kind[Int(sn)] == E_APP
         and dt == ds
         and htk == H_REGULAR
+        # A constant function may discard a costly argument. The hint only
+        # changes the order of reduction. Both unfolded results must agree.
+        and not k.env.consts[dt].unfold_first
         and not k.failure.contains(_failure_key(tn, sn))
     ):
         var lt = k.const_levels(k.exprs.app_fn(tn))

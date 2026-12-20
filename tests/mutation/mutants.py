@@ -105,10 +105,10 @@ MUTANTS = [
          why="Sort u has type Sort u (Type : Type)",
          old="        r = k.mk_sort(k.levels.succ(l))",
          new="        r = k.mk_sort(l)"),
-    dict(id="check-uses-infer-only-cache", file="tc.mojo",
+    dict(id="check-uses-infer-only-cache", file="kernel.mojo",
          why="checking reuses results computed without checking",
-         old="        var hit = k.infer_c.get(e)",
-         new="        var hit = k.infer_i.get(e)"),
+         old="        var hit = self.infer_c.get(e)",
+         new="        var hit = self.infer_i.get(e)"),
     # -- universe levels --
     dict(id="level-geq-always", file="store.mojo",
          why="every universe level is >= every other",

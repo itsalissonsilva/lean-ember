@@ -73,6 +73,9 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
+comptime CLOSED_SLOTS = 1 << 16
+
+
 struct Kernel(Movable):
     var names: NameTable
     var levels: LevelStore
@@ -97,6 +100,11 @@ struct Kernel(Movable):
     var eager_reduce: Bool
     var infer_i: U32Scratch
     var infer_c: U32Scratch
+    # Only safe definition headers and bodies can share checked, closed types.
+    # The low word is the exact expression id, the high word its type.
+    var closed_types: List[UInt64]
+    var stable_limit: Int
+    var n_closed_hits: Int
     var whnf_core_c: U32Scratch
     var whnf_c: U32Scratch
     var unfold_c: U32Scratch
@@ -188,6 +196,9 @@ struct Kernel(Movable):
         self.eager_reduce = False
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
+        self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
+        self.stable_limit = 0
+        self.n_closed_hits = 0
         self.whnf_core_c = U32Scratch()
         self.whnf_c = U32Scratch()
         self.unfold_c = U32Scratch()
@@ -287,12 +298,34 @@ struct Kernel(Movable):
     # per-declaration state
     # ------------------------------------------------------------------
 
+    @always_inline
+    def checked_type(mut self, e: UInt32) -> UInt32:
+        var hit = self.infer_c.get(e)
+        if hit != EMPTY32:
+            return hit
+        if Int(e) < self.stable_limit:
+            var entry = self.closed_types[Int(e) & (CLOSED_SLOTS - 1)]
+            if entry.cast[DType.uint32]() == e:
+                comptime if STATS:
+                    self.n_closed_hits += 1
+                return (entry >> 32).cast[DType.uint32]()
+        return EMPTY32
+
+    @always_inline
+    def remember_type(mut self, e: UInt32, t: UInt32):
+        # Both ids must survive rollback. Neither may depend on the current
+        # universe parameters or local context. infer already checked lbr(e).
+        if Int(max(e, t)) < self.stable_limit:
+            if (self.exprs.flags[Int(e)] | self.exprs.flags[Int(t)]) == 0 and not self.exprs.has_loose(t):
+                self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
+
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
         self.lparams = lparams^
         self.safety = safety
         self.eager_reduce = False
         self.infer_i.clear()
         self.infer_c.clear()
+        self.stable_limit = 0
         self.whnf_core_c.clear()
         self.whnf_c.clear()
         self.unfold_c.clear()

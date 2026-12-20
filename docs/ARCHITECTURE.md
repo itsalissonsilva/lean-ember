@@ -54,6 +54,37 @@ The CLI reads NDJSON into a reusable 1 MiB buffer. It carries an incomplete reco
 the next read and grows the buffer when a single record needs more space. The loader and
 term stores retain their state across reads, including export indices and line numbers.
 
+### Applications and reduction
+
+When checking `f a b`, the checker needs the type of `a` before it can check `b`.
+It keeps the remaining Pi body together with the arguments already checked, then
+substitutes those arguments into the next domain. If the next Pi is hidden behind a
+reduction, it applies the pending substitution before reducing the type. A fixed Mojo
+array holds up to eight arguments and each substitution borrows a span of that array.
+Longer applications go through ordinary inference at each group boundary, which also
+caches the type of the prefix.
+
+Unfolding a definition whose body starts with a lambda consumes the supplied
+arguments directly. For example, when `f x := g (h x)` and `g` ignores its argument,
+the checker unfolds `f` and `g` before attempting to compare the arguments of two
+calls to `f`. This changes which reduction it tries first. It still checks the type
+of each argument and compares the resulting terms.
+
+### Cache lifetime
+
+A safe declaration can reuse the checked type of a closed expression from an earlier
+declaration because the loader adds fresh names and leaves earlier definitions intact.
+The cache has 65,536 slots and stores both 32-bit IDs in one word. A lookup compares
+the full expression ID, so a collision can only evict a result. Both IDs must predate
+the current declaration and both terms must be independent of local variables and
+universe parameters. Inference without checking uses its own cache. Sharing stays
+disabled while checking inductives, where temporary names can disappear.
+
+For each declaration whose temporary nodes can be discarded, the expression store
+records the hash slots it fills. If the table grows, the store reinserts permanent
+nodes first, then rebuilds the log as it places temporary nodes. Clearing the logged
+slots therefore leaves every permanent node reachable along its probe chain.
+
 ### Example: one definition, accepted and rejected
 
 The Arena test `good/tutorial/004_dependentType` contains one definition:

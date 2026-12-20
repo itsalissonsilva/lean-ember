@@ -1,13 +1,9 @@
-"""Randomized test of ExprStore.truncate, the per-declaration rollback.
+"""Randomized test of ExprStore.rollback.
 
-Each round marks the store size, interns random nodes (some already present, many new),
-truncates back to the mark, and checks that the store holds exactly the nodes below the
-mark: each of them still interns to its id, and every dropped node is new again. Undoing
-insertions newest first needs no backward shift in `_unslot` unless the table was rebuilt
-in between, so every few rounds a fresh store grows its table inside the round (the table
-starts at 2^16 slots and grows past 2^15 nodes). The key space is small so that probe
-chains collide.
-Run: mojo run -I src tests/unit/test_truncate.mojo
+Each round interns random nodes, rolls back, then checks every old and new id.
+Some rounds force a resize while temporary nodes are present. The permanent
+nodes must still be reachable after clearing the rebuilt temporary slot log.
+The small key space makes probe chains collide.
 """
 
 from mojolean.store import ExprStore
@@ -40,6 +36,7 @@ def main() raises:
                 var t = rand_node()
                 kept[key(t[0], t[1], t[2], t[3])] = s.intern(t[0], t[1], t[2], t[3], 0, 0)
         var mark = s.size()
+        s.begin_temps()
         var slots_before = s.mask + 1
         var added = Dict[UInt64, UInt32]()
         var n = Int(random_ui64(20000, 40000)) if r % 8 == 1 else Int(random_ui64(0, 500))
@@ -59,7 +56,7 @@ def main() raises:
                 added[kk] = id
         if s.mask + 1 != slots_before:
             grown += 1
-        s.truncate(mark)
+        s.rollback()
         if s.size() != mark:
             raise Error("truncate left " + String(s.size()) + " nodes, mark " + String(mark))
         for item in kept.items():
@@ -70,14 +67,16 @@ def main() raises:
             if id != item.value or s.size() != mark:
                 raise Error("a node below the mark was lost")
         for item in added.items():
+            s.begin_temps()
             var kk = item.key
             var id = s.intern(
                 UInt8(kk >> 48), UInt32((kk >> 32) & 0xFFFF), UInt32((kk >> 16) & 0xFFFF), UInt32(kk & 0xFFFF), 0, 0
             )
             if Int(id) != mark:
                 raise Error("a dropped node was still in the table")
-            s.truncate(mark)
-        s.truncate(mark)  # nothing to drop
+            s.rollback()
+        s.begin_temps()
+        s.rollback()  # nothing to drop
         if r % 8 == 5:  # sometimes keep what was added, so the kept set grows
             for item in added.items():
                 var kk = item.key
