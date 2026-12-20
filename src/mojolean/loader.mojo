@@ -52,7 +52,7 @@ comptime T_OPAQUE: UInt8 = 4
 
 # Reduction steps an inductive or quotient declaration may take while earlier declarations
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
-# `init` or `std` reaches it (`--stats` counts rollbacks).
+# `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
 comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
 
 # Queued declarations are checked once this many are waiting, while their expressions are

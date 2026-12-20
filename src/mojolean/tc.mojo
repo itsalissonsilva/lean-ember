@@ -536,8 +536,8 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     if mk == NONE:
         decline("String literal without String.ofList in the environment")
     var s = k.strs[Int(k.exprs.ga(e))].copy()
-    # the expansion makes four nodes per character; one step per 8 bytes keeps a step about
-    # as costly as one of `_nat_op_cost`
+    # the expansion makes four nodes per character; one step per 8 bytes bounds it like
+    # `_nat_op_cost` bounds Nat work
     if k.bounded():
         k.charge(min(s.byte_length() // 8 + 1, k.step_limit + 1))
     var no_levels = List[UInt32]()

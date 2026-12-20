@@ -17,9 +17,10 @@ Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
    reduction steps (`-D SOFT_STEPS`), which also bounds the recursion depth, so a
    non-terminating body before an inductive cannot exhaust the stack. Native Nat operations
    charge their work in 64-bit limbs and String literal expansion one step per 8 bytes, so
-   one step cannot take long either. Past the bound they are rolled back, the waiting tasks
-   are checked, and they run again without it; no inductive in `init` or `std` reaches it
-   (`--stats` counts rollbacks). CI's checked build defers every task to the end and sets
+   one step cannot take long either. Past the bound the inductive is rolled back, the
+   waiting tasks are checked, and the inductive runs again without the bound; no inductive
+   in `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
+   CI's checked build defers every task to the end and sets
    the bound to 16, so some inductives roll back. Verdicts and messages match `main` on all
    274 test files. On `init` and `std` instructions are 0.7% above `main` (`std`: 199.1G
    against 197.8G), while cycles (146.5G to 148.4G against 148.0G to 151.6G) and peak RSS
