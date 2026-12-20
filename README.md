@@ -85,7 +85,7 @@ Performance changes are measured against the previous build on the same exports.
 - [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
 - [ ] Keep caches for closed terms across declarations (per-declaration reset today)
 - [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations. See the [design proposal and progress](docs/NBE.md).
-- [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order.
+- [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. See the [design proposal](docs/PARALLEL.md).
 - [ ] SIMD newline/structural scanning in the reader
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
