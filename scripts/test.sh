@@ -15,6 +15,8 @@ unit_tests() {
   bash scripts/build.sh
   test -x build/mojolean
   python3 tests/unit/test_streaming.py build/mojolean
+  # the released build with worker processes, as shipped (their batches start at 2,048)
+  python3 tests/unit/test_streaming.py build/mojolean --jobs 4
 
   echo "== bignat"
   mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli

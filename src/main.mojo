@@ -12,6 +12,7 @@ from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.stats import STATS
 from mojolean.loader import Loader, process_line, finish, drain
 from mojolean.json import Json
+from mojolean.procs import WORKERS_SUPPORTED
 
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
@@ -91,6 +92,9 @@ def main():
                 usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
             if jobs < 1 or jobs > MAX_JOBS:
                 usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            comptime if not WORKERS_SUPPORTED:
+                if jobs > 1:
+                    usage_error("--jobs above 1 needs Linux")
             continue
         if options and (arg == "--help" or arg == "-h"):
             print("usage: mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson")

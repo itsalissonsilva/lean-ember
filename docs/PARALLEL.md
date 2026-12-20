@@ -1,8 +1,8 @@
-# Checking declarations in parallel: design proposal
+# Checking declarations in parallel
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per phase.
+Status: done. Each phase was one PR to the `parallel` branch, merged into `main` in #60.
 
 ## Progress
 
@@ -42,9 +42,9 @@ Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per ph
    197.43G instructions both). Workers claim queued declarations in file order from a
    counter in shared memory; the first failure in file order is the verdict, final once
    every declaration before it is checked, and the workers still running are then killed. A
-   worker that dies fails the declaration it was checking. With workers the queue is checked
-   at the end of the export, or when an inductive reaches the reader's step bound (or every
-   `-D PAR_BATCH` declarations). Checking `std` takes 34.6 s with one job and 12.7, 10.2
+   worker that dies fails the declaration it was checking. In this phase the queue was
+   checked with workers at the end of the export, or when an inductive reached the reader's
+   step bound (phase 4 starts them while reading). Checking `std` takes 34.6 s with one job and 12.7, 10.2
    and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
    15.0 s, of which reading is 5.9 s. A worker hash-conses its new expressions in a table of
    its own and starts its per-declaration caches afresh (`Kernel.freeze`), since writing the
@@ -161,7 +161,7 @@ Today the verdict is the first failure while streaming, or, if there is none, th
 failing unsafe or partial body, which `finish` checks at the end. The new order is the
 same: failures are ordered by (stage, line). Stage 1 holds the reader's own failures
 (malformed records, unsupported formats, name checks, inductive errors), safe
-declarations, and the headers of unsafe and partial definitions (`check_type_header` and
+declarations, and the headers of unsafe and partial definitions (`check_header_type` and
 the primitive checks, which run while streaming today); stage 2 holds only the values of
 unsafe and partial definitions. Each failure records its kind (rejection, decline or
 internal error, exit 1, 2 or 3), its line and its subject, which are what the final

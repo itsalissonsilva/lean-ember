@@ -2,11 +2,15 @@
 
 A worker is a `fork` of the checker: it inherits the reader's stores and environment copy on
 write, so the checking code runs unchanged, with no locking and no extra cost per access. The
-workers and the parent communicate through one anonymous shared mapping. Linux only.
+workers and the parent communicate through one anonymous shared mapping. Linux only: the
+constants below are Linux's, and `main` rejects `--jobs` above 1 elsewhere.
 """
 
 from std.ffi import external_call
 from std.atomic import Atomic
+from std.sys import CompilationTarget
+
+comptime WORKERS_SUPPORTED = CompilationTarget.is_linux()
 
 comptime _PROT_READ_WRITE: Int32 = 0x1 | 0x2
 comptime _MAP_SHARED_ANONYMOUS: Int32 = 0x01 | 0x20
@@ -57,7 +61,8 @@ def fork_worker() -> Int:
     var parent = external_call["getpid", Int32]()
     var pid = Int(external_call["fork", Int32]())
     if pid == 0:
-        _ = external_call["prctl", Int32](_PR_SET_PDEATHSIG, Int(SIGKILL), 0, 0, 0)
+        comptime if WORKERS_SUPPORTED:
+            _ = external_call["prctl", Int32](_PR_SET_PDEATHSIG, Int(SIGKILL), 0, 0, 0)
         if external_call["getppid", Int32]() != parent:
             exit_now(1)
     return pid
@@ -96,4 +101,5 @@ def term_signal(status: Int32) -> Int:
 def default_sigchld():
     """Restore the default action of SIGCHLD. A run started with it ignored (which `exec`
     keeps) would have its workers reaped by the kernel, out of the parent's sight."""
-    _ = external_call["signal", Int](Int32(17), Int(0))
+    comptime if WORKERS_SUPPORTED:
+        _ = external_call["signal", Int](Int32(17), Int(0))
