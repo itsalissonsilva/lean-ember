@@ -990,8 +990,12 @@ def _drain_parallel(mut k: Kernel, mut ld: Loader) raises:
     # one and before recording it).
     for i in range(min(fail, n)):
         if sh.byte(done_at + i)[] != 1:
+            var lost = ld.tasks[ld.next_task + i].copy()
+            ld.line_no = lost.line
+            ld.decl_line = lost.line
+            ld.current = k.name_str(k.env.consts[lost.idx].name)
             ld.failed = True
-            raise Error("a worker process ended without checking a declaration")
+            raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
         return
     var t = ld.tasks[ld.next_task + fail].copy()

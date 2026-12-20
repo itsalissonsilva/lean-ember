@@ -4,6 +4,7 @@
 import resource
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -132,7 +133,8 @@ def main(checker, options):
         ("failure before a record error", b"\n".join(BAD) + b'\n{"ie":0,"sort":0}',
          1, "rejected: cafÃ© (line 5): REJECT: declaration type mismatch"),
         ("forward reference", b"\n".join(FORWARD), 1, "rejected: cafÃ© (line 5): REJECT: unknown constant"),
-        ("long diagnostic", b"\n".join(FORWARD_LONG), 1, "REJECT: unknown constant '" + LONG.decode() + "'\n"),
+        ("long diagnostic", b"\n".join(FORWARD_LONG), 1,
+         "rejected: cafÃ© (line 5): REJECT: unknown constant '" + LONG.decode() + "'\n"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
         ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
@@ -141,12 +143,16 @@ def main(checker, options):
         path = Path(tmp) / "input.ndjson"
         for name, data, code, diagnostic in cases:
             path.write_bytes(data)
+            start = time.monotonic()
             result = subprocess.run(
                 [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
                 preexec_fn=unlimited_stack,
             )
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+            # Without the early stop, the worker checking `e` runs until it runs out of memory.
+            if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
+                raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
         path.write_bytes(good)
         cli_cases = (
             (["--help"], 0, "usage: mojolean"),
