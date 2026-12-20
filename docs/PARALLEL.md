@@ -2,7 +2,7 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phases 1 to 3 done. Work happens on the `parallel` branch, one PR per phase.
+Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per phase.
 
 ## Progress
 
@@ -57,6 +57,34 @@ Status: phases 1 to 3 done. Work happens on the `parallel` branch, one PR per ph
    measured: every store access chooses between the base and the overlay, and interning
    probes two tables, which cost 16% more cycles on `init` with no worker at all (5% from
    the accessors alone). Processes need neither.
+4. **Reading while workers check.** Workers start on the declarations queued so far while
+   the reader goes on (`_overlap`), once the previous batch is done and at least 2,048
+   declarations (`-D PAR_BATCH`) and a quarter of those given to workers so far wait. Once
+   a declaration of a batch fails, the reader stops after the declaration it is reading,
+   waits until the failure is final, and reports it: the declarations after it in the file
+   come later. End-to-end times (6
+   cores, 12 threads; phase 3 in brackets):
+
+   | Jobs | `init` | `std` |
+   | ---: | ---: | ---: |
+   | 1 | 22.0 s (21.8) | 38.8 s (41.6) |
+   | 2 | 10.8 s (14.0) | 19.6 s (26.0) |
+   | 4 | 6.5 s (10.0) | 11.3 s (17.8) |
+   | 6 | 7.2 s (8.4) | 11.9 s (15.3) |
+   | 12 | 6.9 s (7.5) | 12.7 s (14.9) |
+
+   The one-job row runs the same code in both; back-to-back runs on this laptop vary by up
+   to 7%. Reading `std` alone takes 5.4 s; it takes 7.3 s alongside 4 workers and 9.5 to 10.2 s
+   alongside 6 or 12, which share its caches and memory bandwidth: this laptop is fastest
+   with 4. The peak memory (proportional set size of all processes) is 1.05 to 1.3 GB with
+   2 to 12 workers, against 0.72 GB with one job. Batches grow because every start copies
+   the reader's page tables, and each page the reader writes afterwards is copied again:
+   with batches of a fixed 2,048 declarations, the reader took 1.6 million page faults with
+   12 workers, against 220,000 to 490,000 with growing batches. Lowering the workers'
+   priority (`nice` 10) changed nothing, and starting at most 3 or 4 workers while reading
+   (all of them for the rest) gained about 1 s with 12 jobs, within the noise of
+   back-to-back runs, so neither was kept. CI's checked build starts workers on as few as
+   64 declarations, so the suite starts them many times while reading.
 
 ## Why
 
@@ -97,12 +125,19 @@ compiler). Measured on the development machine (12 logical CPUs):
 - Worker threads get the stack limit of the process: with `ulimit -s unlimited`, as the
   Arena runs the checker, a worker recursed 2 million frames, like the main thread; with 8
   MB both overflow at the same depth.
+- Threads made with `pthread_create` through `external_call` (no MAX) do not: with the
+  default attributes a thread overflowed below a million frames even with `ulimit -s
+  unlimited`, and with a 4 GB stack (`pthread_attr_setstacksize`) it recursed 10 million.
 - Built binaries link `libAsyncRTMojoBindings.so` and the other runtime libraries from the
   environment, as they already link `libKGENCompilerRTShared.so`.
 
 The same synthetic job with 12 `fork`ed processes and the counter in shared memory took 398
 ms. Processes need no new dependency, keep the checking code and its single-job cost as
-they are, and isolate a worker that overflows its stack.
+they are, and isolate a worker that overflows its stack. Threads would share the stores and
+caches, which the checker writes on every check: the overlays that keep them apart cost 16%
+of cycles with no worker (Progress, item 3). A thread that does not terminate cannot be
+killed either, only asked to stop from the reduction loop. What threads would save is the
+`fork` and the pages the reader copies after it (Progress, item 4).
 
 ## Design
 
@@ -116,8 +151,9 @@ they are, and isolate a worker that overflows its stack.
    declarations on the spot, since they derive recursors that later declarations use.
    Definitions, theorems and opaque declarations become tasks.
 2. **Checking**, in N worker processes: each takes the next task from a counter in shared
-   memory. The reader waits while workers run; every entry of `env.consts` that inductive
-   checking edits after `add` is final before the first worker starts.
+   memory. The reader goes on while workers run; a worker sees the stores and environment
+   as they were when it was forked, so entries of `env.consts` that inductive checking
+   edits later are not seen, and every one it needs (those before its tasks) is final.
 
 ### Same verdict as the streaming checker
 
@@ -167,13 +203,15 @@ native Nat operation (with no stage-1 failure, all of their checks passed).
 
 ### Worker processes
 
-A worker is a `fork` of the checker made when the queue is checked (`procs.mojo`,
-`_drain_parallel` in `loader.mojo`). It shares every page with the reader until it writes
+A worker is a `fork` of the checker made when a batch of the queue is started (`procs.mojo`,
+`_launch` and `_collect` in `loader.mojo`). It shares every page with the reader until it writes
 one, so it reads the stores, the environment and the position-indexed flags as the reader
 left them, with no locking and no change to the checking code. One anonymous shared
 mapping holds the next task to claim, the first failed task, each worker's current task,
 failure message and work counters (summed for `--stats`), and one byte per task set once it
-is checked. The parent polls it to stop the workers early, and reaps them; a worker is
+is checked. The reader looks at it after each declaration it reads, to collect a finished
+or failed batch; collecting polls it to stop the workers early once a failure is final, and
+reaps them; a worker is
 killed when the parent exits (`PR_SET_PDEATHSIG`), so a run stopped by a timeout leaves
 none behind. Linux only.
 
@@ -206,7 +244,7 @@ suite, the extra tests, `init` and `std`.
    suite with and without workers. Done; see Progress.
 4. **Overlap reading with checking**: start workers on the declarations read so far while
    the reader goes on, since reading is now a third of the run with 12 workers. Benchmark
-   `init` and `std` at 1, 2, 4, 6 and 12 jobs, with peak memory.
+   `init` and `std` at 1, 2, 4, 6 and 12 jobs, with peak memory. Done; see Progress.
 
 GPU work follows on a machine with an NVIDIA GPU, starting from the GPU items in the
 roadmap.
@@ -215,9 +253,11 @@ roadmap.
 
 - **Memory** grows with workers: each has its own caches and new expressions, and copies
   the pages it writes. Measured in phase 3; `--jobs` lets a run trade speed for memory.
-- **Overlapping reading with checking** (phase 4) would let workers see entries of
-  `env.consts` that inductive checking still edits; workers forked after an inductive is
-  read do not, since they see a snapshot.
+- **Overlapping reading with checking** (phase 4): workers see a snapshot taken when they
+  are forked, so entries of `env.consts` that inductive checking edits later are never
+  seen half done; tasks only use constants before them, all read before the fork.
+- **More workers than the memory system feeds**: past 4 jobs on a 6-core laptop the
+  reader slows down more than the workers gain. The best `--jobs` depends on the machine.
 - **Portability**: workers use `fork`, `mmap`, `prctl` and `waitpid`, so `--jobs` above 1
   needs Linux (as CI and the Arena use).
 
