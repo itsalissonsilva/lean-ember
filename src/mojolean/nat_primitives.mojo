@@ -48,7 +48,7 @@ def _same_ids(a: List[UInt32], b: List[UInt32]) -> Bool:
     return True
 
 
-def _matches(expected: ConstInfo, actual: ConstInfo) -> Bool:
+def _matches(expected: ConstInfo, actual: ConstInfo, lean_438_rules: Bool) -> Bool:
     if expected.kind != actual.kind or expected.safety != actual.safety:
         return False
     if expected.kind == C_REC:
@@ -62,6 +62,15 @@ def _matches(expected: ConstInfo, actual: ConstInfo) -> Bool:
         return (
             expected.num_params == actual.num_params
             and _same_ids(expected.all, actual.all) and _same_ids(expected.ctors, actual.ctors)
+            and (
+                not lean_438_rules or (
+                    expected.is_impredicative == actual.is_impredicative
+                    and expected.has_large_elim == actual.has_large_elim
+                    and expected.has_projections == actual.has_projections
+                    and expected.has_eta == actual.has_eta
+                    and expected.k == actual.k
+                )
+            )
         )
     if expected.kind == C_CTOR:
         return expected.induct == actual.induct
@@ -71,10 +80,12 @@ def _matches(expected: ConstInfo, actual: ConstInfo) -> Bool:
 struct NatReference(Movable):
     var env: Env
     var requires: Dict[UInt32, List[UInt32]]
+    var lean_438_rules: Bool
 
     def __init__(out self):
         self.env = Env()
         self.requires = Dict[UInt32, List[UInt32]]()
+        self.lean_438_rules = False
 
     def matches(self, k: Kernel, ci: ConstInfo) -> Bool:
         """Whether `ci` and every declaration it requires are the reference ones, so that the
@@ -82,7 +93,9 @@ struct NatReference(Movable):
         reference (an unsupported Lean release, or a modified definition) is not reduced natively:
         it is checked and unfolded like any other definition."""
         var expected = self.env.find(ci.name)
-        if not k.nat_validated or expected < 0 or not _matches(self.env.consts[expected], ci):
+        if not k.nat_validated or self.lean_438_rules != k.lean_438_rules or expected < 0:
+            return False
+        if not _matches(self.env.consts[expected], ci, self.lean_438_rules):
             return False
         var deps = self.requires.get(ci.name)
         if not deps:
@@ -90,7 +103,7 @@ struct NatReference(Movable):
         for name in deps.value():
             var reference = self.env.find(name)
             var actual = k.env.find(name)
-            if reference < 0 or actual < 0 or not _matches(self.env.consts[reference], k.env.consts[actual]):
+            if reference < 0 or actual < 0 or not _matches(self.env.consts[reference], k.env.consts[actual], self.lean_438_rules):
                 return False
         return True
 
