@@ -64,6 +64,7 @@ struct ValueStore(Movable):
     # weak head normal forms (nbe_whnf.mojo): whnf_core and whnf
     var whnf_core_v: U32Scratch
     var whnf_v: U32Scratch
+    var whnf_core_cheap_v: U32Scratch  # whnf_core with cheap projections
     # types of values (nbe_type.mojo)
     var type_v: U32Scratch
     # values of recursor rule right-hand sides: (rule rhs, head constant) -> value
@@ -100,6 +101,7 @@ struct ValueStore(Movable):
         self.ref_nf_lets = U32Scratch()
         self.whnf_core_v = U32Scratch()
         self.whnf_v = U32Scratch()
+        self.whnf_core_cheap_v = U32Scratch()
         self.type_v = U32Scratch()
         self.rule_v = U64Scratch()
         self.failure = U64Scratch()
@@ -130,6 +132,7 @@ struct ValueStore(Movable):
         self.ref_nf_lets.clear()
         self.whnf_core_v.clear()
         self.whnf_v.clear()
+        self.whnf_core_cheap_v.clear()
         self.type_v.clear()
         self.rule_v.clear()
         self.failure.clear()

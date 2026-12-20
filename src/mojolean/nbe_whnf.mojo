@@ -223,17 +223,16 @@ def _proj_reduce(mut k: Kernel, shape: UInt32, s: UInt32, cheap: Bool = False) r
 def nbe_whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
     """`whnf_core` on values: let-bound free variables, iota, quotients and projections.
     `cheap` is `cheap_proj`: a projection's structure is reduced by `whnf_core` instead of
-    `whnf`, and the result is not cached."""
+    `whnf`. Both forms are deterministic, so each has its own memo."""
     var kind = k.vals.k(v)
     if kind == V_ATOM:
         var def_ = _let_value(k, v)
         return v if def_ == NONE else nbe_whnf_core(k, nbe_eval(k, def_, ENV_EMPTY), cheap)
     if kind != V_APP and kind != V_PROJ:
         return v
-    if not cheap:
-        var hit = k.vals.whnf_core_v.get(v)
-        if hit != EMPTY32:
-            return hit
+    var hit = k.vals.whnf_core_cheap_v.get(v) if cheap else k.vals.whnf_core_v.get(v)
+    if hit != EMPTY32:
+        return hit
     _enter(k)
     var r = v
     if kind == V_PROJ:
@@ -262,7 +261,9 @@ def nbe_whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt3
                 if red != NONE:
                     r = nbe_whnf_core(k, red, cheap)
     k.vals.depth -= 1
-    if not cheap:
+    if cheap:
+        k.vals.whnf_core_cheap_v.put(v, r)
+    else:
         k.vals.whnf_core_v.put(v, r)
     return r
 
