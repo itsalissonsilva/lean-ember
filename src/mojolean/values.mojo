@@ -66,6 +66,8 @@ struct ValueStore(Movable):
     var whnf_v: U32Scratch
     # types of values (nbe_type.mojo)
     var type_v: U32Scratch
+    # values of recursor rule right-hand sides: (rule rhs, head constant) -> value
+    var rule_v: U64Scratch
     # lazy delta pairs whose arguments were already found unequal (nbe_defeq.mojo)
     var failure: U64Scratch
     # pairs of values found definitionally equal (nbe_defeq.mojo), as `eqv` for expressions
@@ -99,6 +101,7 @@ struct ValueStore(Movable):
         self.whnf_core_v = U32Scratch()
         self.whnf_v = U32Scratch()
         self.type_v = U32Scratch()
+        self.rule_v = U64Scratch()
         self.failure = U64Scratch()
         self.equal = U64Scratch()
         self.stack = List[UInt32]()
@@ -128,6 +131,7 @@ struct ValueStore(Movable):
         self.whnf_core_v.clear()
         self.whnf_v.clear()
         self.type_v.clear()
+        self.rule_v.clear()
         self.failure.clear()
         self.equal.clear()
         self.stack.clear()
@@ -207,13 +211,8 @@ struct ValueStore(Movable):
 
     def push(mut self, env: UInt32, v: UInt32) -> UInt32:
         """The environment `env` extended with `v` as de Bruijn index 0."""
-        var key = _pair(v, env)
-        var hit = self.envs.get(key)
-        if hit != EMPTY32:
-            return hit
         var id = UInt32(len(self.env_head))
         self.env_head.append(v)
         self.env_tail.append(env)
         self.env_open.append(self.open[Int(v)] or self.env_open[Int(env)])
-        self.envs.put(key, id)
         return id

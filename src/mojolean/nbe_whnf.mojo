@@ -187,12 +187,18 @@ def _inductive_reduce(mut k: Kernel, head: UInt32, args: List[UInt32]) raises ->
     var nfields = k.env.consts[ri].rule_nfields[rule]
     if nfields > len(major_args):
         return NONE
-    var ls = k.const_levels(head)
-    var lparams = k.env.consts[ri].lparams.copy()
-    if len(ls) != len(lparams):
-        return NONE
-    var rhs = k.instantiate_lparams(k.env.consts[ri].rule_rhs[rule], lparams, ls)
-    var r = nbe_eval(k, rhs, ENV_EMPTY)
+    # The value of the rule's right-hand side depends only on the rule and on the universe
+    # levels, which the interned head constant carries.
+    var rhs0 = k.env.consts[ri].rule_rhs[rule]
+    var key = (UInt64(rhs0) << 32) | UInt64(head)
+    var r = k.vals.rule_v.get(key)
+    if r == EMPTY32:
+        var ls = k.const_levels(head)
+        var lparams = k.env.consts[ri].lparams.copy()
+        if len(ls) != len(lparams):
+            return NONE
+        r = nbe_eval(k, k.instantiate_lparams(rhs0, lparams, ls), ENV_EMPTY)
+        k.vals.rule_v.put(key, r)
     r = _apply_range(k, r, args, 0, nparams + nmotives + nminors)
     r = _apply_range(k, r, major_args, len(major_args) - nfields, len(major_args))
     return _apply_range(k, r, args, major_idx + 1, len(args))
@@ -267,6 +273,8 @@ def _reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
         return NONE
     var c = _const_head(k, _head(k, v))
     if c == NONE:
+        return NONE
+    if c != k.e_nat_succ and not is_nat_bin_op(k, k.exprs.ga(c)):
         return NONE
     var args = List[UInt32]()
     _ = _spine(k, v, args)
