@@ -1,5 +1,58 @@
 # Results
 
+## Lean 4.38.0-rc1 full Mathlib on `d22832c`
+
+Lean Ember accepted all **820,355 declarations** in the Arena Mathlib export.
+The file matched the Arena's SHA-256 digest and contained 118,667,316 lines
+in 6,744,548,877 bytes. The [development guide](DEVELOPMENT.md#reproduce-the-benchmarks)
+gives the pinned revision and commands to reproduce the export.
+
+| Measurement | Local result |
+| --- | ---: |
+| Retired user-space instructions | 3,937,572,504,910 |
+| Peak RSS | 5.87 GiB |
+| Wall time including startup and cleanup | 5,387.34 s |
+| Checking declarations | 4,821.02 s |
+| Reading the export | 334.32 s |
+
+The run used Mojo 1.3.0 on an Intel Core i7-8650U under Ubuntu 24.04 on WSL 2.
+The hardware counter ran for the entire measurement. This machine exceeded the
+[Arena wall-time limit](https://arena.lean-lang.org/test/mathlib/) of 4,120 seconds.
+We let the checker finish to measure the full workload.
+
+The [Arena results](https://arena.lean-lang.org/results.json) published on
+20 December 2026 at 02:01 UTC ranked v0.1.0 fourth of nine with 4,933,653,063,644
+instructions. The local count for `d22832c` falls between `con-ron` (3.495 trillion)
+and `con-agua` (4.032 trillion). That would place Lean Ember third if the Arena
+runner finishes within the limit, records a similar count and finds no wrong
+verdicts. The gap to `con-agua` is 2.3%. The local counter excludes kernel
+instructions and the [Arena runner](https://github.com/leanprover/lean-kernel-arena/blob/b9da16e87de6b4e4763508e0c635a29c22e47608/lka.py#L502)
+requests the full instruction count. The comparison includes all optimizations
+since v0.1.0.
+
+All 444 small Arena cases returned the same verdicts as `734b09f`, with
+443 correct and one decline on `bad/bugs/nat-pow-huge`. The local suite used a
+2,400-second timeout per case. `beta-ladder` took 42.4 seconds during the suite
+and 13.4 seconds when repeated without the other tests, against a 40-second
+limit. All 34 project regression cases and 31 streaming tests passed.
+
+## Lean 4.38.0-rc1 nested lambdas
+
+The [Arena app-lam test](https://github.com/leanprover/lean-kernel-arena/blob/b9da16e87de6b4e4763508e0c635a29c22e47608/tests/perf/app-lam.yaml)
+passes the same lambda twice at each of 4,000 levels. Delaying substitution
+across those calls cut retired user-space instructions by 98.8%. Both builds
+accepted all 22 declarations.
+
+| Build | Instructions | Peak RSS | Wall time |
+| --- | ---: | ---: | ---: |
+| `734b09f` | 16,429,396,388 | 2,448.7 MiB | 106.79 s |
+| `d22832c` | 196,206,076 | 28.1 MiB | 0.13 s |
+
+Each build ran once under WSL 2 on the same Intel Core i7-8650U with Mojo
+1.3.0 and the same input. Linux `perf_event_open` counted user-space
+instructions. Mathlib preparation ran concurrently, so wall time also
+reflects differences in system load.
+
 ## Lean 4.38.0-rc1 CPU optimizations
 
 Both v0.1.0 and `734b09f` accepted all 68,493 declarations in Init and all 120,898
@@ -30,9 +83,8 @@ against a limit of 70, `magma-list-deep-n36` took 428 against 360, and
 An isolated run of `app-lam` accepted all 22 declarations in 81 seconds including
 profiling overhead, with peak RSS of 2.39 GiB. Of the user-space instructions
 sampled by `perf record`, 38.8% fell in `ExprStore.intern`, 37.2% in
-`ExprStore._inst1` and 20.7% in `ScratchMap.put`. This case is a candidate for
-testing whether delayed substitution under lambdas reduces the number of
-temporary expressions.
+`ExprStore._inst1` and 20.7% in `ScratchMap.put`. This profile led to the
+[nested lambda optimization](#lean-4380-rc1-nested-lambdas).
 
 The [discarded argument chain](https://github.com/leanprover/lean-kernel-arena/blob/990640a2f18a6985ab6bf4b2460f914a21e0ea80/tests/perf/discarded-argument-chain.yaml)
 completed in 62 ms in the suite and used 76.0 million instructions in a separate run.

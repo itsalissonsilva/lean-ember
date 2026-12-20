@@ -64,6 +64,15 @@ array holds up to eight arguments and each substitution borrows a span of that a
 Longer applications go through ordinary inference at each group boundary, which also
 caches the type of the prefix.
 
+When a lambda body ends in a call such as `wrap (fun y => x) (fun y => x)`,
+both arguments share a term that refers to the enclosing binder `x`.
+If the function is closed and its result types do not depend on the supplied
+lambdas, the checker carries the outer variables into the nested lambda. It
+infers the shared argument's type once in that scope and checks it against
+each domain. If a result type depends on the argument, the checker substitutes
+the actual term. This avoids rebuilding the remaining body at every level of
+a nested call without caching open terms across scopes.
+
 Unfolding a definition whose body starts with a lambda consumes the supplied
 arguments directly. For example, when `f x := g (h x)` and `g` ignores its argument,
 the checker unfolds `f` and `g` before attempting to compare the arguments of two
