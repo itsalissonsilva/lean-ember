@@ -59,9 +59,10 @@ Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per ph
    the accessors alone). Processes need neither.
 4. **Reading while workers check.** Workers start on the declarations queued so far while
    the reader goes on (`_overlap`), once the previous batch is done and at least 2,048
-   declarations (`-D PAR_BATCH`) and a quarter of those given to workers so far wait. A
-   batch that fails is collected after the next declaration is read, and its verdict
-   stands, since the declarations after it in the file come later. End-to-end times (6
+   declarations (`-D PAR_BATCH`) and a quarter of those given to workers so far wait. Once
+   a declaration of a batch fails, the reader stops after the declaration it is reading,
+   waits until the failure is final, and reports it: the declarations after it in the file
+   come later. End-to-end times (6
    cores, 12 threads; phase 3 in brackets):
 
    | Jobs | `init` | `std` |
@@ -72,7 +73,8 @@ Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per ph
    | 6 | 7.2 s (8.4) | 11.9 s (15.3) |
    | 12 | 6.9 s (7.5) | 12.7 s (14.9) |
 
-   Reading `std` alone takes 5.4 s; it takes 7.3 s alongside 4 workers and 9.5 to 10.2 s
+   The one-job row runs the same code in both; back-to-back runs on this laptop vary by up
+   to 7%. Reading `std` alone takes 5.4 s; it takes 7.3 s alongside 4 workers and 9.5 to 10.2 s
    alongside 6 or 12, which share its caches and memory bandwidth: this laptop is fastest
    with 4. The peak memory (proportional set size of all processes) is 1.05 to 1.3 GB with
    2 to 12 workers, against 0.72 GB with one job. Batches grow because every start copies
@@ -208,8 +210,8 @@ left them, with no locking and no change to the checking code. One anonymous sha
 mapping holds the next task to claim, the first failed task, each worker's current task,
 failure message and work counters (summed for `--stats`), and one byte per task set once it
 is checked. The reader looks at it after each declaration it reads, to collect a finished
-or failed batch; at the end of the export it polls it to stop the workers early, and reaps
-them; a worker is
+or failed batch; collecting polls it to stop the workers early once a failure is final, and
+reaps them; a worker is
 killed when the parent exits (`PR_SET_PDEATHSIG`), so a run stopped by a timeout leaves
 none behind. Linux only.
 

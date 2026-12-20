@@ -91,3 +91,9 @@ def term_signal(status: Int32) -> Int:
     """The signal that ended a child, or 0 if it exited."""
     var s = Int(status & 0x7F)
     return s if s != 0 and s != 0x7F else 0
+
+
+def default_sigchld():
+    """Restore the default action of SIGCHLD. A run started with it ignored (which `exec`
+    keeps) would have its workers reaped by the kernel, out of the parent's sight."""
+    _ = external_call["signal", Int](Int32(17), Int(0))

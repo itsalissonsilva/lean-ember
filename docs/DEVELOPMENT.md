@@ -52,9 +52,10 @@ branches add up to the `defeq` total.
 (docs/PARALLEL.md); the verdict and diagnostic are the same as with one job. CI runs the
 suite and the extra tests with `--jobs 4` and compares them with the run without workers
 (`tests/compare_results.py`); `tests/run_arena.py --checker-option=--jobs --checker-option=4`
-passes the option to each run. Work counters (`--stats`) add up the workers' counts.
-Workers start on a batch once 2,048 declarations wait (`-D PAR_BATCH=N`); CI's checked build
-uses 64, so tests start them many times while reading.
+passes the option to each run. Work counters (`--stats`) add up the workers' counts; some
+differ from a run with one job, since each worker starts its caches afresh. Workers start on
+a batch once 2,048 declarations (`-D PAR_BATCH=N`) and a quarter of those started so far
+wait; CI's checked build uses 64, so tests start them many times while reading.
 
 ## Normalization by evaluation self-check
 

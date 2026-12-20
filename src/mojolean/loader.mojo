@@ -30,7 +30,7 @@ from mojolean.env import (
     Q_IND,
 )
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
-from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL
+from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
 from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
@@ -865,7 +865,11 @@ def _overlap(mut k: Kernel, mut ld: Loader) raises:
     on while they are checked. A batch grows with what is read while the previous one runs."""
     if len(ld.flight) > 0:
         if ld.decls % 256 == 0:
-            _ = ld.flight[0].reap_ended()  # a worker that died is noticed here
+            try:
+                _ = ld.flight[0].reap_ended()  # a worker that died is noticed here
+            except err:
+                ld.failed = True
+                raise err^
         if ld.flight[0].ready():
             _collect(k, ld)
     if len(ld.flight) == 0 and len(ld.tasks) - ld.next_task >= max(PAR_BATCH, ld.started // PAR_GROWTH):
@@ -973,7 +977,7 @@ struct Flight(Movable):
             or Int(self.sh.word(1)[].load()) < NO_FAILURE
         )
 
-    def reap_ended(mut self) -> Int:
+    def reap_ended(mut self) raises -> Int:
         """Reap the workers that have ended, without waiting, and return how many. A worker that
         died while checking a declaration (and had not finished it) fails it at once, so the
         others stop at it."""
@@ -981,8 +985,10 @@ struct Flight(Movable):
         while self.alive > 0:
             var st = Int32(0)
             var pid = reap(-1, st, False)
-            if pid <= 0:
+            if pid == 0:
                 break
+            if pid < 0:
+                raise Error("lost track of the worker processes")
             for w in range(len(self.pids)):
                 if self.pids[w] == pid and not self.ended[w]:
                     self.status[w] = st
@@ -1028,6 +1034,7 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
         sh.word(HEADER_WORDS + w * WORKER_WORDS)[].store(-1)
         sh.word(HEADER_WORDS + w * WORKER_WORDS + 1)[].store(-1)
     var base = k.counters()
+    default_sigchld()
     var pids = List[Int]()
     for w in range(jobs):
         var pid = fork_worker()
@@ -1062,7 +1069,13 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
     var stopped = False
     var prefix = 0  # the declarations before it are checked
     while f.alive > 0:
-        if f.reap_ended() > 0:
+        var ended: Int
+        try:
+            ended = f.reap_ended()
+        except err:
+            ld.failed = True
+            raise err^
+        if ended > 0:
             continue
         var fail = Int(f.sh.word(1)[].load())
         if fail < NO_FAILURE:
@@ -1100,6 +1113,11 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
             raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
         ld.next_task = ld.launched
+        if ld.next_task == len(ld.tasks):
+            # nothing waits, so inductives are read without the step bound again
+            ld.tasks.clear()
+            ld.next_task = 0
+            ld.launched = 0
         return
     var t = ld.tasks[ld.next_task + fail].copy()
     ld.next_task += fail

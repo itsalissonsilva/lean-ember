@@ -59,6 +59,13 @@ OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_
 # CI's checked build delays recording a failure (-D FAILURE_DELAY_US), so `e` is started.
 OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").read_bytes()
 
+# Hundreds of good definitions around a failure, so that with worker processes (CI's checked
+# build starts them on 64 declarations) the failure is in a batch checked while the reader
+# goes on: then a duplicate name, read while that batch runs; or `d` above, then an
+# inductive, whose check may unfold it, read after batches have started.
+FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndjson").read_bytes()
+OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
+
 
 def unlimited_stack():
     """Run the checker with the stack limit the Arena uses (`ulimit -s unlimited`, or the hard
@@ -137,6 +144,10 @@ def main(checker, options):
          "rejected: cafÃ© (line 5): REJECT: unknown constant '" + LONG.decode() + "'\n"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
         ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
+        ("failure in a batch, then a read error", FAIL_THEN_DUPLICATE, 1,
+         "rejected: bad (line 220): REJECT: declaration type mismatch: value has type Sort 1 but is declared as Sort 0"),
+        ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
+         "rejected: d (line 220): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
     )
     with TemporaryDirectory() as tmp:
