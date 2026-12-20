@@ -13,7 +13,7 @@ Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
    names, inductives and quotients. The queue is checked every 64 tasks (`-D TASK_BATCH`),
    while their expressions are in cache: checking all of them after reading cost 8% more
    cycles and 50 MB on `std`. A failure while reading comes after the queued tasks, which
-   are checked first. Inductives and quotients read while tasks wait have a bound of 2^20
+   are checked first. Inductives and quotients read while tasks wait have a bound of 4,096
    reduction steps (`-D SOFT_STEPS`; the most any takes in `init` and `std` is 792); past
    it they are rolled back, the waiting tasks are checked, and they run again without the
    bound. CI's checked build defers every task to the end and sets the bound to 16, so some

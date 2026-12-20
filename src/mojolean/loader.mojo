@@ -53,7 +53,7 @@ comptime T_OPAQUE: UInt8 = 4
 # Reduction steps an inductive or quotient declaration may take while earlier declarations
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. In `init` and `std`
 # the most any takes is 792.
-comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 1 << 20]()
+comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
 
 # Queued declarations are checked once this many are waiting, while their expressions are
 # still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
