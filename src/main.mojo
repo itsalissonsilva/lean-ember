@@ -57,13 +57,10 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
                 for i in range(pending):
                     j.buf[i] = j.buf[start + i]
     except err:
-        var line = ld.line_no
-        var decl_line = ld.decl_line
-        var current = ld.current
-        drain(k, ld)
-        ld.line_no = line
-        ld.decl_line = decl_line
-        ld.current = current
+        # A failure while reading comes after the queued declarations, so they are checked
+        # first; a failure of one of them is already the verdict.
+        if not ld.failed:
+            drain(k, ld)
         raise err^
     finish(k, ld)
 

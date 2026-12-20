@@ -1,0 +1,16 @@
+{"in":1,"str":{"pre":0,"str":"d"}}
+{"in":2,"str":{"pre":0,"str":"I"}}
+{"in":3,"str":{"pre":2,"str":"mk"}}
+{"in":4,"str":{"pre":2,"str":"rec"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":0}
+{"ie":1,"sort":1}
+{"ie":2,"bvar":0}
+{"ie":3,"app":{"fn":2,"arg":2}}
+{"ie":4,"lam":{"type":1,"body":3,"binderName":0,"binderInfo":"default"}}
+{"ie":5,"app":{"fn":4,"arg":4}}
+{"ie":6,"const":{"name":1,"us":[]}}
+{"ie":7,"const":{"name":2,"us":[]}}
+{"ie":8,"forallE":{"type":6,"body":7,"binderName":0,"binderInfo":"default"}}
+{"def":{"levelParams":[],"name":1,"safety":"safe","type":1,"value":5,"hints":"abbrev"}}
+{"inductive":{"ctors":[{"cidx":0,"induct":2,"isUnsafe":false,"levelParams":[],"name":3,"numFields":1,"numParams":0,"type":8}],"recs":[{"all":[2],"isUnsafe":false,"k":false,"levelParams":[],"name":4,"numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,"rules":[],"type":1}],"types":[{"all":[2],"ctors":[3],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[],"name":2,"numIndices":0,"numNested":0,"numParams":0,"type":1}]}}

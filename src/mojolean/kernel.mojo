@@ -24,7 +24,7 @@ from mojolean.store import (
     L_PARAM,
     L_SUCC,
 )
-from mojolean.env import Env
+from mojolean.env import Env, NO_LIMIT
 from mojolean.bignat import BigNat
 from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
@@ -202,7 +202,7 @@ struct Kernel(Movable):
         self.safety = 0
         self.eager_reduce = False
         self.steps = 0
-        self.step_limit = Int(1) << 62
+        self.step_limit = NO_LIMIT
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -273,10 +273,6 @@ struct Kernel(Movable):
         self.e_bool_true = self.exprs.const(self.n_Bool_true, 0, False)
         self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
 
-    # ------------------------------------------------------------------
-    # work counters: no-ops unless built with -D STATS
-    # ------------------------------------------------------------------
-
     @always_inline
     def native_nat_op(self, n: UInt32) -> Bool:
         """Whether the Nat operation `n` reduces natively for the declaration being checked:
@@ -290,6 +286,11 @@ struct Kernel(Movable):
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 
+    # ------------------------------------------------------------------
+    # work counters: no-ops unless built with -D STATS
+    # ------------------------------------------------------------------
+
+    @always_inline
     def count_infer(mut self):
         comptime if STATS:
             self.n_infer += 1

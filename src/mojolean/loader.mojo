@@ -141,6 +141,7 @@ struct Loader(Movable):
     var tasks: List[Task]  # declarations read but not yet checked, in file order
     var next_task: Int  # the first of `tasks` not yet checked
     var rollbacks: Int  # declarations `_read_bounded` rolled back
+    var failed: Bool  # a queued declaration failed; it is the verdict
     var nat_refs: List[NatReference]
     var decls: Int
     var line_no: Int
@@ -157,6 +158,7 @@ struct Loader(Movable):
         self.tasks = List[Task]()
         self.next_task = 0
         self.rollbacks = 0
+        self.failed = False
         self.nat_refs = List[NatReference]()
         self.decls = 0
         self.line_no = 0
@@ -554,11 +556,7 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
         k.env.quot_init = quot_init
         k.lc_type.shrink(mark_lc)
         k.lc_value.shrink(mark_lc)
-        var line = ld.line_no
-        var decl_line = ld.decl_line
         drain(k, ld)
-        ld.line_no = line
-        ld.decl_line = decl_line
         read_decl(k, ld, j, root)
         return
     k.exprs.commit_temps()
@@ -814,9 +812,13 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
 
 def drain(mut k: Kernel, mut ld: Loader) raises:
     """Check every queued declaration in file order, stopping at the first failure (raised with
-    the loader's position set to that declaration). The reader's view is restored after."""
+    the loader's position set to that declaration, and recorded in `failed`). Otherwise the
+    reader's view and position are restored."""
     var nat_validated = k.nat_validated
     var quot_init = k.env.quot_init
+    var line = ld.line_no
+    var decl_line = ld.decl_line
+    var current = ld.current
     var mark_lc = len(k.lc_type)
     while ld.next_task < len(ld.tasks):
         var t0 = perf_counter_ns()
@@ -824,6 +826,7 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
         try:
             check_task(k, ld, ld.tasks[ld.next_task].copy())
         except err:
+            ld.failed = True
             k.stable_limit = 0
             k.exprs.rollback()
             raise err^
@@ -838,6 +841,9 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
     k.env.limit = NO_LIMIT
     k.nat_validated = nat_validated
     k.env.quot_init = quot_init
+    ld.line_no = line
+    ld.decl_line = decl_line
+    ld.current = current^
 
 
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
