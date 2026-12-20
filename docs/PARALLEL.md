@@ -2,7 +2,7 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
+Status: phases 1 and 2 done. Work happens on the `parallel` branch, one PR per phase.
 
 ## Progress
 
@@ -27,6 +27,13 @@ Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
    (728 MB both) are within noise. The recursion depth limit moves to phase 4: with one
    thread, nothing is checked after an unchecked failure except by the reader, under the
    step bound.
+2. **Store accessors.** Expression kinds and flags, level kinds and parameter flags, level
+   lists, Nat and String literals and the local context are read through methods
+   (`exprs.k`, `exprs.flg`, `exprs.has_loose`, `levels.k`, `levels.has_param`,
+   `lls.has_param`, `nat_at`, `nat_eq`, `nat_is_zero`, `str_at`, `fvar_type`,
+   `fvar_value`) outside the stores; only the stores touch their columns. No behavior
+   change: `std` runs 197.4G instructions against 199.1G (the accessors skip bounds checks,
+   which the `-D ASSERT=all` build still makes), with cycles and peak RSS within noise.
 
 ## Why
 
@@ -174,7 +181,7 @@ suite, the extra tests, `init` and `std`.
    checks on the reader; failures ordered by (stage, line). Check time and peak RSS within
    2% of `main`. Done; see Progress.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
-   time within 2% of `main`.
+   time within 2% of `main`. Done; see Progress.
 3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
    per-task overlay, empty it per declaration, move the store-internal caches to the
    worker. Check time within 2% of `main` (`intern` now probes two tables for a new node).
