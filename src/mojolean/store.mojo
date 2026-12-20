@@ -750,6 +750,12 @@ struct ExprStore(Movable):
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
 
+    def commit_temps(mut self):
+        """Keep the expressions inserted since begin_temps: they become permanent."""
+        debug_assert(self.temp_start >= 0)
+        self.temp_start = -1
+        self.temp_slots.shrink(0)
+
     def rollback(mut self):
         """Clear just the slots inserted since begin_temps, then reuse the ids."""
         var n = self.temp_start

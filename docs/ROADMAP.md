@@ -31,7 +31,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
 - [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations. See the [design proposal and progress](NBE.md).
-- [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. See the [design proposal](PARALLEL.md).
+- [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. See the [design proposal](PARALLEL.md); phase 1 (single-threaded two-stage driver) is done.
 - [ ] SIMD newline/structural scanning in the reader
 
 ## P2. GPU experiments (isolated, only after the CPU checker is complete)

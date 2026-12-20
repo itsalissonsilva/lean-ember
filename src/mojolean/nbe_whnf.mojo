@@ -20,7 +20,7 @@ tc.mojo imports `nbe_check_whnf` from this module and this module imports tc.moj
 from mojolean.store import NONE, E_FVAR, E_CONST, E_NAT, E_STR
 from mojolean.env import C_CTOR, C_REC
 from mojolean.values import V_ATOM, V_APP, V_PROJ, ENV_EMPTY
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.hashmap import EMPTY32
 from mojolean.nbe import (
     nbe_eval,
@@ -259,7 +259,7 @@ def _reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
         return k.vals.atom(k.mk_nat(nat_add(k.nat_val(l), BigNat.from_u64(1))))
     if len(args) == 2:
         var n = k.exprs.ga(c)
-        if is_nat_bin_op(k, n) and k.exprs.gb(c) == 0 and k.native_nat_ops.get(n) != EMPTY32:
+        if is_nat_bin_op(k, n) and k.exprs.gb(c) == 0 and k.native_nat_op(n):
             var la = _nat_lit(k, args[0])
             if la == NONE:
                 return NONE
@@ -340,6 +340,8 @@ def nbe_check_whnf(mut k: Kernel, e: UInt32, t: UInt32) raises:
     except err:
         k.vals.busy = False
         var msg = String(err)
+        if msg == SOFT_LIMIT:
+            raise err^
         if msg == NBE_FUEL:
             k.nbe_skipped += 1
             return

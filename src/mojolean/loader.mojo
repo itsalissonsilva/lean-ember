@@ -6,6 +6,7 @@ the environment of the declarations before it.
 """
 
 from std.time import perf_counter_ns
+from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
 from mojolean.store import NONE, E_LAM, E_APP, E_CONST
 from mojolean.env import (
@@ -28,7 +29,8 @@ from mojolean.env import (
     Q_LIFT,
     Q_IND,
 )
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, SOFT_LIMIT
+from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
@@ -40,6 +42,47 @@ from mojolean.nat_reference import nat_references
 from mojolean.primitives import (
     check_reserved_name, check_bool_inductives, is_string_primitive, check_string_primitive
 )
+
+
+comptime T_AXIOM: UInt8 = 0
+comptime T_DEF: UInt8 = 1  # safe definition: type and value
+comptime T_HEADER: UInt8 = 2  # unsafe or partial definition: type only (its value is checked in `finish`)
+comptime T_THM: UInt8 = 3
+comptime T_OPAQUE: UInt8 = 4
+
+# Reduction steps an inductive or quotient declaration may take while earlier declarations
+# are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. In `init` and `std`
+# the most any takes is 792.
+comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+
+# Queued declarations are checked once this many are waiting, while their expressions are
+# still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
+comptime TASK_BATCH = get_defined_int["TASK_BATCH", 64]()
+
+
+struct Task(Copyable, Movable):
+    """A declaration whose check is deferred until `drain`. It is checked against the constants
+    before it (`idx`, its index in the environment) and with the reader's state at its line."""
+
+    var idx: Int
+    var kind: UInt8
+    var line: Int
+    var safety: UInt8
+    var nat_validated: Bool
+    var quot_init: Bool
+    var string_prim: Bool
+
+    def __init__(
+        out self, idx: Int, kind: UInt8, line: Int, safety: UInt8, nat_validated: Bool, quot_init: Bool,
+        string_prim: Bool,
+    ):
+        self.idx = idx
+        self.kind = kind
+        self.line = line
+        self.safety = safety
+        self.nat_validated = nat_validated
+        self.quot_init = quot_init
+        self.string_prim = string_prim
 
 
 struct Pending(Copyable, Movable):
@@ -95,6 +138,10 @@ struct Loader(Movable):
     var level_map: ExportIndices
     var expr_map: ExportIndices
     var pending: List[Pending]
+    var tasks: List[Task]  # declarations read but not yet checked, in file order
+    var next_task: Int  # the first of `tasks` not yet checked
+    var rollbacks: Int  # declarations `_read_bounded` rolled back
+    var failed: Bool  # a queued declaration failed; it is the verdict
     var nat_refs: List[NatReference]
     var decls: Int
     var line_no: Int
@@ -108,6 +155,10 @@ struct Loader(Movable):
         self.level_map = ExportIndices(True)
         self.expr_map = ExportIndices(False)
         self.pending = List[Pending]()
+        self.tasks = List[Task]()
+        self.next_task = 0
+        self.rollbacks = 0
+        self.failed = False
         self.nat_refs = List[NatReference]()
         self.decls = 0
         self.line_no = 0
@@ -447,6 +498,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     ld.decls += 1
     ld.decl_line = ld.line_no
     ld.current = String("")
+    var c0 = ld.check_ns
     var t0 = perf_counter_ns()
     # Temporaries created while checking a definition-like declaration are referenced by
     # nothing once it is in the environment (the closed cache excludes them), so the
@@ -454,15 +506,61 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     # quotient declarations keep theirs: derived recursors live in the environment.
     var mark_lc = len(k.lc_type)
     var keeps = j.has(root, "inductive") or j.has(root, "quot")
-    if not keeps:
-        k.exprs.begin_temps()
-    read_decl(k, ld, j, root)
-    if not keeps:
-        k.stable_limit = 0
+    if keeps and len(ld.tasks) > 0:
+        _read_bounded(k, ld, j, root, mark_lc)
+    else:
+        if not keeps:
+            k.exprs.begin_temps()
+        try:
+            read_decl(k, ld, j, root)
+        except err:
+            # `run` checks the queued declarations next, with their own temporaries
+            if not keeps:
+                k.stable_limit = 0
+                k.exprs.rollback()
+            raise err^
+        if not keeps:
+            k.stable_limit = 0
+            k.exprs.rollback()
+            k.lc_type.shrink(mark_lc)
+            k.lc_value.shrink(mark_lc)
+    # `drain` counts its own time; this keeps it from being counted twice
+    ld.check_ns = c0 + Int(perf_counter_ns() - t0)
+    if len(ld.tasks) - ld.next_task >= TASK_BATCH:
+        drain(k, ld)
+
+
+def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: Int) raises:
+    """Check an inductive or quotient declaration while earlier declarations are still unchecked.
+    Its checks may unfold their bodies, which the streaming checker never did for a body that
+    fails, so a non-terminating one could stall it. It runs with a bound on reduction steps,
+    which also bounds the recursion depth; past it, the declaration is rolled back, the queued
+    declarations are checked (the first failure is the verdict), and it runs again without
+    the bound."""
+    var mark_env = k.env.size()
+    var quot_added = k.env.quot_added
+    var quot_init = k.env.quot_init
+    k.steps = 0
+    k.step_limit = SOFT_STEPS
+    k.exprs.begin_temps()
+    try:
+        read_decl(k, ld, j, root)
+    except err:
+        k.step_limit = NO_LIMIT
         k.exprs.rollback()
+        if String(err) != SOFT_LIMIT:
+            raise err^
+        ld.rollbacks += 1
+        k.env.truncate(mark_env)
+        k.env.quot_added = quot_added
+        k.env.quot_init = quot_init
         k.lc_type.shrink(mark_lc)
         k.lc_value.shrink(mark_lc)
-    ld.check_ns += Int(perf_counter_ns() - t0)
+        drain(k, ld)
+        read_decl(k, ld, j, root)
+        return
+    k.exprs.commit_temps()
+    k.step_limit = NO_LIMIT
 
 
 def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
@@ -635,14 +733,19 @@ def _hints(j: Json, v: Int) raises -> Tuple[UInt8, UInt32]:
     return (H_REGULAR, UInt32(j.int_at(h, "regular")))
 
 
-def check_type_header(
-    mut k: Kernel, name: UInt32, lparams: List[UInt32], type: UInt32, safety: UInt8, definition: Bool = False
+def check_header_names(
+    k: Kernel, name: UInt32, lparams: List[UInt32], definition: Bool = False
 ) raises:
+    """The checks of a declaration's name and universe parameters, which the reader runs before
+    adding it to the environment, so a duplicate never enters it."""
     if is_nat_type_name(k, name) or (not definition and is_nat_bin_op(k, name)):
         reject("invalid declaration for Nat primitive " + k.name_str(name))
     check_reserved_name(k, name, definition)
     check_name(k, name)
     check_dup_lparams(k, lparams)
+
+
+def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
     k.reset(lparams.copy(), safety)
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
@@ -677,6 +780,72 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
     return i >= 0 and k.env.consts[i].unfold_first
 
 
+def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string_prim: Bool = False):
+    """Add a declaration to the environment now and queue its check."""
+    var safety = ci.safety
+    ld.tasks.append(Task(k.env.size(), kind, ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
+    k.env.add(ci^)
+
+
+def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
+    """Check a deferred declaration as the streaming checker did when it reached its line."""
+    var name = k.env.consts[t.idx].name
+    var lps = k.env.consts[t.idx].lparams.copy()
+    var type = k.env.consts[t.idx].type
+    var value = k.env.consts[t.idx].value
+    ld.line_no = t.line
+    ld.decl_line = t.line
+    ld.current = k.name_str(name)
+    k.env.limit = t.idx
+    k.nat_validated = t.nat_validated
+    k.env.quot_init = t.quot_init
+    check_header_type(k, lps, type, t.safety)
+    if t.kind == T_THM and not is_prop(k, type):
+        reject("theorem type is not a proposition")
+    if t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE:
+        check_value(k, type, value)
+    if t.string_prim:
+        if t.kind == T_HEADER:
+            reject("invalid definition for primitive " + k.name_str(name))
+        check_string_primitive(k, k.env.consts[t.idx].copy())
+
+
+def drain(mut k: Kernel, mut ld: Loader) raises:
+    """Check every queued declaration in file order, stopping at the first failure (raised with
+    the loader's position set to that declaration, and recorded in `failed`). Otherwise the
+    reader's view and position are restored."""
+    var nat_validated = k.nat_validated
+    var quot_init = k.env.quot_init
+    var line = ld.line_no
+    var decl_line = ld.decl_line
+    var current = ld.current
+    var mark_lc = len(k.lc_type)
+    while ld.next_task < len(ld.tasks):
+        var t0 = perf_counter_ns()
+        k.exprs.begin_temps()
+        try:
+            check_task(k, ld, ld.tasks[ld.next_task].copy())
+        except err:
+            ld.failed = True
+            k.stable_limit = 0
+            k.exprs.rollback()
+            raise err^
+        ld.next_task += 1
+        k.stable_limit = 0
+        k.exprs.rollback()
+        k.lc_type.shrink(mark_lc)
+        k.lc_value.shrink(mark_lc)
+        ld.check_ns += Int(perf_counter_ns() - t0)
+    ld.tasks.clear()
+    ld.next_task = 0
+    k.env.limit = NO_LIMIT
+    k.nat_validated = nat_validated
+    k.env.quot_init = quot_init
+    ld.line_no = line
+    ld.decl_line = decl_line
+    ld.current = current^
+
+
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
     var v = j.get(root, "axiom")
     if v >= 0:
@@ -685,10 +854,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
-        check_type_header(k, name, lps, type, safety)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_AXIOM, name, lps^, type)
         ci.safety = safety
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_AXIOM)
         return
     v = j.get(root, "def")
     if v >= 0:
@@ -700,7 +869,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var sf = j.str_at(v, "safety")
         var safety = UNSAFE if sf == "unsafe" else (PARTIAL if sf == "partial" else SAFE)
         var hints = _hints(j, v)
-        check_type_header(k, name, lps, type, safety, definition=True)
+        check_header_names(k, name, lps, definition=True)
         var ci = ConstInfo(C_DEFN, name, lps.copy(), type)
         ci.value = value
         ci.safety = safety
@@ -708,20 +877,18 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.hint_height = hints[1]
         var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
         var string_prim = is_string_primitive(k, name)
-        if string_prim and safety != SAFE:
-            reject("invalid definition for primitive " + k.name_str(name))
+        var idx = k.env.size()
         if safety == SAFE:
-            check_value(k, type, value)
             ci.unfold_first = discards_argument(k, value)
-            if string_prim:
-                check_string_primitive(k, ci)
-            k.env.add(ci^)
+            _defer(k, ld, ci^, T_DEF, string_prim)
+            # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
+            # own check fails, that failure comes first anyway.
             if native_nat:
-                k.native_nat_ops.put(name, 1)
+                k.native_nat_ops.put(name, UInt32(idx))
         else:
-            # unsafe and partial definitions may be (mutually) recursive: add first, check later
-            var idx = k.env.size()
-            k.env.add(ci^)
+            # unsafe and partial definitions may be (mutually) recursive: their type is checked
+            # in order, their value after everything else (`finish`)
+            _defer(k, ld, ci^, T_HEADER, string_prim)
             ld.pending.append(Pending(idx, safety, ld.line_no))
         return
     v = j.get(root, "thm")
@@ -731,13 +898,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
-        check_type_header(k, name, lps, type, SAFE)
-        if not is_prop(k, type):
-            reject("theorem type is not a proposition")
-        check_value(k, type, value)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_THM, name, lps^, type)
         ci.value = value
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_THM)
         return
     v = j.get(root, "opaque")
     if v >= 0:
@@ -747,12 +911,11 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
-        check_type_header(k, name, lps, type, safety)
-        check_value(k, type, value)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_OPAQUE, name, lps^, type)
         ci.value = value
         ci.safety = safety
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_OPAQUE)
         return
     v = j.get(root, "quot")
     if v >= 0:
@@ -890,7 +1053,9 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
 
 
 def finish(mut k: Kernel, mut ld: Loader) raises:
-    """Check the bodies of unsafe and partial definitions, which were added before checking."""
+    """Check the bodies of unsafe and partial definitions, which were added before checking.
+    They see the whole environment and the state at the end of the export."""
+    drain(k, ld)
     for i in range(len(ld.pending)):
         var idx = ld.pending[i].idx
         ld.line_no = ld.pending[i].line

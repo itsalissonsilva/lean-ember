@@ -24,6 +24,22 @@ BAD = (
     b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
 )
 
+# `cafÃ©` is defined as `b` before the axiom `b`, so `b` is unknown where `cafÃ©` is checked,
+# though the checker reads the axiom first (docs/PARALLEL.md).
+FORWARD = (
+    NAME,
+    b'{"in":2,"str":{"pre":0,"str":"b"}}',
+    b'{"ie":0,"sort":0}',
+    b'{"ie":1,"const":{"name":2,"us":[]}}',
+    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
+)
+
+# `d : Type := (fun x => x x) (fun x => x x)` fails to check, and the inductive after it,
+# read while `d` waits to be checked, reduces `d` without end: the reader's step bound
+# stops it and `d` is checked first, as when declarations were checked on reading.
+OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_bytes()
+
 
 def metadata(size):
     prefix = b'{"meta":{"padding":"'
@@ -88,6 +104,11 @@ def main(checker):
         ("decline location", b'{"meta":{"format":{"version":"2.0.0"}}}', 2, "(line 1): DECLINE:"),
         ("record after a declaration", good + b'\n{"ie":0,"sort":0}',
          1, "(line 6): REJECT: duplicate expression index #0"),
+        ("failure before a record error", b"\n".join(BAD) + b'\n{"ie":0,"sort":0}',
+         1, "rejected: cafÃ© (line 5): REJECT: declaration type mismatch"),
+        ("forward reference", b"\n".join(FORWARD), 1, "rejected: cafÃ© (line 5): REJECT: unknown constant"),
+        ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
+        ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
