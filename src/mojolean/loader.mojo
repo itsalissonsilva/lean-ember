@@ -1,8 +1,9 @@
 """Reading a lean4export NDJSON stream and checking its declarations in order.
 
 Names, levels and expressions are interned as they are read; the export's indices are
-mapped to internal ids. Each declaration is checked when its line is reached, against
-the environment of the declarations before it.
+mapped to internal ids. Each declaration is added to the environment when its line is read;
+definitions, theorems, opaques and axioms are queued and checked in file order (in this
+process or in worker processes), each against the declarations before it.
 """
 
 from std.time import perf_counter_ns

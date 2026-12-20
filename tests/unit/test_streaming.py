@@ -184,7 +184,8 @@ def main(checker, options):
             (["--stats", path], 0, "accepted 1 declarations"),
             (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
-            (["--jobs", "3", path], 0, "accepted 1 declarations"),
+            (["--jobs", "3", path], 0, "accepted 1 declarations")
+            if sys.platform == "linux" else (["--jobs", "3", path], 3, "--jobs above 1 needs Linux"),
             (["--jobs", "0", path], 3, "--jobs expects a number from 1 to 256, got 0"),
             (["--jobs", "257", path], 3, "--jobs expects a number from 1 to 256, got 257"),
             (["--jobs", "x", path], 3, "--jobs expects a number from 1 to 256, got x"),

@@ -1,8 +1,8 @@
-# Checking declarations in parallel: design proposal
+# Checking declarations in parallel
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per phase.
+Status: done. Each phase was one PR to the `parallel` branch, merged into `main` in #60.
 
 ## Progress
 
@@ -42,16 +42,16 @@ Status: phases 1 to 4 done. Work happens on the `parallel` branch, one PR per ph
    197.43G instructions both). Workers claim queued declarations in file order from a
    counter in shared memory; the first failure in file order is the verdict, final once
    every declaration before it is checked, and the workers still running are then killed. A
-   worker that dies fails the declaration it was checking. With workers the queue is checked
-   at the end of the export, or when an inductive reaches the reader's step bound (or every
-   `-D PAR_BATCH` declarations). Checking `std` takes 34.6 s with one job and 12.7, 10.2
-   and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
-   15.0 s, of which reading is 5.9 s. A worker hash-conses its new expressions in a table of
-   its own and starts its per-declaration caches afresh (`Kernel.freeze`), since writing the
-   inherited ones would copy them: the peak memory of the run (proportional set size of all
-   processes) is 1.0 GB with 4 workers and 1.1 GB with 12, against 0.72 GB with one job, and
-   was 1.9 and 4.0 GB before. CI runs the suite and
-   the extra tests with `--jobs 4` and compares every verdict and diagnostic.
+   worker that dies fails the declaration it was checking. In this phase the queue was
+   checked with workers at the end of the export, or when an inductive reached the reader's
+   step bound (phase 4 starts them while reading). Checking `std` takes 34.6 s with one job
+   and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s,
+   18.6, 16.1 and 15.0 s, of which reading is 5.9 s. A worker hash-conses its new
+   expressions in a table of its own and starts its per-declaration caches afresh
+   (`Kernel.freeze`), since writing the inherited ones would copy them: the peak memory of
+   the run (proportional set size of all processes) is 1.0 GB with 4 workers and 1.1 GB
+   with 12, against 0.72 GB with one job, and was 1.9 and 4.0 GB before. CI runs the suite
+   and the extra tests with `--jobs 4` and compares every verdict and diagnostic.
 
    Per-worker overlays on a shared store, the plan for threads, were built first and
    measured: every store access chooses between the base and the overlay, and interning
@@ -161,7 +161,7 @@ Today the verdict is the first failure while streaming, or, if there is none, th
 failing unsafe or partial body, which `finish` checks at the end. The new order is the
 same: failures are ordered by (stage, line). Stage 1 holds the reader's own failures
 (malformed records, unsupported formats, name checks, inductive errors), safe
-declarations, and the headers of unsafe and partial definitions (`check_type_header` and
+declarations, and the headers of unsafe and partial definitions (`check_header_type` and
 the primitive checks, which run while streaming today); stage 2 holds only the values of
 unsafe and partial definitions. Each failure records its kind (rejection, decline or
 internal error, exit 1, 2 or 3), its line and its subject, which are what the final
@@ -230,7 +230,7 @@ uses nothing from the runtime but memory allocation, which `fork` keeps working.
 
 ## Phases
 
-Each phase is one PR to `parallel`, with CI green and verdicts identical on the Arena
+Each phase was one PR to `parallel`, with CI green and verdicts identical on the Arena
 suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,

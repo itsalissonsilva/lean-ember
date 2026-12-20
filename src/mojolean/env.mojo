@@ -112,8 +112,8 @@ struct Env(Movable):
     var by_name: U32Map
     var quot_added: Int  # quotient constants added so far, in the order of the `Q_*` kinds
     var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce
-    # Constants at this index or later are invisible: a declaration checked after the whole
-    # export is read sees only the declarations before it (docs/PARALLEL.md).
+    # Constants at this index or later are invisible: a queued declaration, checked after
+    # later ones are read, sees only the declarations before it (docs/PARALLEL.md).
     var limit: Int
 
     def __init__(out self):
