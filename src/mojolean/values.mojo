@@ -16,7 +16,7 @@ Kinds and fields:
 An environment is an interned list of values: ENV_EMPTY, or a cell (head value, tail
 environment). De Bruijn index 0 is the head.
 
-Values hold expression ids, which `ExprStore.truncate` invalidates. Under --nbe-check the store
+Values hold expression ids, which `ExprStore.rollback` invalidates. Under --nbe-check the store
 is cleared in `Kernel.reset`, so it is kept within a declaration and never read across
 declarations; `nbe_selfcheck` also clears it.
 """

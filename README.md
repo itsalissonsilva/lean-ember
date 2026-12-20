@@ -34,6 +34,10 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
+On the Lean 4.38.0-rc1 Arena exports, the checker used [25.9% fewer instructions
+on Init and 25.0% fewer on Std](docs/RESULTS.md#lean-4380-rc1-cpu-optimizations)
+than v0.1.0. Both builds accepted every declaration in both exports.
+
 Lean Ember, built with Mojo 1.3.0, and Lean 4.36.0’s official checker accepted the full
 `Init`, `Std`, and CSLib exports in paired runs on hosted Ubuntu 22.04.
 
@@ -56,22 +60,22 @@ correctness, CPU performance, and GPU experiments.
 
 ### Roadmap
 
-Ordered by what blocks an Arena submission first, then by measured performance impact.
+Correctness and compatibility come first, followed by CPU performance and GPU experiments.
 
-#### P0. Correctness and compatibility (blocks submission)
+#### P0. Correctness and compatibility
 
 - [x] Expressions, universe levels (complete level comparison), Nat and String literals
 - [x] Definitions, theorems, axioms, opaques, unsafe and partial (mutual) definitions
 - [x] Mutual, indexed, reflexive, and nested inductive types, with derived recursors compared against the export
 - [x] Quotients
 - [x] Definitional equality with proof irrelevance, eta, structure eta, unit-like types, lazy delta, and Nat offsets
-- [x] Every small Arena test (`tutorial/`, `bugs/`, `other/`, `corner-cases/`, `perf/`, `init-prelude`) correct or timed out, with zero wrong verdicts
+- [x] Zero wrong verdicts on the 444 small Lean 4.38.0-rc1 Arena tests. The checker declines `nat-pow-huge` because the exponent exceeds 32 bits.
 - [x] Verify `Nat` and the declarations used by native Nat arithmetic, including their dependencies.
 - [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean. `Eq` is checked when the quotient module is initialised.
-- [ ] Large Arena tests. Accepted `init`, `std`, and `cslib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `mathlib`, `navier-stokes-euler`, `reachability`, and `con-leche`.
+- [ ] Large Arena tests. Accepted `init`, `std`, `cslib`, and `mathlib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `navier-stokes-euler`, `reachability`, and `con-leche`.
 - [x] Stream NDJSON exports through a reusable input buffer.
 - [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
-- [ ] Arena submission. The [draft checker definition](arena/lean-ember.yaml) targets the streaming build and passed a build and smoke test in the Arena's Nix shell. Upstream Mojo registration and a public release are pending.
+- [x] The [Lean Kernel Arena](https://github.com/leanprover/lean-kernel-arena/pull/504) merged the registration for [Lean Ember v0.1.0](https://github.com/itsalissonsilva/lean-ember/releases/tag/v0.1.0) with Mathlib enabled.
 
 #### P1. CPU performance (measured, in order of expected payoff)
 
@@ -82,8 +86,10 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Unchecked indexing in the expression table and hash map probes, with every index still checked by a CI build
 - [ ] Reuse scratch buffers in `instantiate`/`abstract`/`app_args` instead of allocating per call
 - [x] Skip the per-call `instantiate` memo for bound-variable leaves that need no lift (≈4% on `init`, ≈2% on `std`). A cache of `instantiate` results across calls was measured and dropped: repeated (body, argument) pairs are about 5% of the instantiation work on `init`, mostly small terms.
-- [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
-- [ ] Keep caches for closed terms across declarations (per-declaration reset today)
+- [ ] Measure the remaining Pestka and Gruszka rules on the Arena `perf/` tests, including proof arguments, `casesOn` and the order of native Nat reductions.
+- [x] Check dependent applications in groups and borrow argument spans during substitution.
+- [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
+- [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
 - [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations. See the [design proposal and progress](docs/NBE.md).
 - [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order.
 - [ ] SIMD newline/structural scanning in the reader

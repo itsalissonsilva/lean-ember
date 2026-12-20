@@ -26,6 +26,9 @@ unit_tests() {
   echo "== expression rollback"
   mojo run -I src tests/unit/test_truncate.mojo
 
+  echo "== dependent applications and closed types"
+  mojo run -D ASSERT=all -I src tests/unit/test_app.mojo
+
   echo "== universe comparison"
   mojo run -I src tests/unit/test_level_comparison.mojo
 }

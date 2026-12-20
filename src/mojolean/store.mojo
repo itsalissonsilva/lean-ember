@@ -657,14 +657,11 @@ def _slot_id(s: UInt64) -> UInt32:
     return s.cast[DType.uint32]()
 
 
-# The node columns and the slot table are read with unsafe_get/unsafe_set. Slot indices
-# are masked by `mask`. Expression ids are below `size()` because: the loader rejects
-# references to undefined expressions; a node's children have smaller ids than the node, so
-# `truncate(n)` never drops a node still referenced by one below n; and every cache that
-# holds expression ids is emptied after a `truncate` before it is read again (the kernel's
-# per-declaration caches by `reset`, the traversal maps here by `begin`). A new cache that
-# outlives a declaration must keep that last property. scripts/ci.sh also runs the suite on a
-# -D ASSERT=all build, where these accesses are bounds-checked.
+# The loader validates expression references and each node follows its children.
+# Rollback can therefore drop a suffix without invalidating any permanent node.
+# The closed type cache holds only permanent ids. All other expression caches
+# are cleared by reset or begin before their next lookup. The CI build with
+# -D ASSERT=all checks the masked slot indices and column accesses as well.
 struct ExprStore(Movable):
     var kind: List[UInt8]
     var a: List[UInt32]
@@ -677,6 +674,8 @@ struct ExprStore(Movable):
     # the node columns. The tag fixes the home slot, so the table has at most 2^32 slots.
     var slots: List[UInt64]
     var mask: Int
+    var temp_start: Int
+    var temp_slots: List[UInt32]
     var inst_map: GenMap
     var lift_map: GenMap
     var lower_map: GenMap
@@ -695,6 +694,8 @@ struct ExprStore(Movable):
         self.flags = List[UInt8]()
         self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
         self.mask = (1 << 16) - 1
+        self.temp_start = -1
+        self.temp_slots = List[UInt32]()
         self.inst_map = GenMap()
         self.lift_map = GenMap()
         self.lower_map = GenMap()
@@ -720,61 +721,49 @@ struct ExprStore(Movable):
         var j = Int(i)
         return self.c.unsafe_get(j)
 
+    @always_inline
+    def _place(mut self, slot: UInt64) -> Int:
+        var h = Int(_slot_tag(slot)) & self.mask
+        while self.slots.unsafe_get(h) != SLOT_EMPTY:
+            h = (h + 1) & self.mask
+        self.slots.unsafe_set(h, slot)
+        return h
+
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
         var old = self.slots^
         self.slots = List[UInt64](length=cap, fill=SLOT_EMPTY)
         self.mask = cap - 1
+        # Permanent nodes must come first so their probe chains never pass
+        # through slots that rollback is about to clear.
+        var limit = self.size() if self.temp_start < 0 else self.temp_start
         for j in range(len(old)):
             var s = old[j]
-            if s != SLOT_EMPTY:
-                var h = Int(_slot_tag(s)) & self.mask
-                while self.slots.unsafe_get(h) != SLOT_EMPTY:
-                    h = (h + 1) & self.mask
-                self.slots.unsafe_set(h, s)
+            if s != SLOT_EMPTY and Int(_slot_id(s)) < limit:
+                _ = self._place(s)
+        for j in range(len(self.temp_slots)):
+            var h = self._place(old[Int(self.temp_slots[j])])
+            self.temp_slots[j] = UInt32(h)
 
-    def truncate(mut self, n: Int):
-        """Forget every node with id >= n (the newest ones), as if they were never created.
-        Used to drop the temporaries of a declaration once it has been checked."""
-        # Unslot every node first, then cut the columns once: popping one element at a
-        # time from six lists cost as much as the unslotting itself.
-        var i = len(self.kind) - 1
-        if i < n:
-            return
-        while i >= n:
-            self._unslot(UInt32(i))
-            i -= 1
+    def begin_temps(mut self):
+        """Start one non-nested group of temporary expressions."""
+        debug_assert(self.temp_start < 0)
+        self.temp_start = self.size()
+
+    def rollback(mut self):
+        """Clear just the slots inserted since begin_temps, then reuse the ids."""
+        var n = self.temp_start
+        debug_assert(n >= 0 and n + len(self.temp_slots) == self.size())
+        self.temp_start = -1
+        for i in range(len(self.temp_slots)):
+            self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), SLOT_EMPTY)
+        self.temp_slots.shrink(0)
         self.kind.shrink(n)
         self.a.shrink(n)
         self.b.shrink(n)
         self.c.shrink(n)
         self.lbr.shrink(n)
         self.flags.shrink(n)
-
-    def _unslot(mut self, id: UInt32):
-        """Remove `id` from the open-addressing table (backward-shift deletion)."""
-        var ii = Int(id)
-        var h = Int(_etag(self.kind.unsafe_get(ii), self.a.unsafe_get(ii), self.b.unsafe_get(ii), self.c.unsafe_get(ii))) & self.mask
-        while _slot_id(self.slots.unsafe_get(h)) != id:
-            h = (h + 1) & self.mask
-        var hole = h
-        var j = h
-        while True:
-            j = (j + 1) & self.mask
-            var s = self.slots.unsafe_get(j)
-            if s == SLOT_EMPTY:
-                break
-            var home = Int(_slot_tag(s)) & self.mask
-            # move s into the hole if its home position is not cyclically in (hole, j]
-            var in_range: Bool
-            if hole <= j:
-                in_range = home > hole and home <= j
-            else:
-                in_range = home > hole or home <= j
-            if not in_range:
-                self.slots.unsafe_set(hole, s)
-                hole = j
-        self.slots.unsafe_set(hole, SLOT_EMPTY)
 
     def intern(mut self, k: UInt8, a: UInt32, b: UInt32, c: UInt32, lbr: UInt32, flags: UInt8) -> UInt32:
         comptime if STATS:
@@ -799,6 +788,8 @@ struct ExprStore(Movable):
         self.lbr.append(lbr)
         self.flags.append(flags)
         self.slots.unsafe_set(h, _slot(tag, id))
+        if self.temp_start >= 0:
+            self.temp_slots.append(UInt32(h))
         if len(self.kind) * 2 > self.mask + 1:
             self._grow()
         return id
@@ -1005,7 +996,7 @@ struct ExprStore(Movable):
         if self.lbr.unsafe_get(Int(e)) == 0 or len(vals) == 0:
             return e
         self.inst_map.begin()
-        return self._inst(e, 0, vals, False)
+        return self._inst(e, 0, Span(vals), False)
 
     def instantiate1(mut self, e: UInt32, v: UInt32) -> UInt32:
         if self.lbr.unsafe_get(Int(e)) == 0:
@@ -1055,12 +1046,18 @@ struct ExprStore(Movable):
 
     def instantiate_rev(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
         """Replace loose bvar `j` by `vals[len - 1 - j]` (Lean's instantiateRev)."""
-        if self.lbr.unsafe_get(Int(e)) == 0 or len(vals) == 0:
+        return self.instantiate_rev_span(e, Span(vals))
+
+    @always_inline
+    def instantiate_rev_span(mut self, e: UInt32, vals: Span[UInt32, _]) -> UInt32:
+        if len(vals) == 0 or self.lbr.unsafe_get(Int(e)) == 0:
             return e
+        if len(vals) == 1:
+            return self.instantiate1(e, vals[0])
         self.inst_map.begin()
         return self._inst(e, 0, vals, True)
 
-    def _inst(mut self, e: UInt32, off: UInt32, vals: List[UInt32], rev: Bool) -> UInt32:
+    def _inst(mut self, e: UInt32, off: UInt32, vals: Span[UInt32, _], rev: Bool) -> UInt32:
         if self.lbr.unsafe_get(Int(e)) <= off:
             return e
         var k = self.kind.unsafe_get(Int(e))

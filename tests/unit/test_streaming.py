@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 
 BUFFER_SIZE = 1 << 20  # The reader's initial window in src/main.mojo.
-NAME = '{"in":1,"str":{"pre":0,"str":"café"}}'.encode()
+NAME = '{"in":1,"str":{"pre":0,"str":"cafÃ©"}}'.encode()
 GOOD = (
     NAME,
     b'{"ie":0,"sort":0}',
@@ -35,14 +35,32 @@ def main(checker):
     checker = Path(checker).resolve()
     split_utf8 = metadata(BUFFER_SIZE - 1 - NAME.index(b"\xc3"))
     good = b"\n".join(GOOD)
+    # Apply the identity on Prop to the proposition in GOOD. Changing the
+    # argument order would attempt to use a proposition as a function.
+    before = b"\n".join((*GOOD[:-1], b'{"ie":3,"lam":{"type":0,"body":1}}')) + b"\n"
+    app = b'{"app":{"arg":2,"fn":3},"ie":4}'
+    after = b"\n" + GOOD[-1].replace(b'"value":2', b'"value":4')
     cases = (
         ("empty", b"", 0, "accepted 0 declarations"),
         ("blank and CRLF", b"\n" + b"\r\n".join(GOOD), 0, "accepted 1 declarations"),
         ("newline at boundary", metadata(BUFFER_SIZE) + good, 0, "accepted 1 declarations"),
         ("UTF-8 split", split_utf8 + good, 0, "accepted 1 declarations"),
         ("large record", metadata(3 * BUFFER_SIZE + 1) + good, 0, "accepted 1 declarations"),
+        ("application", before + app + after, 0, "accepted 1 declarations"),
+        ("application split", metadata(BUFFER_SIZE - len(before) - 16) + before + app + after,
+         0, "accepted 1 declarations"),
+        ("application reordered", before + b'{"ie":4,"app":{"fn":3,"arg":2}}' + after,
+         0, "accepted 1 declarations"),
+        ("application extra key", before + app[:-1] + b',"other":true}' + after,
+         0, "accepted 1 declarations"),
+        ("application duplicate", before + app + b"\n" + app, 1, "duplicate expression index #4"),
+        ("application multiple indices", before + app[:-1] + b',"ie":5}', 1, "multiple indices"),
+        ("application missing argument", before + app.replace(b'"arg":2', b'"arg":9'),
+         1, "reference to undefined expression #9"),
+        ("application overflow", before + app.replace(b'"fn":3', b'"fn":18446744073709551616'),
+         1, "export integer exceeds the unsigned 64-bit range"),
         ("rejection line", split_utf8 + b"\n".join(BAD[:-1]) + b"\n\n" + BAD[-1],
-         1, "rejected: café (line 7): REJECT: declaration type mismatch"),
+         1, "rejected: cafÃ© (line 7): REJECT: declaration type mismatch"),
         ("truncated levels", metadata(BUFFER_SIZE) + b'{"ie":0,"const":{"name":0,"us":[',
          3, "(line 2): expected integer in export"),
         ("truncated skipped value", metadata(BUFFER_SIZE) + b'{"in":1,"str":{"pre":0,"nested":[',
