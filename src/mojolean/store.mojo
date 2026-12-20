@@ -525,7 +525,7 @@ struct LevelStore(Movable):
         var b2 = self.base(l2)
         var o1 = self.offset(l1)
         var o2 = self.offset(l2)
-        if b1 == b2 or b1 == 0:
+        if b1 == b2:
             return o1 >= o2
         if o1 == o2 and o1 > 0:
             return self.is_geq(b1, b2)

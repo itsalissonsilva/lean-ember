@@ -44,6 +44,10 @@ struct ConstInfo(Copyable, Movable):
     var ctors: List[UInt32]
     var is_rec: Bool
     var is_reflexive: Bool
+    var is_impredicative: Bool
+    var has_large_elim: Bool
+    var has_projections: Bool
+    var has_eta: Bool
     var num_nested: Int
     # constructors
     var induct: UInt32
@@ -74,6 +78,10 @@ struct ConstInfo(Copyable, Movable):
         self.ctors = List[UInt32]()
         self.is_rec = False
         self.is_reflexive = False
+        self.is_impredicative = False
+        self.has_large_elim = False
+        self.has_projections = False
+        self.has_eta = False
         self.num_nested = 0
         self.induct = 0
         self.cidx = 0

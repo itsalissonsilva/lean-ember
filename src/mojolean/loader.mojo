@@ -29,10 +29,10 @@ from mojolean.env import (
     Q_IND,
 )
 from mojolean.kernel import Kernel
-from mojolean.json import Json, J_STR, J_OBJ
+from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
-from mojolean.bignat import nat_from_decimal
+from mojolean.bignat import BigNat, nat_from_decimal
 from mojolean.pp import pp
 from mojolean.nbe import nbe_selfcheck
 from mojolean.nat_primitives import NatReference, matches_any, is_nat_type_name, check_nat_inductives
@@ -101,6 +101,7 @@ struct Loader(Movable):
     var decl_line: Int
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
+    var has_meta: Bool
 
     def __init__(out self):
         self.name_map = ExportIndices(True)
@@ -113,6 +114,7 @@ struct Loader(Movable):
         self.decl_line = 0
         self.current = String("")
         self.check_ns = 0
+        self.has_meta = False
 
 
 def _expr_index(i: Int, what: String, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
@@ -134,6 +136,13 @@ def _names(ld: Loader, j: Json, arr: Int) raises -> List[UInt32]:
 
 def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
     return ld.expr_map.get(j.int_at(obj, key), "expression")
+
+
+def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
+    var node = j.get(obj, key)
+    if node < 0 or (j.kind[node] != J_TRUE and j.kind[node] != J_FALSE):
+        reject("missing or invalid inductive flag: " + String(key))
+    return j.kind[node] == J_TRUE
 
 
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
@@ -401,10 +410,15 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         return
     var meta = j.get(root, "meta")
     if meta >= 0:
+        if ld.has_meta or ld.decls != 0:
+            reject("export metadata must occur once, before declarations")
+        ld.has_meta = True
         var fmt = j.get(meta, "format")
         if fmt >= 0:
             var ver = j.str_at(fmt, "version")
-            if not ver.startswith("3."):
+            if ver.startswith("3.2."):
+                k.lean_438_rules = True
+            elif not ver.startswith("3.0.") and not ver.startswith("3.1."):
                 decline("unsupported export format version " + ver)
         return
     ld.decls += 1
@@ -475,6 +489,13 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
                 ci.num_params = j.int_at(node, "numParams")
                 ci.ctors = _names(refs, j, j.get(node, "ctors"))
                 ci.all = _names(refs, j, j.get(node, "all"))
+                if j.has(node, "hasLargeElim"):
+                    reference.lean_438_rules = True
+                    ci.is_impredicative = _required_bool(j, node, "isImpredicative")
+                    ci.k = _required_bool(j, node, "isK")
+                    ci.has_projections = _required_bool(j, node, "hasProjections")
+                    ci.has_eta = _required_bool(j, node, "hasEta")
+                    ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
             elif tag == C_CTOR or tag == C_REC:
                 ci.induct = _name(refs, j, j.get(node, "induct"))
             reference.env.add(ci^)
@@ -483,6 +504,51 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
                 reference.requires[name] = _names(refs, j, deps)
         start = end + 1
     return reference^
+
+
+def _hex_digit(c: UInt8) raises -> UInt64:
+    if c >= 48 and c <= 57:
+        return UInt64(c - 48)
+    if c >= 97 and c <= 102:
+        return UInt64(c - 87)
+    raise Error("REJECT: byte array literals require lowercase hexadecimal digits")
+
+
+def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
+    var digits = hex.as_bytes()
+    if len(digits) % 2 != 0:
+        reject("byte array literal must contain complete hexadecimal byte pairs")
+    var none = List[UInt32]()
+    var zero = List[UInt32]()
+    zero.append(0)
+    var byte_type = k.mk_const(k.names.intern_dotted("UInt8"), none)
+    var array_type = k.exprs.app(k.mk_const(k.names.intern_dotted("Array"), zero), byte_type)
+    var name = k.names.intern_dotted("ByteArray")
+    var ind = k.env.find(name)
+    var ctor_name = k.names.intern_dotted("ByteArray.mk")
+    var ctor = k.env.find(ctor_name)
+    if ind < 0 or ctor < 0:
+        reject("byte array literal requires the ByteArray structure")
+    var ctor_type = k.exprs.pi(array_type, k.mk_const(name, none))
+    if (
+        k.env.consts[ind].kind != C_INDUCT or not k.env.consts[ind].has_eta
+        or k.env.consts[ctor].kind != C_CTOR or k.env.consts[ctor].induct != name
+        or k.env.consts[ctor].type != ctor_type
+    ):
+        reject("byte array literal requires the standard ByteArray constructor type")
+    # Lean exposes the literal's data as an array of UInt8 values. Lower to
+    # the corresponding constructor term and check that term as usual.
+    var items = k.exprs.app(k.mk_const(k.n_List_nil, zero), byte_type)
+    var cons = k.exprs.app(k.mk_const(k.n_List_cons, zero), byte_type)
+    var of_nat = k.mk_const(k.names.intern_dotted("UInt8.ofNat"), none)
+    var i = len(digits) - 2
+    while i >= 0:
+        var value = (_hex_digit(digits[i]) << 4) | _hex_digit(digits[i + 1])
+        var item = k.exprs.app(of_nat, k.mk_nat(BigNat.from_u64(value)))
+        items = k.exprs.app(k.exprs.app(cons, item), items)
+        i -= 2
+    var array_mk = k.exprs.app(k.mk_const(k.names.intern_dotted("Array.mk"), zero), byte_type)
+    return k.exprs.app(k.mk_const(ctor_name, none), k.exprs.app(array_mk, items))
 
 
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
@@ -522,6 +588,11 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     v = j.get(root, "strVal")
     if v >= 0:
         return k.mk_str(j.string_of(v))
+    v = j.get(root, "byteArrayVal")
+    if v >= 0 and k.lean_438_rules:
+        if j.kind[v] != J_STR:
+            reject("byteArrayVal must be a hexadecimal string")
+        return _read_byte_array(k, j.string_of(v))
     v = j.get(root, "mdata")
     if v >= 0:
         return _expr(ld, j, v, "expr")
@@ -701,7 +772,14 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         spec.num_params = j.int_at(t, "numParams")
         spec.num_indices = j.int_at(t, "numIndices")
         spec.is_rec = j.bool_at(t, "isRec")
-        spec.is_reflexive = j.bool_at(t, "isReflexive")
+        if k.lean_438_rules:
+            spec.is_impredicative = _required_bool(j, t, "isImpredicative")
+            spec.is_k = _required_bool(j, t, "isK")
+            spec.has_projections = _required_bool(j, t, "hasProjections")
+            spec.has_eta = _required_bool(j, t, "hasEta")
+            spec.has_large_elim = _required_bool(j, t, "hasLargeElim")
+        else:
+            spec.is_reflexive = j.bool_at(t, "isReflexive")
         spec.num_nested = j.int_at(t, "numNested")
         if spec.num_params != nparams or j.bool_at(t, "isUnsafe") != is_unsafe:
             reject("inconsistent inductive declaration block")
@@ -748,7 +826,9 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     # the exported metadata must agree with what the checker derived
     for t in range(len(types)):
         var ii = k.env.find(types[t].name)
-        if k.env.consts[ii].is_rec != types[t].is_rec or k.env.consts[ii].is_reflexive != types[t].is_reflexive:
+        if k.env.consts[ii].is_rec != types[t].is_rec:
+            reject("exported isRec disagrees with the derived value")
+        if not k.lean_438_rules and k.env.consts[ii].is_reflexive != types[t].is_reflexive:
             reject("exported isRec/isReflexive disagrees with the derived value")
     for i in range(len(ctor_name)):
         var ci = k.env.find(ctor_name[i])

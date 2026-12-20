@@ -79,6 +79,7 @@ struct Kernel(Movable):
     var lls: LevelLists
     var exprs: ExprStore
     var env: Env
+    var lean_438_rules: Bool
     var nat_validated: Bool
     var native_nat_ops: U32Map
     var nats: List[BigNat]
@@ -173,6 +174,7 @@ struct Kernel(Movable):
         self.lls = LevelLists()
         self.exprs = ExprStore()
         self.env = Env()
+        self.lean_438_rules = False
         self.nat_validated = False
         self.native_nat_ops = U32Map()
         self.nats = List[BigNat]()

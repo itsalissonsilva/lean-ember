@@ -122,6 +122,9 @@ class Reference:
                     for key in ("ctors", "all"):
                         ref[key] = [self.record("in", n) for n in decl[key]]
                     ref["numParams"] = decl["numParams"]
+                    for key in ("isImpredicative", "isK", "hasProjections", "hasEta", "hasLargeElim"):
+                        if key in decl:
+                            ref[key] = decl[key]
                 elif kind in ("ctor", "rec"):
                     owner = decl["induct"] if kind == "ctor" else decl["all"][0]
                     ref["induct"] = self.record("in", owner)

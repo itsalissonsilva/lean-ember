@@ -1,5 +1,30 @@
 # Results
 
+## Lean 4.38.0-rc1 baseline
+
+Lean Ember accepted all 820,355 declarations in the full Arena Mathlib export with Mojo
+1.3.0. The export contains 118,667,316 lines and matched the Arena's published SHA-256
+digest. The native run took 1,657.32 seconds and peaked at 5.88 GiB of resident memory
+on an AMD EPYC 7763. The Arena allows 4,120 seconds for this test.
+[Mathlib test](https://arena.lean-lang.org/test/mathlib/) ·
+[Native run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50549918537/artifacts/17335727472)
+
+DynamoRIO counted **5,017,959,230,782 user-space instructions** on a separate run of
+the same checker revision and export. The runner lacked hardware instruction counters,
+and the profiler ran with Linux restartable sequences disabled.
+[Instruction-count run](https://github.com/itsalissonsilva/lean-ember/actions/runs/50553877608/artifacts/17339176553)
+
+The 444-case Arena suite returned 443 correct verdicts, zero wrong verdicts, and one
+decline for a `Nat.pow` exponent outside the supported range. The previous `main`
+revision, `3e71326`, returned 316 correct verdicts, 127 wrong verdicts, and one
+decline. It stopped at `Nat.le` on Mathlib. The compatibility measurements used
+validation commit
+[`37afa11`](https://github.com/itsalissonsilva/lean-ember/commit/37afa116561f5653d164d2ffdc66e81f6c0aeff0).
+[Suite results](https://github.com/itsalissonsilva/lean-ember/actions/runs/50549918537/artifacts/17335301851) ·
+[Previous main baseline](https://github.com/itsalissonsilva/lean-ember/actions/runs/50543672960)
+
+## Lean 4.36.0 measurements
+
 All numbers are measured, not projected. Machine: Windows 11 laptop, WSL 2 Ubuntu 24.04, 8
 logical cores, 15 GB RAM, AVX2; Mojo 1.2.0. Official checker: `leanchecker` from Lean
 v4.36.0 (the Arena round's Lean version), on the same machine and files. This machine is
