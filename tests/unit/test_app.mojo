@@ -50,6 +50,52 @@ def applications() raises:
     expect_bad_arg(k, bad)
 
 
+def open_lambdas() raises:
+    var k = Kernel()
+    var prop = k.e_prop
+    var type0 = k.mk_sort(k.levels.succ(0))
+    var arrow = k.exprs.pi(prop, prop)
+    var wrap = k.mk_local(k.exprs.pi(arrow, k.exprs.pi(arrow, prop)))
+    var x = k.exprs.bvar(0)
+    var y = k.exprs.bvar(1)
+    var capture = k.exprs.lam(prop, y)
+    var body = k.exprs.app(k.exprs.app(wrap, capture), capture)
+    if infer(k, k.exprs.lam(prop, body), False) != arrow:
+        raise Error("lost the enclosing variable of a shared lambda")
+    # The very same open expression has a different type under this binder.
+    expect_bad_arg(k, k.exprs.lam(type0, body))
+
+    # A shared argument still has to match each domain independently.
+    var mixed = k.mk_local(k.exprs.pi(arrow, arrow))
+    var wrong = k.exprs.app(k.exprs.app(mixed, capture), capture)
+    expect_bad_arg(k, k.exprs.lam(prop, wrong))
+
+    # A dependent result needs the actual argument. Here (fun _ => p) q
+    # reduces to p, so the outer function has type (p : Prop) -> p.
+    var q = k.mk_local(prop)
+    var dep = k.mk_local(k.exprs.pi(arrow, k.exprs.app(x, q)))
+    var dependent = k.exprs.lam(prop, k.exprs.app(dep, capture))
+    if not is_def_eq(k, infer(k, dependent, False), k.exprs.pi(prop, x)):
+        raise Error("lost the argument in a dependent result")
+
+    # A lambda with two binders still sees the outer variable at index 2.
+    var two = k.exprs.lam(prop, k.exprs.lam(prop, k.exprs.bvar(2)))
+    var use_two = k.mk_local(k.exprs.pi(k.exprs.pi(prop, arrow), prop))
+    if infer(k, k.exprs.lam(prop, k.exprs.app(use_two, two)), False) != arrow:
+        raise Error("closed a binder from the enclosing scope")
+
+    # Every layer captures the outermost binder. Materializing the entire
+    # suffix at every step would leave quadratically many temporary nodes.
+    comptime depth = 128
+    var term = k.exprs.bvar(depth - 1)
+    for _ in range(depth):
+        var arg = k.exprs.lam(prop, term)
+        term = k.exprs.app(k.exprs.app(wrap, arg), arg)
+    var before = k.exprs.size()
+    if infer(k, term, False) != prop or k.exprs.size() - before > 8 * depth:
+        raise Error("shared lambda chain rebuilt its remaining bodies")
+
+
 def cache_lifetime() raises:
     var k = Kernel()
     var prop = k.e_prop
@@ -144,6 +190,7 @@ def unfolding() raises:
 
 def main() raises:
     applications()
+    open_lambdas()
     cache_lifetime()
     unfolding()
     print("dependent applications, cache lifetime and unfolding passed")

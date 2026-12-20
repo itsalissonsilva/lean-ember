@@ -212,6 +212,12 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
 
 def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var fvars = List[UInt32]()
+    return infer_lambda_in(k, e, fvars, infer_only)
+
+
+def infer_lambda_in(mut k: Kernel, e: UInt32, mut fvars: List[UInt32], infer_only: Bool) raises -> UInt32:
+    """Open a lambda in the caller's substitution and close only its own binders."""
+    var start = len(fvars)
     var cur = e
     while k.exprs.kind[Int(cur)] == E_LAM:
         var d = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
@@ -219,9 +225,49 @@ def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
             _ = ensure_sort(k, infer(k, d, infer_only), d)
         fvars.append(k.mk_local(d))
         cur = k.exprs.gb(cur)
-    var r = infer(k, k.exprs.instantiate_rev(cur, fvars), infer_only)
+    var r = NONE
+    if not infer_only and k.exprs.k(cur) == E_APP and k.exprs.has_loose(cur):
+        r = check_open_app(k, cur, fvars)
+    if r == NONE:
+        r = infer(k, k.exprs.instantiate_rev(cur, fvars), infer_only)
     r = cheap_beta_reduce(k, r)
-    return k.mk_pi_fvars(fvars, r)
+    if start == 0:
+        return k.mk_pi_fvars(fvars, r)
+    var own = List[UInt32](capacity=len(fvars) - start)
+    for i in range(start, len(fvars)):
+        own.append(fvars[i])
+    fvars.shrink(start)
+    return k.mk_pi_fvars(own, r)
+
+
+def check_open_app(mut k: Kernel, e: UInt32, mut fvars: List[UInt32]) raises -> UInt32:
+    """Keep an open lambda as a closure when a function only needs its type.
+
+    A closed prefix can use ordinary inference. Check the entire suffix for
+    dependencies before descending, so fallback never rechecks a nested lambda.
+    Sharing here is local to this binder context. Open ids cannot key infer_c.
+    """
+    var arg = k.exprs.gb(e)
+    if k.exprs.k(arg) != E_LAM or not k.exprs.has_loose(arg):
+        return NONE
+    var f = k.exprs.ga(e)
+    var n = 1
+    while k.exprs.k(f) == E_APP and k.exprs.gb(f) == arg:
+        n += 1
+        f = k.exprs.ga(f)
+    if k.exprs.has_loose(f):
+        return NONE
+    var t = infer(k, f, False)
+    var result = t
+    for _ in range(n):
+        if k.exprs.k(result) != E_PI or k.exprs.has_loose(k.exprs.gb(result)):
+            return NONE
+        result = k.exprs.gb(result)
+    var actual = infer_lambda_in(k, arg, fvars, False)
+    for _ in range(n):
+        check_arg_type(k, arg, k.exprs.ga(t), actual)
+        t = k.exprs.gb(t)
+    return result
 
 
 def infer_pi(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
@@ -262,6 +308,10 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
 
 def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
     var atype = infer(k, a, False)
+    check_arg_type(k, a, dtype, atype)
+
+
+def check_arg_type(mut k: Kernel, a: UInt32, dtype: UInt32, atype: UInt32) raises:
     if dtype == atype:
         k.count_defeq()
         k.settled(D_SAME)
