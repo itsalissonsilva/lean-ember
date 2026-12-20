@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,18 @@ BAD = (
     b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
 )
 
+# The same with a name too long for a worker process to pass its message back (64 KiB): the
+# parent checks the declaration again to report it.
+LONG = b"b" * 70000
+FORWARD_LONG = tuple(r.replace(b'"str":"b"', b'"str":"' + LONG + b'"') for r in (
+    NAME,
+    b'{"in":2,"str":{"pre":0,"str":"b"}}',
+    b'{"ie":0,"sort":0}',
+    b'{"ie":1,"const":{"name":2,"us":[]}}',
+    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
+))
+
 # `cafÃ©` is defined as `b` before the axiom `b`, so `b` is unknown where `cafÃ©` is checked,
 # though the checker reads the axiom first (docs/PARALLEL.md).
 FORWARD = (
@@ -42,7 +55,14 @@ OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_
 
 # The same `d`, then `e : d := fun x => x`, whose check unfolds `d` without end. A worker
 # process (--jobs) may start `e` before `d` fails; it is stopped once `d`'s failure is final.
+# CI's checked build delays recording a failure (-D FAILURE_DELAY_US), so `e` is started.
 OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").read_bytes()
+
+
+def unlimited_stack():
+    """Run the checker with the stack limit the Arena uses (`ulimit -s unlimited`, or the hard
+    limit): a check that recurses without end then keeps running instead of overflowing."""
+    resource.setrlimit(resource.RLIMIT_STACK, (resource.getrlimit(resource.RLIMIT_STACK)[1],) * 2)
 
 
 def metadata(size):
@@ -112,6 +132,7 @@ def main(checker, options):
         ("failure before a record error", b"\n".join(BAD) + b'\n{"ie":0,"sort":0}',
          1, "rejected: cafÃ© (line 5): REJECT: declaration type mismatch"),
         ("forward reference", b"\n".join(FORWARD), 1, "rejected: cafÃ© (line 5): REJECT: unknown constant"),
+        ("long diagnostic", b"\n".join(FORWARD_LONG), 1, "REJECT: unknown constant '" + LONG.decode() + "'\n"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
         ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
@@ -121,7 +142,8 @@ def main(checker, options):
         for name, data, code, diagnostic in cases:
             path.write_bytes(data)
             result = subprocess.run(
-                [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30
+                [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
+                preexec_fn=unlimited_stack,
             )
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
@@ -136,8 +158,9 @@ def main(checker, options):
             (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
             (["--jobs", "3", path], 0, "accepted 1 declarations"),
-            (["--jobs", "0", path], 3, "--jobs expects a positive number, got 0"),
-            (["--jobs", "x", path], 3, "--jobs expects a positive number, got x"),
+            (["--jobs", "0", path], 3, "--jobs expects a number from 1 to 256, got 0"),
+            (["--jobs", "257", path], 3, "--jobs expects a number from 1 to 256, got 257"),
+            (["--jobs", "x", path], 3, "--jobs expects a number from 1 to 256, got x"),
             (["--jobs"], 3, "--jobs expects a number"),
         )
         (Path(tmp) / "-example.ndjson").write_bytes(good)

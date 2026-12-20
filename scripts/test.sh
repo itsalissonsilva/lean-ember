@@ -136,8 +136,8 @@ print(d["tarball_url"])')
   # environment as read so far. Its low step bound for inductives read while declarations wait
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
   echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
-  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=4096 -D SOFT_STEPS=16 -I src src/main.mojo \
-    -o build/mojolean-checked
+  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=4096 -D SOFT_STEPS=16 \
+    -D FAILURE_DELAY_US=200000 -I src src/main.mojo -o build/mojolean-checked
   stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
@@ -155,7 +155,8 @@ print(d["tarball_url"])')
   # The same build with worker processes (--jobs 4) must give every verdict and diagnostic the
   # build gave without them. Its queue is checked every 4,096 declarations (-D PAR_BATCH), so
   # larger tests start workers more than once, and some inductives roll back (-D SOFT_STEPS)
-  # and start them while the export is still being read.
+  # and start them while the export is still being read. A worker waits 0.2 s before it
+  # records a failure (-D FAILURE_DELAY_US), so the others take the declarations after it.
   echo "== worker processes: streaming input, Arena suite and extra tests with --jobs 4"
   python3 tests/unit/test_streaming.py build/mojolean-checked --jobs 4
   rm -f build/arena-results-jobs.json build/arena-extra-jobs.json

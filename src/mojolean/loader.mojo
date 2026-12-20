@@ -72,7 +72,12 @@ comptime PAR_BATCH = get_defined_int["PAR_BATCH", 1 << 30]()
 # set to 1 once it is checked.
 comptime NO_FAILURE = Int(1) << 62
 comptime WORKER_WORDS = 3 + N_COUNTERS
-comptime MSG_BYTES = 1 << 16
+comptime MSG_BYTES = 1 << 16  # a longer message is not passed back: the parent repeats the check
+
+# A worker waits this long before it records a failure. CI's checked build sets it, so other
+# workers take the declarations after the failure first (test_streaming.py, "non-terminating
+# check after a failure"), and the parent must stop them.
+comptime FAILURE_DELAY_US = get_defined_int["FAILURE_DELAY_US", 0]()
 
 
 struct Task(Copyable, Movable):
@@ -831,14 +836,21 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
     reader's view and position are restored."""
     if ld.jobs > 1 and len(ld.tasks) - ld.next_task > 1:
         _drain_parallel(k, ld)
-        return
+    else:
+        _check_in_process(k, ld, len(ld.tasks))
+    ld.tasks.clear()
+    ld.next_task = 0
+
+
+def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
+    """Check the queued declarations from `ld.next_task` up to `stop` in this process."""
     var nat_validated = k.nat_validated
     var quot_init = k.env.quot_init
     var line = ld.line_no
     var decl_line = ld.decl_line
     var current = ld.current
     var mark_lc = k.lc_size()
-    while ld.next_task < len(ld.tasks):
+    while ld.next_task < stop:
         var t0 = perf_counter_ns()
         k.exprs.begin_temps()
         try:
@@ -853,8 +865,6 @@ def drain(mut k: Kernel, mut ld: Loader) raises:
         k.exprs.rollback()
         k.lc_truncate(mark_lc)
         ld.check_ns += Int(perf_counter_ns() - t0)
-    ld.tasks.clear()
-    ld.next_task = 0
     k.env.limit = NO_LIMIT
     k.nat_validated = nat_validated
     k.env.quot_init = quot_init
@@ -879,14 +889,14 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
         try:
             check_task(k, ld, ld.tasks[first + i].copy())
         except err:
+            comptime if FAILURE_DELAY_US > 0:
+                sleep_us(FAILURE_DELAY_US)
             var msg = String(err)
             var bytes = msg.as_bytes()
-            var m = min(len(bytes), MSG_BYTES)
-            while 0 < m < len(bytes) and (bytes[m] & 0xC0) == 0x80:
-                m -= 1  # keep whole UTF-8 sequences
-            for j in range(m):
-                sh.byte(w * MSG_BYTES + j)[] = bytes[j]
-            sh.word(at + 2)[].store(Int64(m))
+            if len(bytes) <= MSG_BYTES:
+                for j in range(len(bytes)):
+                    sh.byte(w * MSG_BYTES + j)[] = bytes[j]
+            sh.word(at + 2)[].store(Int64(len(bytes)))
             sh.word(at + 1)[].store(Int64(i))
             sh.lower_to(1, i)
             break
@@ -925,9 +935,12 @@ def _drain_parallel(mut k: Kernel, mut ld: Loader) raises:
             break
         pids.append(pid)
     if len(pids) == 0:
-        raise Error("could not start a worker process")
+        # no worker could be started: check in this process
+        _check_in_process(k, ld, len(ld.tasks))
+        return
     var status = List[Int32](length=len(pids), fill=0)
     var ended = List[Bool](length=len(pids), fill=False)
+    var crashed_at = List[Int](length=len(pids), fill=-1)
     var alive = len(pids)
     var stopped = False
     var prefix = 0  # the declarations before it are checked
@@ -940,8 +953,15 @@ def _drain_parallel(mut k: Kernel, mut ld: Loader) raises:
                     status[w] = st
                     ended[w] = True
                     alive -= 1
+                    # A worker that died while checking `cur` (and had not finished it) fails it.
+                    var at = 2 + w * WORKER_WORDS
+                    var cur = Int(sh.word(at)[].load())
+                    if not exited_normally(st) and cur >= 0 and sh.byte(done_at + cur)[] == 0 and sh.word(at + 1)[].load() < 0:
+                        crashed_at[w] = cur
+                        sh.lower_to(1, cur)
             continue
         if pid < 0:
+            ld.failed = True
             raise Error("lost track of the worker processes")
         var f = Int(sh.word(1)[].load())
         if f < NO_FAILURE:
@@ -960,51 +980,45 @@ def _drain_parallel(mut k: Kernel, mut ld: Loader) raises:
         sleep_us(200)
     ld.check_ns += Int(perf_counter_ns() - t0)
     var fail = Int(sh.word(1)[].load())
-    var crash_signal = 0
     for w in range(len(pids)):
-        var at = 2 + w * WORKER_WORDS
-        if exited_normally(status[w]):
+        if exited_normally(status[w]) and not stopped:
             var c = List[Int](length=N_COUNTERS, fill=0)
             for j in range(N_COUNTERS):
-                c[j] = Int(sh.word(at + 3 + j)[].load())
+                c[j] = Int(sh.word(2 + w * WORKER_WORDS + 3 + j)[].load())
             k.add_counters(c, base)
-        elif not stopped:
-            # it died while checking `cur`, unless it had finished it
-            var cur = Int(sh.word(at)[].load())
-            if 0 <= cur < fail and sh.byte(done_at + cur)[] == 0 and sh.word(at + 1)[].load() < 0:
-                fail = cur
-                crash_signal = term_signal(status[w])
-                if crash_signal == 0:
-                    crash_signal = -1
+    # Every declaration before the verdict must be checked (a worker could die after claiming
+    # one and before recording it).
+    for i in range(min(fail, n)):
+        if sh.byte(done_at + i)[] != 1:
+            ld.failed = True
+            raise Error("a worker process ended without checking a declaration")
     if fail == NO_FAILURE:
-        for i in range(n):
-            if sh.byte(done_at + i)[] != 1:
-                raise Error("a worker process did not check every declaration")
-        ld.tasks.clear()
-        ld.next_task = 0
         return
-    var msg = String("")
-    if crash_signal != 0:
-        if crash_signal > 0:
-            msg = String("worker process killed by signal ", crash_signal, " while checking this declaration")
-        else:
-            msg = String("worker process exited while checking this declaration")
-    else:
-        for w in range(len(pids)):
-            var at = 2 + w * WORKER_WORDS
-            if Int(sh.word(at + 1)[].load()) == fail:
-                var m = Int(sh.word(at + 2)[].load())
-                var bytes = List[UInt8](capacity=m)
-                for j in range(m):
-                    bytes.append(sh.byte(w * MSG_BYTES + j)[])
-                msg = String(unsafe_from_utf8=Span(bytes))
     var t = ld.tasks[ld.next_task + fail].copy()
     ld.next_task += fail
     ld.line_no = t.line
     ld.decl_line = t.line
     ld.current = k.name_str(k.env.consts[t.idx].name)
     ld.failed = True
-    raise Error(msg)
+    for w in range(len(pids)):
+        if crashed_at[w] == fail:
+            var sig = term_signal(status[w])
+            if sig > 0:
+                raise Error(String("worker process killed by signal ", sig, " while checking this declaration"))
+            raise Error("worker process exited while checking this declaration")
+    for w in range(len(pids)):
+        var at = 2 + w * WORKER_WORDS
+        if Int(sh.word(at + 1)[].load()) == fail:
+            var m = Int(sh.word(at + 2)[].load())
+            if m > MSG_BYTES:
+                # too long to pass back: the check is deterministic, so repeat it here
+                _check_in_process(k, ld, ld.next_task + 1)
+                raise Error("a declaration that failed in a worker process passed when checked again")
+            var bytes = List[UInt8](capacity=m)
+            for j in range(m):
+                bytes.append(sh.byte(w * MSG_BYTES + j)[])
+            raise Error(String(unsafe_from_utf8=Span(bytes)))
+    raise Error("lost the failure of a worker process")
 
 
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:

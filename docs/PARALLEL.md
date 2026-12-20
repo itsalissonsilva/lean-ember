@@ -43,13 +43,14 @@ Status: phases 1 to 3 done. Work happens on the `parallel` branch, one PR per ph
    counter in shared memory; the first failure in file order is the verdict, final once
    every declaration before it is checked, and the workers still running are then killed. A
    worker that dies fails the declaration it was checking. With workers the queue is checked
-   at the end of the export (or when a reader bound is reached, `-D PAR_BATCH`). Checking
-   `std` takes 34.6 s with one job and 12.7, 10.2 and 9.2 s with 4, 6 and 12 (6 cores, 12
-   threads); the run takes 40 s, 18.6, 16.1 and 15.0 s, of which reading is 5.9 s. A worker
-   hash-conses its new expressions in a table of its own and starts its caches afresh
-   (`Kernel.freeze`), since writing the inherited ones would copy them: the peak memory of
-   the run (proportional set size of all processes) is 1.0 GB with 4 workers and 1.1 GB with
-   12, against 0.72 GB with one job, and was 1.9 and 4.0 GB before. CI runs the suite and
+   at the end of the export, or when an inductive reaches the reader's step bound (or every
+   `-D PAR_BATCH` declarations). Checking `std` takes 34.6 s with one job and 12.7, 10.2
+   and 9.2 s with 4, 6 and 12 (6 cores, 12 threads); the run takes 40 s, 18.6, 16.1 and
+   15.0 s, of which reading is 5.9 s. A worker hash-conses its new expressions in a table of
+   its own and starts its per-declaration caches afresh (`Kernel.freeze`), since writing the
+   inherited ones would copy them: the peak memory of the run (proportional set size of all
+   processes) is 1.0 GB with 4 workers and 1.1 GB with 12, against 0.72 GB with one job, and
+   was 1.9 and 4.0 GB before. CI runs the suite and
    the extra tests with `--jobs 4` and compares every verdict and diagnostic.
 
    Per-worker overlays on a shared store, the plan for threads, were built first and
@@ -178,8 +179,16 @@ none behind. Linux only.
 
 What a worker writes is copied page by page, so a worker writes as little inherited memory
 as it can: `Kernel.freeze` keeps the expression table read only (new expressions are
-hash-consed in a table of the worker's own, probed first) and replaces the caches with empty
-ones. The columns of the stores only grow at their end.
+hash-consed in a table of the worker's own, probed first) and replaces the per-declaration
+caches and traversal memos with empty ones. The columns of the stores only grow at their
+end; the smaller tables (levels, Nat and String literals, the closed-type cache) are written
+as before and copied when they are.
+
+A failure message longer than 64 KiB is not passed back: the parent checks that declaration
+again itself, which gives the same message. The counts of workers stopped early are not in
+`--stats`, which is printed only when the export is accepted. The process has the Mojo
+runtime's threads as well as the main one; a worker is a copy of the main thread only, and
+uses nothing from the runtime but memory allocation, which `fork` keeps working.
 
 ## Phases
 

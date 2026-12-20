@@ -15,6 +15,7 @@ from mojolean.json import Json
 
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
+comptime MAX_JOBS = 256
 
 
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
@@ -87,9 +88,9 @@ def main():
             try:
                 jobs = Int(arg)
             except:
-                usage_error("--jobs expects a positive number, got " + arg)
-            if jobs < 1:
-                usage_error("--jobs expects a positive number, got " + arg)
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            if jobs < 1 or jobs > MAX_JOBS:
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
             continue
         if options and (arg == "--help" or arg == "-h"):
             print("usage: mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson")
