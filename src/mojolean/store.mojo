@@ -762,6 +762,11 @@ struct ExprStore(Movable):
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
 
+    @always_inline
+    def temp_mark(self) -> Int:
+        """The first id of the current group of temporaries (-1 outside a group)."""
+        return self.temp_start
+
     def commit_temps(mut self):
         """Keep the expressions inserted since begin_temps: they become permanent."""
         debug_assert(self.temp_start >= 0)

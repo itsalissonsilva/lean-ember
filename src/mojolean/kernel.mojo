@@ -285,6 +285,7 @@ struct Kernel(Movable):
     def nat_is_zero(self, i: UInt32) -> Bool:
         return self.nats[Int(i)].is_zero()
 
+    @always_inline
     def str_at(self, i: UInt32) -> String:
         return self.strs[Int(i)]
 
@@ -435,6 +436,15 @@ struct Kernel(Movable):
         self.lc_type.append(type)
         self.lc_value.append(value)
         return self.exprs.fvar(id)
+
+    @always_inline
+    def lc_size(self) -> Int:
+        return len(self.lc_type)
+
+    def lc_truncate(mut self, n: Int):
+        """Drop the local declarations from index `n` on."""
+        self.lc_type.shrink(n)
+        self.lc_value.shrink(n)
 
     @always_inline
     def fvar_type(self, fv: UInt32) -> UInt32:
