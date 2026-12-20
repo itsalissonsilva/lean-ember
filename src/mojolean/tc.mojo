@@ -866,6 +866,22 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
         return NONE
     var x = k.nat_val(la)
     var y = k.nat_val(lb)
+    # One step can do arbitrary work on large literals: under the reader's step bound, the
+    # work is charged in 64-bit limbs (quadratic for multiplication and division).
+    if k.bounded():
+        var n = (x.bit_length() + y.bit_length()) // 64 + 2
+        if op == k.n_Nat_mul or op == k.n_Nat_div or op == k.n_Nat_mod or op == k.n_Nat_gcd:
+            n = n * n
+        elif op == k.n_Nat_pow:
+            n = x.bit_length() // 64 + 2
+            if y.fits_u64() and y.to_u64() <= 0xFFFFFFFF:
+                n = (x.bit_length() * Int(y.to_u64())) // 64 + 2
+                n = n * n
+            else:
+                n = k.step_limit
+        elif op == k.n_Nat_shiftLeft:
+            n = Int(y.to_u64() // 64) + 2 if y.fits_u64() and y.to_u64() <= (1 << 30) else 2
+        k.charge(n)
     if op == k.n_Nat_add:
         return k.mk_nat(nat_add(x, y))
     if op == k.n_Nat_sub:

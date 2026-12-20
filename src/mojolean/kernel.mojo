@@ -280,6 +280,15 @@ struct Kernel(Movable):
         var at = self.native_nat_ops.get(n)
         return at != EMPTY32 and Int(at) < self.env.limit
 
+    def bounded(self) -> Bool:
+        return self.step_limit != NO_LIMIT
+
+    def charge(mut self, n: Int) raises:
+        """Count `n` steps of work at once (see `tick`)."""
+        self.steps += n
+        if self.steps > self.step_limit:
+            raise Error(SOFT_LIMIT)
+
     @always_inline
     def tick(mut self) raises:
         self.steps += 1

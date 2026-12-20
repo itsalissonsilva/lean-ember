@@ -16,7 +16,8 @@ Status: phase 1 done. Work happens on the `parallel` branch, one PR per phase.
    are checked first. Inductives and quotients read while tasks wait have a bound of 4,096
    reduction steps (`-D SOFT_STEPS`; the most any takes in `init` and `std` is 792), which
    also bounds the recursion depth, so a non-terminating body before an inductive cannot
-   exhaust the stack; past it they are rolled back, the waiting tasks are checked, and they
+   exhaust the stack (native Nat operations charge their work in limbs, so one step cannot
+   take long either); past it they are rolled back, the waiting tasks are checked, and they
    run again without the bound. CI's checked build defers every task to the end and sets
    the bound to 16, so some inductives roll back. Verdicts and messages match `main` on all
    274 test files. On `init` and `std` instructions are 0.7% above `main` (`std`: 199.1G
