@@ -536,9 +536,10 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     if mk == NONE:
         decline("String literal without String.ofList in the environment")
     var s = k.strs[Int(k.exprs.ga(e))].copy()
-    # the expansion makes two nodes per character (see `reduce_bin_nat`)
+    # the expansion makes four nodes per character; one step per 8 bytes keeps a step about
+    # as costly as one of `_nat_op_cost`
     if k.bounded():
-        k.charge(min(s.byte_length() // 64 + 1, k.step_limit + 1))
+        k.charge(min(s.byte_length() // 8 + 1, k.step_limit + 1))
     var no_levels = List[UInt32]()
     var lz = List[UInt32]()
     lz.append(0)
@@ -877,7 +878,7 @@ def _nat_op_cost(k: Kernel, op: UInt32, x: BigNat, y: BigNat) -> Int:
         return _mul_capped(la + lb, la + lb, cap)
     if op == k.n_Nat_pow:
         if x.bit_length() <= 1:
-            return la + lb
+            return min(la + lb, cap)
         if not y.fits_u64() or y.to_u64() > UInt64(cap * 64):
             return cap
         var r = _mul_capped(x.bit_length(), Int(y.to_u64()), cap * 64) // 64 + 1
