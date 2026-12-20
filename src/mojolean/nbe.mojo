@@ -46,9 +46,11 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         # Closures are hash-consed on (binder, environment) already: no memo entry needed.
         return k.vals.clo(e, env, k.exprs.has_fvar(e))
     var key = (UInt64(e) << 32) | UInt64(env)
-    var hit = k.vals.memo.get(key)
-    if hit != EMPTY32:
-        return hit
+    var memoize = env == ENV_EMPTY
+    if memoize:
+        var hit = k.vals.memo.get(key)
+        if hit != EMPTY32:
+            return hit
     _tick(k)
     k.vals.depth += 1
     if k.vals.depth > MAX_DEPTH:
@@ -79,7 +81,8 @@ def nbe_eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         var shape = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), k.exprs.bvar(0))
         r = k.vals.proj(shape, nbe_eval(k, k.exprs.gc(e), env))
     k.vals.depth -= 1
-    k.vals.memo.put(key, r)
+    if memoize:
+        k.vals.memo.put(key, r)
     return r
 
 
