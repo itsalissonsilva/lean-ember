@@ -536,6 +536,9 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     if mk == NONE:
         decline("String literal without String.ofList in the environment")
     var s = k.strs[Int(k.exprs.ga(e))].copy()
+    # the expansion makes two nodes per character (see `reduce_bin_nat`)
+    if k.bounded():
+        k.charge(min(s.byte_length() // 64 + 1, k.step_limit + 1))
     var no_levels = List[UInt32]()
     var lz = List[UInt32]()
     lz.append(0)
@@ -857,6 +860,35 @@ def _bool_expr(k: Kernel, b: Bool) -> UInt32:
     return k.e_bool_true if b else k.e_bool_false
 
 
+def _mul_capped(a: Int, b: Int, cap: Int) -> Int:
+    if a != 0 and b > cap // a:
+        return cap
+    return min(a * b, cap)
+
+
+def _nat_op_cost(k: Kernel, op: UInt32, x: BigNat, y: BigNat) -> Int:
+    """The work of a native Nat operation in 64-bit limb steps, capped just past the bound."""
+    var cap = k.step_limit + 1
+    var la = x.bit_length() // 64 + 1
+    var lb = y.bit_length() // 64 + 1
+    if op == k.n_Nat_mul or op == k.n_Nat_div or op == k.n_Nat_mod:
+        return _mul_capped(la, lb, cap)
+    if op == k.n_Nat_gcd:
+        return _mul_capped(la + lb, la + lb, cap)
+    if op == k.n_Nat_pow:
+        if x.bit_length() <= 1:
+            return la + lb
+        if not y.fits_u64() or y.to_u64() > UInt64(cap * 64):
+            return cap
+        var r = _mul_capped(x.bit_length(), Int(y.to_u64()), cap * 64) // 64 + 1
+        return _mul_capped(r, r, cap)
+    if op == k.n_Nat_shiftLeft:
+        if not y.fits_u64() or y.to_u64() > UInt64(cap * 64):
+            return cap
+        return min(la + Int(y.to_u64()) // 64 + 1, cap)
+    return min(la + lb, cap)
+
+
 def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UInt32:
     var la = nat_lit_ext(k, whnf(k, a))
     if la == NONE:
@@ -867,21 +899,9 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
     var x = k.nat_val(la)
     var y = k.nat_val(lb)
     # One step can do arbitrary work on large literals: under the reader's step bound, the
-    # work is charged in 64-bit limbs (quadratic for multiplication and division).
+    # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
-        var n = (x.bit_length() + y.bit_length()) // 64 + 2
-        if op == k.n_Nat_mul or op == k.n_Nat_div or op == k.n_Nat_mod or op == k.n_Nat_gcd:
-            n = n * n
-        elif op == k.n_Nat_pow:
-            n = x.bit_length() // 64 + 2
-            if y.fits_u64() and y.to_u64() <= 0xFFFFFFFF:
-                n = (x.bit_length() * Int(y.to_u64())) // 64 + 2
-                n = n * n
-            else:
-                n = k.step_limit
-        elif op == k.n_Nat_shiftLeft:
-            n = Int(y.to_u64() // 64) + 2 if y.fits_u64() and y.to_u64() <= (1 << 30) else 2
-        k.charge(n)
+        k.charge(_nat_op_cost(k, op, x, y))
     if op == k.n_Nat_add:
         return k.mk_nat(nat_add(x, y))
     if op == k.n_Nat_sub:
