@@ -62,22 +62,22 @@ compiler). Measured on the development machine (12 logical CPUs):
 ### Same verdict as the streaming checker
 
 Today the verdict is the first failure while streaming, or, if there is none, the first
-failing unsafe or partial definition, which `finish` checks at the end. The new order is
-the same: failures are ordered by (stage, line), where safe declarations and the reader's
-own failures (malformed records, unsupported formats, inductive errors) are stage 1 and
-unsafe and partial definitions are stage 2. Each failure records its kind (rejection,
-decline or internal error, exit 1, 2 or 3), its line and its subject, which are what the
-final message prints today.
+failing unsafe or partial body, which `finish` checks at the end. The new order is the
+same: failures are ordered by (stage, line). Stage 1 holds the reader's own failures
+(malformed records, unsupported formats, name checks, inductive errors), safe
+declarations, and the headers of unsafe and partial definitions (`check_type_header` and
+the primitive checks, which run while streaming today); stage 2 holds only the values of
+unsafe and partial definitions. Each failure records its kind (rejection, decline or
+internal error, exit 1, 2 or 3), its line and its subject, which are what the final
+message prints today.
 
-A safe declaration checked after the whole file is read, against an environment that
-already holds later declarations and unchecked earlier bodies, gets the same verdict as
-today if:
+A stage-1 task, checked after the whole file is read against an environment that already
+holds later declarations and unchecked earlier bodies, gets the same verdict as today if:
 
 - **It sees only its prefix.** `Env.find` takes a limit, the declaration's own index
   (exclusive), so `def f : Nat := f` still finds no `f`, and a reference to a later
-  constant is still "unknown constant". Unsafe and partial definitions keep the full
-  environment, as in `finish` today, since they may refer to themselves and to later
-  members of their block.
+  constant is still "unknown constant"; an unsafe definition's type that mentions a later
+  constant is still rejected.
 - **It reads changing state at its own position.** `nat_validated` and `quot_init` are set
   by the reader at some line; they are recorded with that position, and a task compares it
   with its own. `native_nat_ops` is decided on the reader (`matches_any` against the
@@ -89,12 +89,22 @@ today if:
   same flags.
 - **An earlier failure cannot keep it from finishing.** Today an ill-typed body is never
   unfolded, because the run stops at its failure; now later checks may unfold it. A
-  non-terminating body can then exhaust the fuel (2^30 steps, a long time) or the stack
-  (`ulimit -s unlimited` turns deep recursion into running out of memory). So the checker
-  adds a recursion depth limit that declines; the verdict is final as soon as every task
-  before the earliest failure has finished, and the process exits then without waiting for
-  the others; and when the reader itself fails or hits a bound, the tasks before it are
-  checked before the verdict is decided.
+  non-terminating body can then exhaust the fuel (2^30 steps, in practice a timeout) or
+  the stack (`ulimit -s unlimited` turns deep recursion into running out of memory). Three
+  rules handle this. The verdict is final as soon as every task before the earliest
+  failure, in (stage, line) order, has finished; one thread then prints it and exits the
+  process without waiting for the others. A recursion depth limit declines; it counts
+  every recursive path (`infer`, `whnf_core`, `is_def_eq`, level instantiation and
+  normalization, the store's instantiate, lift, lower and abstract functions, the NbE
+  modules), and it is set above the deepest recursion that any accepted test, `init`,
+  `std` and the Mathlib prefix need, which phase 1 measures. The reader checks inductives
+  with a much lower soft fuel bound: when it is reached, the tasks before the reader's
+  position are checked first, and if none fails the reader resumes with the full fuel.
+
+Stage-2 tasks (unsafe and partial values) use the end of the file as their position, for
+the limit and for every flag, which is exactly what `finish` sees today: the full
+environment, `nat_validated` and `quot_init` as the last declaration left them, and every
+native Nat operation (with no stage-1 failure, all of their checks passed).
 
 ### Shared store and per-worker state
 
@@ -104,11 +114,13 @@ context are truncated after a declaration; levels, level lists and the Nat and S
 literal tables keep growing during checking. So each table has its own base size:
 
 - Ids below a table's base size refer to the shared arrays; ids from it up refer to the
-  worker's own arrays, which every worker numbers from the same base. Free-variable ids
-  start at the base length of the local context, which keeps the free variables inductive
-  checks created (their expressions are kept, and the base is frozen after the last
-  inductive, so their ids stay valid).
+  worker's own arrays, which every worker numbers from the same base. This holds for the
+  local context too, for reads as well as new ids: free-variable ids start at its base
+  length, which keeps the free variables inductive checks created (their expressions are
+  kept, and the base is frozen after the last inductive, so their ids stay valid).
 - `intern` looks up the shared hash table (read only, no locking), then the worker's own.
+- The names table gets no overlay: checking does not create names, which phase 3 enforces
+  by making it part of the immutable shared reference.
 - Overlays are emptied after each declaration.
 - Per worker: the caches that are reset per declaration (`infer`, `whnf`, `whnf_core`,
   unfolding, `eqv`, failure, level instantiation, the NbE value store) and also state that
@@ -135,7 +147,8 @@ suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,
    then check the tasks in file order. `Env.find` with a limit; flags with positions; name
-   checks on the reader; failures ordered by (stage, line); a recursion depth limit. Check
+   checks on the reader; failures ordered by (stage, line); a recursion depth limit, calibrated on the deepest
+   recursion the accepted tests, `init`, `std` and the Mathlib prefix reach. Check
    time and peak RSS within 2% of `main`.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
    time within 2% of `main`.
