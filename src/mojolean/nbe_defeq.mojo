@@ -53,6 +53,9 @@ from mojolean.tc import (
 from mojolean.pp import pp
 
 
+comptime VALUES_LIMIT = 1 << 18
+
+
 @always_inline
 def _lb(b: Bool) -> Int:
     return LTRUE if b else LFALSE
@@ -494,6 +497,10 @@ def nbe_try_defeq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     the caller falls back to the expression-level check."""
     if k.vals.busy or k.exprs.lbr[Int(t)] > 0 or k.exprs.lbr[Int(s)] > 0:
         return LUNDEF
+    # No value is live between outermost calls, so the store can be emptied here; this bounds
+    # its size within a large declaration, at the cost of its caches.
+    if k.vals.size() > VALUES_LIMIT:
+        k.vals.clear()
     k.vals.busy = True
     k.vals.fuel = Int.MAX
     k.vals.depth = 0
