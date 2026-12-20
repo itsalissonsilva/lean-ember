@@ -36,6 +36,7 @@ struct ConstInfo(Copyable, Movable):
     var value: UInt32
     var hint_kind: UInt8
     var hint_height: UInt32
+    var unfold_first: Bool
     var safety: UInt8
     # inductive types
     var num_params: Int
@@ -71,6 +72,7 @@ struct ConstInfo(Copyable, Movable):
         self.value = NONE
         self.hint_kind = H_OPAQUE
         self.hint_height = 0
+        self.unfold_first = False
         self.safety = SAFE
         self.num_params = 0
         self.num_indices = 0
