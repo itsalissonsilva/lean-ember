@@ -272,8 +272,9 @@ user-space instructions of every child process and thread, so workers do not imp
 ranked time and can raise it a little (caches each worker builds again). The timeouts of
 the real-world and performance tests are set from the official checker's wall times
 ([lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)), and enforced on
-wall time, which workers do help with. Checkers run on an 8-vCPU, 16 GB runner with no GPU
-(its `build-and-deploy.yml` workflow). So the checker defaults to one job, and `--jobs N`
+wall time, which workers do help with. Checkers run on the `nscloud-ubuntu-22.04-amd64-8x16`
+runner (8 vCPU, 16 GB, no GPU requested), per the Arena's
+`.github/workflows/build-and-deploy.yml`. So the checker defaults to one job, and `--jobs N`
 serves runs where wall time matters.
 
 ## References
