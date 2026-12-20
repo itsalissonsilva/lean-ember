@@ -28,7 +28,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Skip the per-call `instantiate` memo for bound-variable leaves that need no lift (≈4% on `init`, ≈2% on `std`). A cache of `instantiate` results across calls was measured and dropped: repeated (body, argument) pairs are about 5% of the instantiation work on `init`, mostly small terms.
 - [ ] Work-avoidance rules measured by Pestka/Gruszka (see the Arena `perf/` tests): unread-argument skipping, proof arguments not compared once preceding arguments agree, `casesOn` reducing only its major premise, Nat-operation ordering in lazy delta
 - [ ] Keep caches for closed terms across declarations (per-declaration reset today)
-- [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations. See the [design proposal and progress](NBE.md).
+- [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers). Paused: values, weak head reduction and types are in as a differential check (`--nbe-check`); conversion on values agreed everywhere but was not faster, so it is not merged. See the [design, progress and measurements](NBE.md).
 - [ ] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order.
 - [ ] SIMD newline/structural scanning in the reader
 

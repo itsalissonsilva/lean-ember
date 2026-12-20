@@ -2,7 +2,9 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
+Status: paused after phase 2. Phases 1a to 1c are in `main` as a differential check
+(`--nbe-check`); phase 2 was built and measured but missed the go/no-go thresholds, so it
+is not merged. See [Progress](#progress).
 
 ## Progress
 
@@ -42,6 +44,30 @@ Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
   beta-equivalent terms can differ by unfolding (`Id α` and `α`). On `init`, 12,351,553
   types agree syntactically and 119 more by definitional equality; on `std`, 21,181,209
   and 151. The differential flag in `is_def_eq` itself comes with phase 2.
+- **2. Definitional equality on values** (not merged; branch `nbe-phase2-experiment`).
+  `nbe_defeq.mojo` follows `is_def_eq_core` rule for rule on values; structure eta, string
+  literals and unit-like types read back. `--nbe-check` compares its answer with the
+  expression-level one on every outermost `is_def_eq`: all 2,147,956 agree on `init`.
+  `--nbe` uses it instead and accepts `init` and `std`. Profiling then removed per-call
+  list allocations, cached recursor rule values, memoized only closed terms, and emptied
+  the value store between outermost calls past 256K values (one `BVDecide` declaration in
+  `std` built 6 million values). Dropping hash-consing of applications, closures and
+  environments made it slower (77 s and 790 MB on `init`), since the memos keyed by value
+  id stopped hitting. Final figures (user-mode cycles from `perf stat`, which include
+  reading the export; wall time varied too much on the test machine):
+
+  | Export | Cycles, default | Cycles, `--nbe` | Peak RSS, default | Peak RSS, `--nbe` |
+  | --- | --- | --- | --- | --- |
+  | `init` | 128 G | 136 G (+6%) | 391 MB | 470 MB (+20%) |
+  | `std` | 234 G | 258 G (+10%) | 720 MB | 789 MB (+10%) |
+
+  The gate asks for 5% less check time, so phase 2 stops here. Stack samples put
+  `is_def_eq` at 49% of the default run and 52% of the `--nbe` run: conversion on values
+  costs about what it saves, and the remaining substitution is in inference, which phase
+  3 would move. Phase 3 is not started: it is a second type checker, the gain is
+  uncertain, and declaration-level parallelism is the better next step
+  toward faster rechecking. Phase 4 (values kept across declarations) would add state
+  shared between declarations, which works against that parallelism.
 
 ## Why
 
