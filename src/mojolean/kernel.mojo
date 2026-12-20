@@ -73,6 +73,10 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
+comptime N_COUNTERS = 13 + D_COUNT
+"""The number of work counters in `Kernel.counters`."""
+
+
 comptime CLOSED_SLOTS = 1 << 16
 
 
@@ -341,6 +345,44 @@ struct Kernel(Movable):
         comptime if STATS:
             self.defeq_by[branch] += 1
 
+    def counters(self) -> List[Int]:
+        """The work counters (`N_COUNTERS` of them), which a worker process hands to its parent."""
+        var c = List[Int](capacity=N_COUNTERS)
+        c.append(self.n_whnf)
+        c.append(self.n_whnf_core)
+        c.append(self.n_defeq)
+        c.append(self.n_infer)
+        c.append(self.n_closed_hits)
+        c.append(self.exprs.n_intern)
+        c.append(self.nbe_checked)
+        c.append(self.nbe_whnf_checked)
+        c.append(self.nbe_type_checked)
+        c.append(self.nbe_type_defeq)
+        c.append(self.nbe_modulo_lets)
+        c.append(self.nbe_skipped)
+        c.append(self.nbe_declined)
+        for i in range(D_COUNT):
+            c.append(self.defeq_by[i])
+        return c^
+
+    def add_counters(mut self, c: List[Int], base: List[Int]):
+        """Add the work a worker did, `c` less the counts `base` it started from."""
+        self.n_whnf += c[0] - base[0]
+        self.n_whnf_core += c[1] - base[1]
+        self.n_defeq += c[2] - base[2]
+        self.n_infer += c[3] - base[3]
+        self.n_closed_hits += c[4] - base[4]
+        self.exprs.n_intern += c[5] - base[5]
+        self.nbe_checked += c[6] - base[6]
+        self.nbe_whnf_checked += c[7] - base[7]
+        self.nbe_type_checked += c[8] - base[8]
+        self.nbe_type_defeq += c[9] - base[9]
+        self.nbe_modulo_lets += c[10] - base[10]
+        self.nbe_skipped += c[11] - base[11]
+        self.nbe_declined += c[12] - base[12]
+        for i in range(D_COUNT):
+            self.defeq_by[i] += c[13 + i] - base[13 + i]
+
     # ------------------------------------------------------------------
     # per-declaration state
     # ------------------------------------------------------------------
@@ -365,6 +407,21 @@ struct Kernel(Movable):
         if Int(max(e, t)) < self.stable_limit:
             if (self.exprs.flg(e) | self.exprs.flg(t)) == 0 and not self.exprs.has_loose(t):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
+
+    def freeze(mut self):
+        """Prepare a worker process (procs.mojo): what it inherited from its parent is shared copy
+        on write, so it stops writing the expression table and starts its caches afresh, rather
+        than copy every page of them it would touch."""
+        self.exprs.freeze()
+        self.infer_i = U32Scratch()
+        self.infer_c = U32Scratch()
+        self.whnf_core_c = U32Scratch()
+        self.whnf_c = U32Scratch()
+        self.unfold_c = U32Scratch()
+        self.eqv = U32Scratch()
+        self.failure = U64Scratch()
+        self.lp_map = GenMap()
+        self.vals = ValueStore()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
         self.lparams = lparams^

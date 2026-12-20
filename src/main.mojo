@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean [--stats] [--nbe-check] [--] FILE.ndjson
+    mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -15,6 +15,7 @@ from mojolean.json import Json
 
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
+comptime MAX_JOBS = 256
 
 
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
@@ -78,11 +79,23 @@ def main():
     var options = True
     var show_stats = False
     var nbe_check = False
+    var jobs = 1
+    var expect_jobs = False
     for i in range(1, len(args)):
         var arg = String(args[i])
+        if expect_jobs:
+            expect_jobs = False
+            try:
+                jobs = Int(arg)
+            except:
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            if jobs < 1 or jobs > MAX_JOBS:
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            continue
         if options and (arg == "--help" or arg == "-h"):
-            print("usage: mojolean [--stats] [--nbe-check] [--] FILE.ndjson")
+            print("usage: mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
+            print("  --jobs N     Check declarations in N worker processes (default 1: none).")
             print("  --stats      Print work counters when built with -D STATS.")
             print("  --nbe-check  Compare normalization by evaluation with the kernel.")
             print("  --           Treat subsequent arguments as paths.")
@@ -90,6 +103,9 @@ def main():
             exit(0)
         if options and arg == "--":
             options = False
+            continue
+        if options and arg == "--jobs":
+            expect_jobs = True
             continue
         if options and arg == "--stats":
             show_stats = True
@@ -103,12 +119,15 @@ def main():
             usage_error("expected one input file, got an extra argument " + arg)
         path = arg^
         have_path = True
+    if expect_jobs:
+        usage_error("--jobs expects a number")
     if not have_path or path == "":
         usage_error("expected an input NDJSON file")
 
     var k = Kernel()
     var ld = Loader()
     k.nbe_check = nbe_check
+    ld.jobs = jobs
     var t0 = perf_counter_ns()
     try:
         run(k, ld, path)
