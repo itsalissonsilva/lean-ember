@@ -20,29 +20,27 @@ shows how much parallel work there is:
 | Inductive and quotient declarations | 0.2% of the time | 0.2% |
 | Reading (parsing and interning), sequential | 4.7 s | 8.2 s |
 
-No declaration takes more than 1.5% of the time, so up to about 30 threads the critical
-path is not the limit: the bound is the work divided by the threads, plus reading. With 12
-threads that is about 4.7 + 29.7 / 12 ≈ 7 s for `init` instead of 34 s. Inductive
-declarations are rare and cheap, so they can stay on the reading thread.
-
-Declaration-level parallelism is also the groundwork for GPU work: it needs the same split
-between a shared, read-only store and per-task state.
+No declaration takes more than 1.5% of the time, so up to about 30 threads the longest
+declaration is not the limit: the bound is the work divided by the threads, plus reading.
+Scaling is not linear (the synthetic test below gives about 9× on 12 workers), so 12
+threads would take `init` from 34 s to about 8 s. Inductive declarations are rare and
+cheap, so they can stay on the reading thread.
 
 ## Threads in Mojo 1.3
 
-The `mojo` package ships only the standard library, which has `Atomic` but no threads and no
-`parallelize`. `parallelize` is in MAX: `from max.algorithm import parallelize`, from the
-`max-core` package (which also pulls `max-mojo-libs`, `max-shmem-libs` and the compiler).
-Measured on the development machine (12 logical CPUs):
+The `mojo` package ships only the standard library, which has `Atomic` but no threads and
+no `parallelize`. `parallelize` is in MAX: `from max.algorithm import parallelize`, from
+the `max-core` package (which also pulls `max-mojo-libs`, `max-shmem-libs` and the
+compiler). Measured on the development machine (12 logical CPUs):
 
 - A synthetic job of 48 equal tasks, with workers taking the next task from an atomic
-  counter: about 4,300 ms sequentially and 447 to 493 ms with 12 workers (8.7× to 9.6×, three
-  runs).
+  counter: about 4,300 ms sequentially and 447 to 493 ms with 12 workers (8.7× to 9.6×,
+  three runs).
 - The project environment grows from 312 MB (`mojo`) to 478 MB (`mojo` and `max-core`
   26.8.0). The full `modular` package is 1.3 GB and is not needed.
 - Worker threads get the stack limit of the process: with `ulimit -s unlimited`, as the
-  Arena runs the checker, a worker recursed 2 million frames, like the main thread; with
-  8 MB both overflow at the same depth.
+  Arena runs the checker, a worker recursed 2 million frames, like the main thread; with 8
+  MB both overflow at the same depth.
 - Built binaries link `libAsyncRTMojoBindings.so` and the other runtime libraries from the
   environment, as they already link `libKGENCompilerRTShared.so`.
 
@@ -50,58 +48,85 @@ Measured on the development machine (12 logical CPUs):
 
 ### Two stages
 
-1. **Reading**, on one thread: parse the export, intern names, levels and expressions, add
-   every declaration to the environment as soon as its line is read (types and values are
-   needed by later declarations for lookups and unfolding), and check inductive and
-   quotient declarations on the spot, since they derive recursors that later declarations
-   use. Definitions, theorems and opaque declarations become tasks.
-2. **Checking**, on N workers: each takes the next task from an atomic counter and checks
-   it against the environment preceding it. The stores are not written by the reader while
-   workers run.
+1. **Reading**, on one thread: parse the export; intern names, levels and expressions; run
+   the cheap per-declaration checks that guard the environment (name and
+   universe-parameter checks, `check_name`), so a duplicate never enters it; add every
+   declaration to the environment as soon as its line is read (later declarations need
+   types for lookups and values for unfolding); and check inductive and quotient
+   declarations on the spot, since they derive recursors that later declarations use.
+   Definitions, theorems and opaque declarations become tasks.
+2. **Checking**, on N workers: each takes the next task from an atomic counter. The stores
+   are not written by the reader while workers run; every entry of `env.consts` that
+   inductive checking edits after `add` is final before the first worker starts.
 
-The verdict is the first failure in file order, as today: rejections, declines and errors
-from either stage are recorded with their line, and the earliest one is reported. A
-worker skips tasks after the earliest failure found so far.
+### Same verdict as the streaming checker
 
-Checking a declaration against an environment that already holds later declarations, and
-before earlier bodies are checked, gives the same verdicts if two conditions hold:
+Today the verdict is the first failure while streaming, or, if there is none, the first
+failing unsafe or partial definition, which `finish` checks at the end. The new order is
+the same: failures are ordered by (stage, line), where safe declarations and the reader's
+own failures (malformed records, unsupported formats, inductive errors) are stage 1 and
+unsafe and partial definitions are stage 2. Each failure records its kind (rejection,
+decline or internal error, exit 1, 2 or 3), its line and its subject, which are what the
+final message prints today.
 
-- **A check sees only its prefix.** `Env.find` takes the task's environment size as a limit,
-  so a reference to a later constant is still "unknown constant".
-- **Global state is read at the task's position.** State the reader changes as it goes is
-  recorded with the position where it changed, and a check compares that position with its
-  own: `nat_validated`, `quot_init`, `lean_438_rules`, `native_nat_ops` (per operation) and
-  the Nat and String reference data. Today these flags are read at the moment of the check;
-  with deferred checking they would otherwise be read at the end of the file.
+A safe declaration checked after the whole file is read, against an environment that
+already holds later declarations and unchecked earlier bodies, gets the same verdict as
+today if:
 
-An earlier definition that is ill-typed does not change the verdict: its own task fails,
-and it comes first in file order, whatever a later check did with its body. Unsafe and
-partial definitions are already checked after everything else (`finish`); they become tasks
-too.
+- **It sees only its prefix.** `Env.find` takes a limit, the declaration's own index
+  (exclusive), so `def f : Nat := f` still finds no `f`, and a reference to a later
+  constant is still "unknown constant". Unsafe and partial definitions keep the full
+  environment, as in `finish` today, since they may refer to themselves and to later
+  members of their block.
+- **It reads changing state at its own position.** `nat_validated` and `quot_init` are set
+  by the reader at some line; they are recorded with that position, and a task compares it
+  with its own. `native_nat_ops` is decided on the reader (`matches_any` against the
+  reference) but takes effect only after the operation's own check today, so it is
+  recorded with the operation's position and applies to strictly later tasks, as now.
+  `lean_438_rules` needs no position: the export metadata must precede every declaration.
+  The String literal check reads `env.contains(Char.ofNat)` and
+  `env.contains(String.ofList)`, which the limit already covers. The NbE modules read the
+  same flags.
+- **An earlier failure cannot keep it from finishing.** Today an ill-typed body is never
+  unfolded, because the run stops at its failure; now later checks may unfold it. A
+  non-terminating body can then exhaust the fuel (2^30 steps, a long time) or the stack
+  (`ulimit -s unlimited` turns deep recursion into running out of memory). So the checker
+  adds a recursion depth limit that declines; the verdict is final as soon as every task
+  before the earliest failure has finished, and the process exits then without waiting for
+  the others; and when the reader itself fails or hits a bound, the tasks before it are
+  checked before the verdict is decided.
 
-### Shared store and per-task overlays
+### Shared store and per-worker state
 
-Checking creates expressions, levels, level lists, Nat and String literals and free
-variables: every `instantiate`, `whnf` result and literal operation interns new nodes, and
-today the loader truncates the expression store and local context after each declaration.
-With parallel workers the stores built by reading become a frozen, shared base, and each
-worker gets an overlay:
+Reading builds the stores; once it ends they are frozen and shared, and each worker has
+its own overlay on top of each of them. Today only the expression store and the local
+context are truncated after a declaration; levels, level lists and the Nat and String
+literal tables keep growing during checking. So each table has its own base size:
 
-- Ids below the base size refer to the shared arrays; ids from the base size up refer to the
-  worker's own arrays. Each worker numbers its own nodes from the same base size.
-- `intern` looks up the shared hash table (read only, no locking) and then the worker's own.
-- An overlay is emptied after each declaration, as the store is truncated today.
-- Caches (`infer`, `whnf`, `eqv`, failure, level instantiation, the NbE value store) are
-  already per declaration; they become per worker.
+- Ids below a table's base size refer to the shared arrays; ids from it up refer to the
+  worker's own arrays, which every worker numbers from the same base. Free-variable ids
+  start at the base length of the local context, which keeps the free variables inductive
+  checks created (their expressions are kept, and the base is frozen after the last
+  inductive, so their ids stay valid).
+- `intern` looks up the shared hash table (read only, no locking), then the worker's own.
+- Overlays are emptied after each declaration.
+- Per worker: the caches that are reset per declaration (`infer`, `whnf`, `whnf_core`,
+  unfolding, `eqv`, failure, level instantiation, the NbE value store) and also state that
+  lives inside the stores today: `LevelStore.norm_cache`, which is never reset, the
+  `ExprStore` memo tables and scratch space for instantiation, lifting, lowering and
+  abstraction, and the work counters.
 
-The code reads store columns directly (`k.exprs.kind[Int(e)]` and similar, more than 200 sites
-in `tc.mojo`, `inductive.mojo`, `kernel.mojo` and the NbE modules). These go through
-accessors that pick the shared or the overlay array, which costs one comparison per access
-on the single-threaded path; a phase below measures it before any thread exists.
+The shared part is passed as an immutable reference, so the compiler rejects any write to
+it during checking. The code reads store columns directly in about 110 places
+(`k.exprs.kind[Int(e)]` and similar), plus about 10 reads of level, level-list, Nat and
+String columns and the store internals (`intern`, `instantiate`, `abstract`); the `ga`,
+`gb` and `gc` accessors are already methods. These go through accessors that pick the
+shared or the overlay array, at the cost of one comparison per access.
 
 `Kernel` becomes the per-worker state (overlays, local context, caches, counters) with a
 reference to the shared part (environment, base stores, well-known names and ids, the
-position-indexed flags).
+position-indexed flags). The final line keeps the same fields; "checking" becomes the wall
+time of the checking stage, and the expression count is the shared store's.
 
 ## Phases
 
@@ -109,17 +134,19 @@ Each phase is one PR to `parallel`, with CI green and verdicts identical on the 
 suite, the extra tests, `init` and `std`.
 
 1. **Position-indexed state and the two-stage driver**, single-threaded: read everything,
-   then check the tasks in file order. `Env.find` with a limit; flags with positions.
-   Check time and peak RSS within 2% of `main`.
+   then check the tasks in file order. `Env.find` with a limit; flags with positions; name
+   checks on the reader; failures ordered by (stage, line); a recursion depth limit. Check
+   time and peak RSS within 2% of `main`.
 2. **Store accessors**: every column read goes through a method; no behavior change. Check
    time within 2% of `main`.
 3. **Overlays**, still single-threaded: freeze the base after reading, intern into a
-   per-task overlay, empty it per declaration.
-4. **Workers**: depend on `max-core`; `--jobs N` (default 1 until the Arena question below is
-   settled); one `Kernel` per worker; atomic task counter; early stop after the first
-   failure; counters summed for `--stats`. CI runs the suite with `--jobs 1` and
-   `--jobs 4` and compares verdicts. Benchmark `init` and `std` at 1, 2, 4, 8 and 12
-   threads, with peak RSS.
+   per-task overlay, empty it per declaration, move the store-internal caches to the
+   worker. Check time within 2% of `main` (`intern` now probes two tables for a new node).
+4. **Workers**: depend on `max-core`; `--jobs N` (default 1 until the Arena question below
+   is settled); one `Kernel` per worker; atomic task counter; early stop after the first
+   failure; counters summed for `--stats`. CI runs the suite with `--jobs 1` and `--jobs
+   4` and compares verdicts. Benchmark `init` and `std` at 1, 2, 4, 8 and 12 threads, with
+   peak RSS.
 5. **Optional**: overlap reading with checking (stable chunked arrays instead of growing
    lists, so workers can read while the reader appends), and parallel parsing.
 
@@ -132,9 +159,11 @@ roadmap, on top of the shared, read-only store that phase 3 builds.
   the accessors cost more than 2% and cannot be made cheaper.
 - **Memory** grows with workers: each has its own caches and overlay. Measured in phase 4;
   `--jobs` lets a run trade speed for memory.
-- **Hidden shared mutable state**: any write to shared data during checking is a data race.
-  Phase 3 makes the base read-only before workers exist, so writes show up as failures in
-  single-threaded runs first.
+- **Hidden shared mutable state**: any write to shared data during checking is a data
+  race. Phase 3 passes the shared part as an immutable reference, so such writes fail to
+  compile before any worker exists.
+- **Overlapping reading with checking** (phase 5) would let workers see entries of
+  `env.consts` that inductive checking still edits; it needs its own design.
 - **Dependency**: `max-core` must be installable wherever the checker is built (CI and the
   Arena build script). Its version is tied to the Mojo version.
 
