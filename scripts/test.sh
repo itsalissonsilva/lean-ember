@@ -43,13 +43,6 @@ nat_tests() {
   python3 tests/unit/test_nat_releases.py "$1"
 }
 
-nbe_tests() {
-  local result
-  result=$("$1" "$2" --nbe-check)
-  tail -1 <<<"$result"
-  grep -q "^nbe check: [1-9][0-9]* normal forms, [1-9][0-9]* whnf results and [1-9][0-9]* types agree; [0-9]* more types by defeq; [0-9]* only modulo lets; 0 over budget; 0 declined" <<<"$result"
-}
-
 # extra_tests CHECKER JSON: run tests/extra/ and fail unless every test is correct (a rejected
 # good test fails too, not only an accepted bad one).
 extra_tests() {
@@ -129,10 +122,6 @@ print(d["tarball_url"])')
   echo "== extra tests"
   extra_tests build/mojolean build/arena-extra.json
 
-  echo "== normalization by evaluation self-check"
-  nbe_tests build/mojolean "$PIN/suite/good/init-prelude.ndjson"
-  mojo run -I src tests/unit/test_nbe.mojo
-
   # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
   # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
   # range aborts. The same build compiles the work counters in (-D STATS) and checks that
@@ -147,7 +136,6 @@ print(d["tarball_url"])')
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
-  nbe_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
   python3 tests/unit/test_streaming.py build/mojolean-checked
   nat_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"

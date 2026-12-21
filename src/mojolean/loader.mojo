@@ -38,7 +38,6 @@ from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop,
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
 from mojolean.pp import pp
-from mojolean.nbe import nbe_selfcheck
 from mojolean.nat_primitives import NatReference, matches_any, is_nat_type_name, check_nat_inductives
 from mojolean.nat_reference import nat_references
 from mojolean.primitives import (
@@ -792,9 +791,6 @@ def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
     var vt = infer(k, value, False)
     if not is_def_eq(k, vt, type):
         reject("declaration type mismatch: value has type " + pp(k, vt, 400) + " but is declared as " + pp(k, type, 400))
-    if k.nbe_check:
-        nbe_selfcheck(k, type)
-        nbe_selfcheck(k, value)
 
 
 def discards_argument(k: Kernel, value: UInt32) -> Bool:

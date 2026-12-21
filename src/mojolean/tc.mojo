@@ -53,8 +53,6 @@ from mojolean.kernel import (
     D_NOT_EQUAL,
 )
 from mojolean.pp import pp
-from mojolean.nbe_whnf import nbe_check_whnf
-from mojolean.nbe_type import nbe_check_type
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
     BigNat,
@@ -497,8 +495,6 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     else:
         k.infer_c.put(e, r)
         k.remember_type(e, r)
-    if k.nbe_check:
-        nbe_check_type(k, e, r)
     return r
 
 
@@ -1011,8 +1007,6 @@ def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
             break
         t = u
     k.whnf_c.put(e, t)
-    if k.nbe_check:
-        nbe_check_whnf(k, e, t)
     return t
 
 
