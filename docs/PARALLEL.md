@@ -2,10 +2,9 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: done, merged into `main` in #60.
-
 `--jobs N` checks declarations in N worker processes while the export is read. The verdict
-and diagnostic are the same as with one job. It needs Linux. The default is 1 job (no
+and diagnostic are the same as with one job. It needs Linux (`fork`, shared `mmap`, `prctl`);
+elsewhere `--jobs` above 1 is a usage error. The default is 1 job (no
 workers), because the Arena ranks by instruction count, not wall time (see
 [The Arena](#the-arena)).
 
@@ -62,8 +61,8 @@ fails to check and does not terminate. Two rules keep this from changing the ver
 
 A worker is a `fork` of the checker (`procs.mojo`; `_launch`, `_worker` and `_collect` in
 `loader.mojo`). It inherits the stores and environment copy on write, so the checking code is
-unchanged and needs no locking. A run with one job is the same as before (`std`: 197.43G
-instructions both).
+unchanged and needs no locking. A run with one job costs the same as without worker support
+(`std`: 197.43G instructions both).
 
 A worker sees the reader's state as it was at the `fork`. Entries of `env.consts` that
 inductive checking edits later are never seen half done, and every constant a task uses comes
@@ -90,11 +89,16 @@ before it, so it was read before the fork.
 - **Cleanup.** A worker is killed when its parent exits (`PR_SET_PDEATHSIG`), so a run
   stopped by a timeout leaves none behind. SIGCHLD is reset to its default, so workers are
   not reaped out of the parent's sight.
-- **Messages** longer than 64 KiB are not passed back: the parent checks that task again,
+- **Long messages.** Messages longer than 64 KiB are not passed back: the parent checks that task again,
   which gives the same message.
 - **`--stats`** adds up the workers' counters. Some differ from a run with one job, since
-  each worker starts its caches afresh. Workers stopped early are not counted.
-- The process also has the Mojo runtime's threads. A worker copies only the main thread and
+  each worker starts its caches afresh. It is printed only on acceptance, so no worker was
+  stopped early.
+- **Lost workers.** If no `fork` succeeds, the batch is checked in process; workers that did not
+  start count as finished. While reading, dead workers are noticed every 256 declarations
+  (`reap_ended`). A task claimed by a worker that died is reported as "a worker process
+  ended without checking this declaration".
+- **Runtime threads.** The process also has the Mojo runtime's threads. A worker copies only the main thread and
   uses nothing from the runtime except memory allocation, which works after `fork`.
 
 ## Measurements
@@ -120,7 +124,8 @@ End-to-end times on a 6-core, 12-thread laptop. Back-to-back runs vary by up to 
   read (199.1G against 197.8G), with cycles and peak RSS within noise. Store accessors that
   skip bounds checks then brought it to 197.4G.
 
-How much parallel work there is (each declaration timed, one run):
+How much parallel work there is (an instrumented build that times each declaration, one
+run, so reading is slower than above):
 
 | | `init` | `std` |
 | --- | --- | --- |
@@ -130,13 +135,13 @@ How much parallel work there is (each declaration timed, one run):
 | Reading (parsing and interning) | 4.7 s | 8.2 s |
 
 No declaration takes more than 1.5% of the time, so up to about 30 workers the slowest
-declaration is not the limit; reading is.
+declaration is not the limit; the work per worker and reading are.
 
 ## Processes, not threads
 
 Processes need no new dependency, keep the checking code and its one-job cost unchanged,
 and confine a stack overflow or a non-terminating check to one worker, which can be killed.
-What threads would save is the `fork` and the pages copied after it. Findings for threads:
+What threads would save is the `fork` and the pages copied after it. Threads:
 
 - Shared stores need per-worker overlays: every access chooses between base and overlay,
   and interning probes two tables. This cost 16% more cycles on `init` with no worker (5%
@@ -165,7 +170,8 @@ rebuilds its caches). Timeouts of the real-world and performance tests are set f
 official checker's wall times and enforced on wall time, which workers do help. Checkers
 run on an 8 vCPU, 16 GB runner (`nscloud-ubuntu-22.04-amd64-8x16`, per
 [lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)'s
-`.github/workflows/build-and-deploy.yml`). Hence the default of one job.
+`.github/workflows/build-and-deploy.yml`). Several processes are allowed (checkers run unsandboxed), and wall time is recorded but not
+ranked. Hence the default of one job.
 
 ## Tests
 
