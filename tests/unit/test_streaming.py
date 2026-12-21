@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
+import resource
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,6 +27,52 @@ BAD = (
     b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
 )
 
+# The same with a name too long for a worker process to pass its message back (64 KiB): the
+# parent checks the declaration again to report it.
+LONG = b"b" * 70000
+FORWARD_LONG = tuple(r.replace(b'"str":"b"', b'"str":"' + LONG + b'"') for r in (
+    NAME,
+    b'{"in":2,"str":{"pre":0,"str":"b"}}',
+    b'{"ie":0,"sort":0}',
+    b'{"ie":1,"const":{"name":2,"us":[]}}',
+    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
+))
+
+# `cafÃ©` is defined as `b` before the axiom `b`, so `b` is unknown where `cafÃ©` is checked,
+# though the checker reads the axiom first (docs/PARALLEL.md).
+FORWARD = (
+    NAME,
+    b'{"in":2,"str":{"pre":0,"str":"b"}}',
+    b'{"ie":0,"sort":0}',
+    b'{"ie":1,"const":{"name":2,"us":[]}}',
+    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
+)
+
+# `d : Type := (fun x => x x) (fun x => x x)` fails to check, and the inductive after it,
+# read while `d` waits to be checked, reduces `d` without end: the reader's step bound
+# stops it and `d` is checked first, as when declarations were checked on reading.
+OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_bytes()
+
+# The same `d`, then `e : d := fun x => x`, whose check unfolds `d` without end. A worker
+# process (--jobs) may start `e` before `d` fails; it is stopped once `d`'s failure is final.
+# CI's checked build delays recording a failure (-D FAILURE_DELAY_US), so `e` is started.
+OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").read_bytes()
+
+# Hundreds of good definitions around a failure, so that with worker processes (CI's checked
+# build starts them on 64 declarations) the failure is in a batch checked while the reader
+# goes on: then a duplicate name, read while that batch runs; or `d` above, then an
+# inductive, whose check may unfold it, read after batches have started.
+FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndjson").read_bytes()
+OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
+
+
+def unlimited_stack():
+    """Run the checker with the stack limit the Arena uses (`ulimit -s unlimited`, or the hard
+    limit): a check that recurses without end then keeps running instead of overflowing."""
+    resource.setrlimit(resource.RLIMIT_STACK, (resource.getrlimit(resource.RLIMIT_STACK)[1],) * 2)
+
 
 def metadata(size):
     prefix = b'{"meta":{"padding":"'
@@ -31,7 +80,8 @@ def metadata(size):
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
 
 
-def main(checker):
+def main(checker, options):
+    """Run every case with `options` (such as `--jobs 4`) before the case's own arguments."""
     checker = Path(checker).resolve()
     split_utf8 = metadata(BUFFER_SIZE - 1 - NAME.index(b"\xc3"))
     good = b"\n".join(GOOD)
@@ -88,14 +138,42 @@ def main(checker):
         ("decline location", b'{"meta":{"format":{"version":"2.0.0"}}}', 2, "(line 1): DECLINE:"),
         ("record after a declaration", good + b'\n{"ie":0,"sort":0}',
          1, "(line 6): REJECT: duplicate expression index #0"),
+        ("failure before a record error", b"\n".join(BAD) + b'\n{"ie":0,"sort":0}',
+         1, "rejected: cafÃ© (line 5): REJECT: declaration type mismatch"),
+        ("forward reference", b"\n".join(FORWARD), 1, "rejected: cafÃ© (line 5): REJECT: unknown constant"),
+        ("long diagnostic", b"\n".join(FORWARD_LONG), 1,
+         "rejected: cafÃ© (line 5): REJECT: unknown constant '" + LONG.decode() + "'\n"),
+        ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
+        ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
+        ("failure in a batch, then a read error", FAIL_THEN_DUPLICATE, 1,
+         "rejected: bad (line 220): REJECT: declaration type mismatch: value has type Sort 1 but is declared as Sort 0"),
+        ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
+         "rejected: d (line 220): REJECT: function expected"),
+        ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
         for name, data, code, diagnostic in cases:
             path.write_bytes(data)
-            result = subprocess.run([checker, path], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            start = time.monotonic()
+            result = subprocess.run(
+                [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
+                preexec_fn=unlimited_stack,
+            )
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+            # Without the early stop, the worker checking `e` runs until it runs out of memory.
+            if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
+                raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
+        # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
+        # worker processes, instead of having them reaped out of its sight.
+        path.write_bytes(FAIL_THEN_DUPLICATE)
+        result = subprocess.run(
+            [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
+            preexec_fn=lambda: (unlimited_stack(), signal.signal(signal.SIGCHLD, signal.SIG_IGN)),
+        )
+        if result.returncode != 1 or "rejected: bad (line 220)" not in result.stdout:
+            raise AssertionError(f"SIGCHLD ignored: exit {result.returncode}\n{result.stdout}{result.stderr}")
         path.write_bytes(good)
         cli_cases = (
             (["--help"], 0, "usage: mojolean"),
@@ -106,17 +184,23 @@ def main(checker):
             (["--stats", path], 0, "accepted 1 declarations"),
             (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
+            (["--jobs", "3", path], 0, "accepted 1 declarations")
+            if sys.platform == "linux" else (["--jobs", "3", path], 3, "--jobs above 1 needs Linux"),
+            (["--jobs", "0", path], 3, "--jobs expects a number from 1 to 256, got 0"),
+            (["--jobs", "257", path], 3, "--jobs expects a number from 1 to 256, got 257"),
+            (["--jobs", "x", path], 3, "--jobs expects a number from 1 to 256, got x"),
+            (["--jobs"], 3, "--jobs expects a number"),
         )
         (Path(tmp) / "-example.ndjson").write_bytes(good)
         for args, code, diagnostic in cli_cases:
             result = subprocess.run(
-                [checker, *args], cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                [checker, *options, *args], cwd=tmp, capture_output=True, text=True, encoding="utf-8", timeout=30,
             )
             output = result.stdout + result.stderr
             if result.returncode != code or diagnostic not in output:
                 raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
-    print(f"Streaming input: {len(cases)} cases passed")
+    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases)} cases passed")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])

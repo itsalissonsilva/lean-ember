@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean [--stats] [--nbe-check] [--] FILE.ndjson
+    mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -10,49 +10,60 @@ from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.stats import STATS
-from mojolean.loader import Loader, process_line, finish
+from mojolean.loader import Loader, process_line, finish, drain
 from mojolean.json import Json
+from mojolean.procs import WORKERS_SUPPORTED
 
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
+comptime MAX_JOBS = 256
 
 
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
-    var file = open(path, "r")
-    var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
-    var pending = 0
-    while True:
-        # Only grow when a single record fills the buffer.
-        if pending == j.size():
-            var larger = List[UInt8](length=2 * pending, fill=0)
-            for i in range(pending):
-                larger[i] = j.buf[i]
-            j.buf = larger^
-        var count = file.read(Span(j.buf)[pending:])
-        if count == 0:
-            if pending > 0:
-                ld.line_no += 1
-                process_line(k, ld, j, 0, pending)
-            break
-
-        var limit = pending + count
-        var start = 0
-        # The retained bytes have already been scanned for a newline.
-        var scan = pending
-        while scan < limit:
-            var end = j.line_end(scan, limit)
-            if end == limit:
+    """Read the export, then check what is still queued. A failure while reading comes after
+    the declarations queued before it, so those are checked first (docs/PARALLEL.md)."""
+    try:
+        var file = open(path, "r")
+        var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
+        var pending = 0
+        while True:
+            # Only grow when a single record fills the buffer.
+            if pending == j.size():
+                var larger = List[UInt8](length=2 * pending, fill=0)
+                for i in range(pending):
+                    larger[i] = j.buf[i]
+                j.buf = larger^
+            var count = file.read(Span(j.buf)[pending:])
+            if count == 0:
+                if pending > 0:
+                    ld.line_no += 1
+                    process_line(k, ld, j, 0, pending)
                 break
-            ld.line_no += 1
-            if end > start:
-                process_line(k, ld, j, start, end)
-            start = end + 1
-            scan = start
 
-        pending = limit - start
-        if start > 0:
-            for i in range(pending):
-                j.buf[i] = j.buf[start + i]
+            var limit = pending + count
+            var start = 0
+            # The retained bytes have already been scanned for a newline.
+            var scan = pending
+            while scan < limit:
+                var end = j.line_end(scan, limit)
+                if end == limit:
+                    break
+                ld.line_no += 1
+                if end > start:
+                    process_line(k, ld, j, start, end)
+                start = end + 1
+                scan = start
+
+            pending = limit - start
+            if start > 0:
+                for i in range(pending):
+                    j.buf[i] = j.buf[start + i]
+    except err:
+        # A failure while reading comes after the queued declarations, so they are checked
+        # first; a failure of one of them is already the verdict.
+        if not ld.failed:
+            drain(k, ld)
+        raise err^
     finish(k, ld)
 
 
@@ -69,11 +80,26 @@ def main():
     var options = True
     var show_stats = False
     var nbe_check = False
+    var jobs = 1
+    var expect_jobs = False
     for i in range(1, len(args)):
         var arg = String(args[i])
+        if expect_jobs:
+            expect_jobs = False
+            try:
+                jobs = Int(arg)
+            except:
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            if jobs < 1 or jobs > MAX_JOBS:
+                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+            comptime if not WORKERS_SUPPORTED:
+                if jobs > 1:
+                    usage_error("--jobs above 1 needs Linux")
+            continue
         if options and (arg == "--help" or arg == "-h"):
-            print("usage: mojolean [--stats] [--nbe-check] [--] FILE.ndjson")
+            print("usage: mojolean [--jobs N] [--stats] [--nbe-check] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
+            print("  --jobs N     Check declarations in N worker processes (default 1: none; Linux).")
             print("  --stats      Print work counters when built with -D STATS.")
             print("  --nbe-check  Compare normalization by evaluation with the kernel.")
             print("  --           Treat subsequent arguments as paths.")
@@ -81,6 +107,9 @@ def main():
             exit(0)
         if options and arg == "--":
             options = False
+            continue
+        if options and arg == "--jobs":
+            expect_jobs = True
             continue
         if options and arg == "--stats":
             show_stats = True
@@ -94,12 +123,15 @@ def main():
             usage_error("expected one input file, got an extra argument " + arg)
         path = arg^
         have_path = True
+    if expect_jobs:
+        usage_error("--jobs expects a number")
     if not have_path or path == "":
         usage_error("expected an input NDJSON file")
 
     var k = Kernel()
     var ld = Loader()
     k.nbe_check = nbe_check
+    ld.jobs = jobs
     var t0 = perf_counter_ns()
     try:
         run(k, ld, path)
@@ -146,6 +178,7 @@ def main():
                 "stats: infer", k.n_infer, "whnf", k.n_whnf, "whnf_core", k.n_whnf_core,
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
                 "levels", len(k.levels.kind), "names", len(k.names.kind), "closed_hits", k.n_closed_hits,
+                "rollbacks", ld.rollbacks,
             )
             var settled = String("stats: defeq settled by")
             comptime for b in range(D_COUNT):

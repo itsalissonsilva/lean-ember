@@ -24,7 +24,7 @@ from mojolean.store import (
     L_PARAM,
     L_SUCC,
 )
-from mojolean.env import Env
+from mojolean.env import Env, NO_LIMIT
 from mojolean.bignat import BigNat
 from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
@@ -73,7 +73,14 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
+comptime N_COUNTERS = 13 + D_COUNT
+"""The number of work counters in `Kernel.counters`."""
+
+
 comptime CLOSED_SLOTS = 1 << 16
+
+
+comptime SOFT_LIMIT = "SOFT: step limit of the reader reached"
 
 
 struct Kernel(Movable):
@@ -98,6 +105,10 @@ struct Kernel(Movable):
     var lparams: List[UInt32]
     var safety: UInt8
     var eager_reduce: Bool
+    # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
+    # SOFT_LIMIT: the reader bounds inductive checks with it (loader.mojo)
+    var steps: Int
+    var step_limit: Int
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -194,6 +205,8 @@ struct Kernel(Movable):
         self.lparams = List[UInt32]()
         self.safety = 0
         self.eager_reduce = False
+        self.steps = 0
+        self.step_limit = NO_LIMIT
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -264,6 +277,44 @@ struct Kernel(Movable):
         self.e_bool_true = self.exprs.const(self.n_Bool_true, 0, False)
         self.e_bool_false = self.exprs.const(self.n_Bool_false, 0, False)
 
+    @always_inline
+    def nat_at(self, i: UInt32) -> BigNat:
+        return self.nats[Int(i)].copy()
+
+    @always_inline
+    def nat_eq(self, i: UInt32, v: BigNat) -> Bool:
+        return self.nats[Int(i)].eq(v)
+
+    @always_inline
+    def nat_is_zero(self, i: UInt32) -> Bool:
+        return self.nats[Int(i)].is_zero()
+
+    @always_inline
+    def str_at(self, i: UInt32) -> String:
+        return self.strs[Int(i)]
+
+    @always_inline
+    def native_nat_op(self, n: UInt32) -> Bool:
+        """Whether the Nat operation `n` reduces natively for the declaration being checked:
+        `native_nat_ops` maps it to the index of its definition, which must be visible."""
+        var at = self.native_nat_ops.get(n)
+        return at != EMPTY32 and Int(at) < self.env.limit
+
+    def bounded(self) -> Bool:
+        return self.step_limit != NO_LIMIT
+
+    def charge(mut self, n: Int) raises:
+        """Count `n` steps of work at once (see `tick`)."""
+        self.steps += n
+        if self.steps > self.step_limit:
+            raise Error(SOFT_LIMIT)
+
+    @always_inline
+    def tick(mut self) raises:
+        self.steps += 1
+        if self.steps > self.step_limit:
+            raise Error(SOFT_LIMIT)
+
     # ------------------------------------------------------------------
     # work counters: no-ops unless built with -D STATS
     # ------------------------------------------------------------------
@@ -294,6 +345,44 @@ struct Kernel(Movable):
         comptime if STATS:
             self.defeq_by[branch] += 1
 
+    def counters(self) -> List[Int]:
+        """The work counters (`N_COUNTERS` of them), which a worker process hands to its parent."""
+        var c = List[Int](capacity=N_COUNTERS)
+        c.append(self.n_whnf)
+        c.append(self.n_whnf_core)
+        c.append(self.n_defeq)
+        c.append(self.n_infer)
+        c.append(self.n_closed_hits)
+        c.append(self.exprs.n_intern)
+        c.append(self.nbe_checked)
+        c.append(self.nbe_whnf_checked)
+        c.append(self.nbe_type_checked)
+        c.append(self.nbe_type_defeq)
+        c.append(self.nbe_modulo_lets)
+        c.append(self.nbe_skipped)
+        c.append(self.nbe_declined)
+        for i in range(D_COUNT):
+            c.append(self.defeq_by[i])
+        return c^
+
+    def add_counters(mut self, c: List[Int], base: List[Int]):
+        """Add the work a worker did, `c` less the counts `base` it started from."""
+        self.n_whnf += c[0] - base[0]
+        self.n_whnf_core += c[1] - base[1]
+        self.n_defeq += c[2] - base[2]
+        self.n_infer += c[3] - base[3]
+        self.n_closed_hits += c[4] - base[4]
+        self.exprs.n_intern += c[5] - base[5]
+        self.nbe_checked += c[6] - base[6]
+        self.nbe_whnf_checked += c[7] - base[7]
+        self.nbe_type_checked += c[8] - base[8]
+        self.nbe_type_defeq += c[9] - base[9]
+        self.nbe_modulo_lets += c[10] - base[10]
+        self.nbe_skipped += c[11] - base[11]
+        self.nbe_declined += c[12] - base[12]
+        for i in range(D_COUNT):
+            self.defeq_by[i] += c[13 + i] - base[13 + i]
+
     # ------------------------------------------------------------------
     # per-declaration state
     # ------------------------------------------------------------------
@@ -316,8 +405,23 @@ struct Kernel(Movable):
         # Both ids must survive rollback. Neither may depend on the current
         # universe parameters or local context. infer already checked lbr(e).
         if Int(max(e, t)) < self.stable_limit:
-            if (self.exprs.flags[Int(e)] | self.exprs.flags[Int(t)]) == 0 and not self.exprs.has_loose(t):
+            if (self.exprs.flg(e) | self.exprs.flg(t)) == 0 and not self.exprs.has_loose(t):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
+
+    def freeze(mut self):
+        """Prepare a worker process (procs.mojo): what it inherited from its parent is shared copy
+        on write, so it stops writing the expression table and starts its caches afresh, rather
+        than copy every page of them it would touch."""
+        self.exprs.freeze()
+        self.infer_i = U32Scratch()
+        self.infer_c = U32Scratch()
+        self.whnf_core_c = U32Scratch()
+        self.whnf_c = U32Scratch()
+        self.unfold_c = U32Scratch()
+        self.eqv = U32Scratch()
+        self.failure = U64Scratch()
+        self.lp_map = GenMap()
+        self.vals = ValueStore()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
         self.lparams = lparams^
@@ -339,11 +443,11 @@ struct Kernel(Movable):
     # ------------------------------------------------------------------
 
     def mk_sort(mut self, l: UInt32) -> UInt32:
-        return self.exprs.sort(l, self.levels.hasp[Int(l)])
+        return self.exprs.sort(l, self.levels.has_param(l))
 
     def mk_const(mut self, n: UInt32, ls: List[UInt32]) -> UInt32:
         var ll = self.lls.intern(ls, self.levels)
-        return self.exprs.const(n, ll, self.lls.hasp[Int(ll)])
+        return self.exprs.const(n, ll, self.lls.has_param(ll))
 
     def const_levels(self, e: UInt32) -> List[UInt32]:
         return self.lls.get(self.exprs.gb(e))
@@ -357,7 +461,7 @@ struct Kernel(Movable):
             var found = self.nat_index.get(h)
             if found == EMPTY32:
                 break
-            if self.nats[Int(found)].eq(v):
+            if self.nat_eq(found, v):
                 return found
             h += 1
         var id = UInt32(len(self.nats))
@@ -371,7 +475,7 @@ struct Kernel(Movable):
 
     def nat_val(self, e: UInt32) -> BigNat:
         """Value of a Nat literal expression."""
-        return self.nats[Int(self.exprs.ga(e))].copy()
+        return self.nat_at(self.exprs.ga(e))
 
     def mk_str(mut self, s: String) -> UInt32:
         var found = self.str_index.get(s)
@@ -390,9 +494,20 @@ struct Kernel(Movable):
         self.lc_value.append(value)
         return self.exprs.fvar(id)
 
+    @always_inline
+    def lc_size(self) -> Int:
+        return len(self.lc_type)
+
+    def lc_truncate(mut self, n: Int):
+        """Drop the local declarations from index `n` on."""
+        self.lc_type.shrink(n)
+        self.lc_value.shrink(n)
+
+    @always_inline
     def fvar_type(self, fv: UInt32) -> UInt32:
         return self.lc_type[Int(self.exprs.ga(fv))]
 
+    @always_inline
     def fvar_value(self, fv: UInt32) -> UInt32:
         return self.lc_value[Int(self.exprs.ga(fv))]
 
@@ -440,7 +555,7 @@ struct Kernel(Movable):
         var hit = self.lp_map.get(UInt64(e))
         if hit != EMPTY32:
             return hit
-        var k = self.exprs.kind[Int(e)]
+        var k = self.exprs.k(e)
         var r: UInt32
         if k == E_SORT:
             r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
@@ -476,9 +591,9 @@ struct Kernel(Movable):
 
     def level_params_ok(self, l: UInt32) -> Bool:
         """Every universe parameter in `l` is one of the current declaration's."""
-        if not self.levels.hasp[Int(l)]:
+        if not self.levels.has_param(l):
             return True
-        var k = self.levels.kind[Int(l)]
+        var k = self.levels.k(l)
         if k == L_PARAM:
             var n = self.levels.ga(l)
             for i in range(len(self.lparams)):
@@ -490,7 +605,7 @@ struct Kernel(Movable):
         return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
 
     def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
-        return self.exprs.kind[Int(e)] == E_CONST and self.exprs.ga(e) == n
+        return self.exprs.k(e) == E_CONST and self.exprs.ga(e) == n
 
     def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
         return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity

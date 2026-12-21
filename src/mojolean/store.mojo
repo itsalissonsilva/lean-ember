@@ -188,6 +188,14 @@ struct LevelStore(Movable):
         var j = Int(i)
         return self.b[j]
 
+    @always_inline
+    def k(self, l: UInt32) -> UInt8:
+        return self.kind[Int(l)]
+
+    @always_inline
+    def has_param(self, l: UInt32) -> Bool:
+        return self.hasp[Int(l)]
+
     def zero(self) -> UInt32:
         return 0
 
@@ -551,6 +559,10 @@ struct LevelLists(Movable):
         self.length.append(0)
         self.hasp.append(False)
 
+    @always_inline
+    def has_param(self, ll: UInt32) -> Bool:
+        return self.hasp[Int(ll)]
+
     def _same(self, id: UInt32, ls: List[UInt32]) -> Bool:
         if Int(self.length[Int(id)]) != len(ls):
             return False
@@ -683,6 +695,11 @@ struct ExprStore(Movable):
     var abs_pos: GenMap
     var one: List[UInt32]
     var n_intern: Int
+    # In a worker process (`freeze`), the nodes below `frozen` are hash-consed in `fslots`, which
+    # is not written, and the nodes from it up in `slots`.
+    var frozen: Int
+    var fslots: List[UInt64]
+    var fmask: Int
 
     def __init__(out self):
         self.kind = List[UInt8]()
@@ -702,6 +719,40 @@ struct ExprStore(Movable):
         self.abs_map = GenMap()
         self.abs_pos = GenMap()
         self.one = List[UInt32](length=1, fill=0)
+        self.frozen = 0
+        self.fslots = List[UInt64]()
+        self.fmask = 0
+
+    def freeze(mut self):
+        """Hash-cons the nodes made from now on in a table of their own, and stop writing the
+        table of the nodes so far. A worker process (procs.mojo) shares that table with its
+        parent copy on write: inserting into it would copy every page it touches, and nodes are
+        spread over all of them. The traversal memos start empty for the same reason."""
+        debug_assert(self.temp_start < 0 and self.frozen == 0)
+        self.frozen = self.size()
+        self.fslots = self.slots^
+        self.fmask = self.mask
+        self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
+        self.mask = (1 << 16) - 1
+        self.inst_map = GenMap()
+        self.lift_map = GenMap()
+        self.lower_map = GenMap()
+        self.abs_map = GenMap()
+        self.abs_pos = GenMap()
+
+    @always_inline
+    def _find_frozen(self, tag: UInt32, k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt32:
+        var h = Int(tag) & self.fmask
+        while True:
+            var s = self.fslots.unsafe_get(h)
+            if s == SLOT_EMPTY:
+                return NONE
+            if _slot_tag(s) == tag:
+                var sid = _slot_id(s)
+                var si = Int(sid)
+                if self.kind.unsafe_get(si) == k and self.a.unsafe_get(si) == a and self.b.unsafe_get(si) == b and self.c.unsafe_get(si) == c:
+                    return sid
+            h = (h + 1) & self.fmask
 
     def size(self) -> Int:
         return len(self.kind)
@@ -750,6 +801,17 @@ struct ExprStore(Movable):
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
 
+    @always_inline
+    def temp_mark(self) -> Int:
+        """The first id of the current group of temporaries (-1 outside a group)."""
+        return self.temp_start
+
+    def commit_temps(mut self):
+        """Keep the expressions inserted since begin_temps: they become permanent."""
+        debug_assert(self.temp_start >= 0)
+        self.temp_start = -1
+        self.temp_slots.shrink(0)
+
     def rollback(mut self):
         """Clear just the slots inserted since begin_temps, then reuse the ids."""
         var n = self.temp_start
@@ -780,6 +842,10 @@ struct ExprStore(Movable):
                 if self.kind.unsafe_get(si) == k and self.a.unsafe_get(si) == a and self.b.unsafe_get(si) == b and self.c.unsafe_get(si) == c:
                     return sid
             h = (h + 1) & self.mask
+        if self.frozen > 0:
+            var found = self._find_frozen(tag, k, a, b, c)
+            if found != NONE:
+                return found
         var id = UInt32(len(self.kind))
         self.kind.append(k)
         self.a.append(a)
@@ -790,7 +856,7 @@ struct ExprStore(Movable):
         self.slots.unsafe_set(h, _slot(tag, id))
         if self.temp_start >= 0:
             self.temp_slots.append(UInt32(h))
-        if len(self.kind) * 2 > self.mask + 1:
+        if (len(self.kind) - self.frozen) * 2 > self.mask + 1:
             self._grow()
         return id
 
@@ -842,6 +908,10 @@ struct ExprStore(Movable):
 
     def k(self, e: UInt32) -> UInt8:
         return self.kind.unsafe_get(Int(e))
+
+    @always_inline
+    def flg(self, e: UInt32) -> UInt8:
+        return self.flags.unsafe_get(Int(e))
 
     def has_fvar(self, e: UInt32) -> Bool:
         return (self.flags.unsafe_get(Int(e)) & F_FVAR) != 0

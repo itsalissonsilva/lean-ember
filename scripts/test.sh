@@ -15,6 +15,11 @@ unit_tests() {
   bash scripts/build.sh
   test -x build/mojolean
   python3 tests/unit/test_streaming.py build/mojolean
+  # the released build with worker processes, as shipped (their batches start at 2,048);
+  # workers need Linux
+  if [ "$(uname)" = Linux ]; then
+    python3 tests/unit/test_streaming.py build/mojolean --jobs 4
+  fi
 
   echo "== bignat"
   mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
@@ -131,11 +136,16 @@ print(d["tarball_url"])')
   # The hot paths index with unsafe_get/unsafe_set, which the default build does not check.
   # -D ASSERT=all checks them too, so the tests also run on a build where an index out of
   # range aborts. The same build compiles the work counters in (-D STATS) and checks that
-  # --stats prints them.
-  echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked (-D ASSERT=all)"
-  mojo build -D ASSERT=all -D STATS -I src src/main.mojo -o build/mojolean-checked
+  # --stats prints them, and it checks every declaration after the whole export is read
+  # (-D TASK_BATCH), so declarations are checked against the environment before them, not the
+  # environment as read so far. Its low step bound for inductives read while declarations wait
+  # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
+  echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
+  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
+    -D FAILURE_DELAY_US=200000 -I src src/main.mojo -o build/mojolean-checked
   stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
   grep -q "^stats: infer [1-9]" <<<"$stats"
+  grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
   nbe_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
@@ -146,6 +156,22 @@ print(d["tarball_url"])')
     --timeout "$TIMEOUT" --json build/arena-results-checked.json || true
   python3 tests/check_ratchet.py build/arena-results-checked.json --suite "$PIN/suite"
   extra_tests build/mojolean-checked build/arena-extra-checked.json
+
+  # The same build with worker processes (--jobs 4) must give every verdict and diagnostic the
+  # build gave without them. Workers start on as few as 64 queued declarations (-D PAR_BATCH),
+  # so larger tests start them many times while the export is still being read, and some
+  # inductives roll back (-D SOFT_STEPS) and wait for them. A worker waits 0.2 s before it
+  # records a failure (-D FAILURE_DELAY_US), so the others take the declarations after it.
+  [ "$(uname)" = Linux ] || return 0  # workers need Linux
+  echo "== worker processes: streaming input, Arena suite and extra tests with --jobs 4"
+  python3 tests/unit/test_streaming.py build/mojolean-checked --jobs 4
+  rm -f build/arena-results-jobs.json build/arena-extra-jobs.json
+  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--jobs --checker-option=4 \
+    --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-jobs.json || true
+  python3 tests/compare_results.py build/arena-results-checked.json build/arena-results-jobs.json
+  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--jobs --checker-option=4 \
+    --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-extra-jobs.json || true
+  python3 tests/compare_results.py build/arena-extra-checked.json build/arena-extra-jobs.json
 }
 
 JOBS=$(nproc 2>/dev/null || echo 4)

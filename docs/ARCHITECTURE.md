@@ -35,7 +35,8 @@ declarations before it. The first failure rejects the file.
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
 | `primitives.mojo` | Shape checks of the `Bool`, `Char.ofNat` and `String.ofList` primitives |
-| `loader.mojo` | Export decoding, declaration checks (axiom, definition, theorem, opaque, quotient, inductive) |
+| `loader.mojo` | Export decoding, declaration checks (axiom, definition, theorem, opaque, quotient, inductive), the queue of declarations to check, in process or in worker processes |
+| `procs.mojo` | Worker processes (`--jobs N`): `fork`, memory shared with the workers, reaping ([PARALLEL.md](PARALLEL.md)) |
 | `pp.mojo` | Expression printer for rejection messages |
 | `../main.mojo` | Command line, exit codes |
 
@@ -168,13 +169,14 @@ each one in the `Kernel` stores. The loader's maps translate export indices (`in
 appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
 (`p`) and binder info, since they do not affect the kernel.
 
-The `def` record goes through `process_line` to `read_decl`, which checks the declaration as
-follows.
+The `def` record goes through `process_line` to `read_decl`. `check_header_names` checks
+that `dependentType` is not already declared and that the universe parameters have no
+duplicates; the definition is then added to the `Env`, for later declarations to use, and
+queued. The queue is checked in file order (`drain`, or worker processes with `--jobs N`;
+[PARALLEL.md](PARALLEL.md)), each declaration against the constants before it:
 
-1. `check_type_header`:
-   - `dependentType` is not already declared, and the universe parameters have no
-     duplicates;
-   - `infer(Prop)` is `Sort 1`, so `ensure_sort` accepts the declared type as a type.
+1. `check_header_type`: `infer(Prop)` is `Sort 1`, so `ensure_sort` accepts the declared
+   type as a type.
 2. `check_value` infers the type of the value. `infer_pi` in `tc.mojo` handles the binder:
    - the domain `Prop` has type `Sort 1`, so it lives at level 1;
    - `p` becomes a free variable of type `Prop` (`Kernel.mk_local`), and
@@ -185,8 +187,8 @@ follows.
      impredicativity: a `∀` whose body is a proposition is itself a proposition.
 3. `is_def_eq(Sort 0, Sort 0)` compares the inferred type with the declared one. Both are
    the same hash-consed id, so `quick_is_def_eq` answers at once.
-4. The definition is added to the `Env` as a `C_DEFN` constant, for later declarations to
-   use. `main.mojo` prints `accepted 1 declarations …` and exits with 0.
+4. Nothing else is queued, so `main.mojo` prints `accepted 1 declarations …` and exits
+   with 0.
 
 `bad/tutorial/002_badDef` declares `def badDef : Prop := Type`, which Lean's elaborator
 would refuse, but the export format can still express it. Its `il` 1 is `succ 0`, so

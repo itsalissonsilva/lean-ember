@@ -46,6 +46,18 @@ and interning, then which branch of `is_def_eq_core` answered each call. The cou
 per call: `retry_whnf_core` hands off to a nested call, which is counted again, so the
 branches add up to the `defeq` total.
 
+## Worker processes
+
+`build/mojolean --jobs N FILE.ndjson` checks the queued declarations in N worker processes
+on Linux (docs/PARALLEL.md); the verdict and diagnostic are the same as with one job. CI
+runs the suite and the extra tests with `--jobs 4` and compares them with the run without
+workers (`tests/compare_results.py`); `tests/run_arena.py --checker-option=--jobs
+--checker-option=4` passes the option to each run. Work counters (`--stats`) add up the
+workers' counts; some differ from a run with one job, since each worker starts its caches
+afresh. Workers start on a batch once 2,048 declarations (`-D PAR_BATCH=N`) and a quarter
+of those started so far wait; CI's checked build uses 64, so tests start them many times
+while reading.
+
 ## Normalization by evaluation self-check
 
 `build/mojolean FILE.ndjson --nbe-check` also normalizes the type and value of every

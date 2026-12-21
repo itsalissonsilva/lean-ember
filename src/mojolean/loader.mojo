@@ -1,11 +1,13 @@
 """Reading a lean4export NDJSON stream and checking its declarations in order.
 
 Names, levels and expressions are interned as they are read; the export's indices are
-mapped to internal ids. Each declaration is checked when its line is reached, against
-the environment of the declarations before it.
+mapped to internal ids. Each declaration is added to the environment when its line is read;
+definitions, theorems, opaques and axioms are queued and checked in file order (in this
+process or in worker processes), each against the declarations before it.
 """
 
 from std.time import perf_counter_ns
+from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
 from mojolean.store import NONE, E_LAM, E_APP, E_CONST
 from mojolean.env import (
@@ -28,7 +30,9 @@ from mojolean.env import (
     Q_LIFT,
     Q_IND,
 )
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
+from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
+from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
@@ -40,6 +44,70 @@ from mojolean.nat_reference import nat_references
 from mojolean.primitives import (
     check_reserved_name, check_bool_inductives, is_string_primitive, check_string_primitive
 )
+
+
+comptime T_AXIOM: UInt8 = 0
+comptime T_DEF: UInt8 = 1  # safe definition: type and value
+comptime T_HEADER: UInt8 = 2  # unsafe or partial definition: type only (its value is checked in `finish`)
+comptime T_THM: UInt8 = 3
+comptime T_OPAQUE: UInt8 = 4
+
+# Reduction steps an inductive or quotient declaration may take while earlier declarations
+# are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
+# `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
+comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+
+# Queued declarations are checked once this many are waiting, while their expressions are
+# still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
+comptime TASK_BATCH = get_defined_int["TASK_BATCH", 64]()
+
+# With worker processes (`--jobs N`, N > 1), workers start on the queued declarations while
+# the reader goes on (`_overlap`), once no earlier batch is still being checked and at least
+# PAR_BATCH declarations wait, and a quarter of those given to workers so far (PAR_GROWTH):
+# each start copies the reader's page tables, and every page the reader then writes is copied
+# again, so batches grow to keep the starts few. `-D PAR_BATCH=N` changes it.
+comptime PAR_BATCH = get_defined_int["PAR_BATCH", 2048]()
+comptime PAR_GROWTH = 4
+
+# The memory shared with worker processes (`_launch`): words 0, 1 and 2 are the next queued
+# declaration to claim, the first one that failed (or NO_FAILURE) and how many workers have
+# finished; then each worker has WORKER_WORDS words (the declaration it is checking, the one
+# that failed in it or -1, the length of its message, and its work counters). The bytes are
+# each worker's message, then one per queued declaration, set to 1 once it is checked.
+comptime NO_FAILURE = Int(1) << 62
+comptime HEADER_WORDS = 3
+comptime WORKER_WORDS = 3 + N_COUNTERS
+comptime MSG_BYTES = 1 << 16  # a longer message is not passed back: the parent repeats the check
+
+# A worker waits this long before it records a failure. CI's checked build sets it, so other
+# workers take the declarations after the failure first (test_streaming.py, "non-terminating
+# check after a failure"), and the parent must stop them.
+comptime FAILURE_DELAY_US = get_defined_int["FAILURE_DELAY_US", 0]()
+
+
+struct Task(Copyable, Movable):
+    """A declaration whose check is deferred until `drain`. It is checked against the constants
+    before it (`idx`, its index in the environment) and with the reader's state at its line."""
+
+    var idx: Int
+    var kind: UInt8
+    var line: Int
+    var safety: UInt8
+    var nat_validated: Bool
+    var quot_init: Bool
+    var string_prim: Bool
+
+    def __init__(
+        out self, idx: Int, kind: UInt8, line: Int, safety: UInt8, nat_validated: Bool, quot_init: Bool,
+        string_prim: Bool,
+    ):
+        self.idx = idx
+        self.kind = kind
+        self.line = line
+        self.safety = safety
+        self.nat_validated = nat_validated
+        self.quot_init = quot_init
+        self.string_prim = string_prim
 
 
 struct Pending(Copyable, Movable):
@@ -95,6 +163,10 @@ struct Loader(Movable):
     var level_map: ExportIndices
     var expr_map: ExportIndices
     var pending: List[Pending]
+    var tasks: List[Task]  # declarations read but not yet checked, in file order
+    var next_task: Int  # the first of `tasks` not yet checked
+    var rollbacks: Int  # declarations `_read_bounded` rolled back
+    var failed: Bool  # a queued declaration failed; it is the verdict
     var nat_refs: List[NatReference]
     var decls: Int
     var line_no: Int
@@ -102,12 +174,20 @@ struct Loader(Movable):
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
+    var jobs: Int  # worker processes that check queued declarations (1: none, check in-process)
+    var flight: List[Flight]  # the batch workers are checking, if any: tasks next_task..launched
+    var launched: Int
+    var started: Int  # declarations given to workers so far
 
     def __init__(out self):
         self.name_map = ExportIndices(True)
         self.level_map = ExportIndices(True)
         self.expr_map = ExportIndices(False)
         self.pending = List[Pending]()
+        self.tasks = List[Task]()
+        self.next_task = 0
+        self.rollbacks = 0
+        self.failed = False
         self.nat_refs = List[NatReference]()
         self.decls = 0
         self.line_no = 0
@@ -115,6 +195,10 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
+        self.jobs = 1
+        self.flight = List[Flight]()
+        self.launched = 0
+        self.started = 0
 
 
 def _expr_index(i: Int, what: String, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
@@ -447,22 +531,69 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     ld.decls += 1
     ld.decl_line = ld.line_no
     ld.current = String("")
+    var c0 = ld.check_ns
     var t0 = perf_counter_ns()
     # Temporaries created while checking a definition-like declaration are referenced by
     # nothing once it is in the environment (the closed cache excludes them), so the
     # expression store and local context are rolled back afterwards. Inductive and
     # quotient declarations keep theirs: derived recursors live in the environment.
-    var mark_lc = len(k.lc_type)
+    var mark_lc = k.lc_size()
     var keeps = j.has(root, "inductive") or j.has(root, "quot")
-    if not keeps:
-        k.exprs.begin_temps()
-    read_decl(k, ld, j, root)
-    if not keeps:
-        k.stable_limit = 0
+    if keeps and (len(ld.tasks) > ld.next_task or len(ld.flight) > 0):
+        _read_bounded(k, ld, j, root, mark_lc)
+    else:
+        if not keeps:
+            k.exprs.begin_temps()
+        try:
+            read_decl(k, ld, j, root)
+        except err:
+            # `run` checks the queued declarations next, with their own temporaries
+            if not keeps:
+                k.stable_limit = 0
+                k.exprs.rollback()
+            raise err^
+        if not keeps:
+            k.stable_limit = 0
+            k.exprs.rollback()
+            k.lc_truncate(mark_lc)
+    # `drain` counts its own time; this keeps it from being counted twice
+    ld.check_ns = c0 + Int(perf_counter_ns() - t0)
+    if ld.jobs > 1:
+        _overlap(k, ld)
+    elif len(ld.tasks) - ld.next_task >= TASK_BATCH:
+        drain(k, ld)
+
+
+def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: Int) raises:
+    """Check an inductive or quotient declaration while earlier declarations are still unchecked.
+    Its checks may unfold their bodies, which the streaming checker never did for a body that
+    fails, so a non-terminating one could stall it. It runs with a bound on reduction steps,
+    which also bounds the recursion depth; past it, the declaration is rolled back, the queued
+    declarations are checked (the first failure is the verdict), and it runs again without
+    the bound."""
+    var mark_env = k.env.size()
+    var quot_added = k.env.quot_added
+    var quot_init = k.env.quot_init
+    k.steps = 0
+    k.step_limit = SOFT_STEPS
+    k.exprs.begin_temps()
+    try:
+        read_decl(k, ld, j, root)
+    except err:
+        k.step_limit = NO_LIMIT
         k.exprs.rollback()
-        k.lc_type.shrink(mark_lc)
-        k.lc_value.shrink(mark_lc)
-    ld.check_ns += Int(perf_counter_ns() - t0)
+        if String(err) != SOFT_LIMIT:
+            raise err^
+        ld.rollbacks += 1
+        k.env.truncate(mark_env)
+        k.env.quot_added = quot_added
+        k.env.quot_init = quot_init
+        k.lc_truncate(mark_lc)
+        drain(k, ld)
+        read_decl(k, ld, j, root)
+        return
+    k.exprs.commit_temps()
+    k.step_limit = NO_LIMIT
 
 
 def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
@@ -635,19 +766,24 @@ def _hints(j: Json, v: Int) raises -> Tuple[UInt8, UInt32]:
     return (H_REGULAR, UInt32(j.int_at(h, "regular")))
 
 
-def check_type_header(
-    mut k: Kernel, name: UInt32, lparams: List[UInt32], type: UInt32, safety: UInt8, definition: Bool = False
+def check_header_names(
+    k: Kernel, name: UInt32, lparams: List[UInt32], definition: Bool = False
 ) raises:
+    """The checks of a declaration's name and universe parameters, which the reader runs before
+    adding it to the environment, so a duplicate never enters it."""
     if is_nat_type_name(k, name) or (not definition and is_nat_bin_op(k, name)):
         reject("invalid declaration for Nat primitive " + k.name_str(name))
     check_reserved_name(k, name, definition)
     check_name(k, name)
     check_dup_lparams(k, lparams)
+
+
+def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
     k.reset(lparams.copy(), safety)
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
     if safety == SAFE:
-        k.stable_limit = k.exprs.temp_start
+        k.stable_limit = k.exprs.temp_mark()
     var s = infer(k, type, False)
     _ = ensure_sort(k, s, type)
 
@@ -677,6 +813,335 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
     return i >= 0 and k.env.consts[i].unfold_first
 
 
+def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string_prim: Bool = False):
+    """Add a declaration to the environment now and queue its check."""
+    var safety = ci.safety
+    ld.tasks.append(Task(k.env.size(), kind, ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
+    k.env.add(ci^)
+
+
+def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
+    """Check a deferred declaration as the streaming checker did when it reached its line."""
+    var name = k.env.consts[t.idx].name
+    var lps = k.env.consts[t.idx].lparams.copy()
+    var type = k.env.consts[t.idx].type
+    var value = k.env.consts[t.idx].value
+    ld.line_no = t.line
+    ld.decl_line = t.line
+    ld.current = k.name_str(name)
+    k.env.limit = t.idx
+    k.nat_validated = t.nat_validated
+    k.env.quot_init = t.quot_init
+    check_header_type(k, lps, type, t.safety)
+    if t.kind == T_THM and not is_prop(k, type):
+        reject("theorem type is not a proposition")
+    if t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE:
+        check_value(k, type, value)
+    if t.string_prim:
+        if t.kind == T_HEADER:
+            reject("invalid definition for primitive " + k.name_str(name))
+        check_string_primitive(k, k.env.consts[t.idx].copy())
+
+
+def drain(mut k: Kernel, mut ld: Loader) raises:
+    """Check every queued declaration in file order, stopping at the first failure (raised with
+    the loader's position set to that declaration, and recorded in `failed`). Otherwise the
+    reader's view and position are restored."""
+    if len(ld.flight) > 0:
+        _collect(k, ld)
+    if ld.jobs > 1 and len(ld.tasks) - ld.next_task > 1:
+        _launch(k, ld)
+        if len(ld.flight) > 0:
+            _collect(k, ld)
+    else:
+        _check_in_process(k, ld, len(ld.tasks))
+    ld.tasks.clear()
+    ld.next_task = 0
+    ld.launched = 0
+
+
+def _overlap(mut k: Kernel, mut ld: Loader) raises:
+    """With worker processes, after a declaration is read: collect the workers' batch if it is
+    finished or has failed, and start a batch of the declarations queued since, so reading goes
+    on while they are checked. A batch grows with what is read while the previous one runs."""
+    if len(ld.flight) > 0:
+        if ld.decls % 256 == 0:
+            try:
+                _ = ld.flight[0].reap_ended()  # a worker that died is noticed here
+            except err:
+                ld.failed = True
+                raise err^
+        if ld.flight[0].ready():
+            _collect(k, ld)
+    if len(ld.flight) == 0 and len(ld.tasks) - ld.next_task >= max(PAR_BATCH, ld.started // PAR_GROWTH):
+        _launch(k, ld)
+
+
+def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
+    """Check the queued declarations from `ld.next_task` up to `stop` in this process."""
+    var nat_validated = k.nat_validated
+    var quot_init = k.env.quot_init
+    var line = ld.line_no
+    var decl_line = ld.decl_line
+    var current = ld.current
+    var mark_lc = k.lc_size()
+    while ld.next_task < stop:
+        var t0 = perf_counter_ns()
+        k.exprs.begin_temps()
+        try:
+            check_task(k, ld, ld.tasks[ld.next_task].copy())
+        except err:
+            ld.failed = True
+            k.stable_limit = 0
+            k.exprs.rollback()
+            raise err^
+        ld.next_task += 1
+        k.stable_limit = 0
+        k.exprs.rollback()
+        k.lc_truncate(mark_lc)
+        ld.check_ns += Int(perf_counter_ns() - t0)
+    k.env.limit = NO_LIMIT
+    k.nat_validated = nat_validated
+    k.env.quot_init = quot_init
+    ld.line_no = line
+    ld.decl_line = decl_line
+    ld.current = current^
+
+
+def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, done_at: Int):
+    """The loop of worker process `w`: check queued declarations, claimed in file order, until
+    none is left or one before the next has failed. A failure is recorded, and ends the loop."""
+    var at = HEADER_WORDS + w * WORKER_WORDS
+    var first = ld.next_task
+    var mark_lc = k.lc_size()
+    k.freeze()
+    while True:
+        var i = Int(sh.word(0)[].fetch_add(1))
+        if i >= n or i > Int(sh.word(1)[].load()):
+            break
+        sh.word(at)[].store(Int64(i))
+        k.exprs.begin_temps()
+        try:
+            check_task(k, ld, ld.tasks[first + i].copy())
+        except err:
+            comptime if FAILURE_DELAY_US > 0:
+                sleep_us(FAILURE_DELAY_US)
+            var msg = String(err)
+            var bytes = msg.as_bytes()
+            if len(bytes) <= MSG_BYTES:
+                for j in range(len(bytes)):
+                    sh.byte(w * MSG_BYTES + j)[] = bytes[j]
+            sh.word(at + 2)[].store(Int64(len(bytes)))
+            sh.word(at + 1)[].store(Int64(i))
+            sh.lower_to(1, i)
+            break
+        k.stable_limit = 0
+        k.exprs.rollback()
+        k.lc_truncate(mark_lc)
+        sh.byte(done_at + i)[] = 1
+    var c = k.counters()
+    for j in range(N_COUNTERS):
+        sh.word(at + 3 + j)[].store(Int64(c[j]))
+    _ = sh.word(2)[].fetch_add(1)
+    exit_now(0)
+
+
+struct Flight(Movable):
+    """A batch of queued declarations that worker processes are checking."""
+
+    var sh: SharedRegion
+    var jobs: Int  # the workers the shared memory has room for (some may not have started)
+    var n: Int  # the declarations of the batch
+    var pids: List[Int]
+    var status: List[Int32]
+    var ended: List[Bool]
+    var crashed_at: List[Int]  # the declaration a worker died checking, or -1
+    var alive: Int
+    var base: List[Int]  # the parent's work counters when the workers were forked
+
+    def __init__(out self, var sh: SharedRegion, jobs: Int, n: Int, var pids: List[Int], var base: List[Int]):
+        self.sh = sh^
+        self.jobs = jobs
+        self.n = n
+        self.alive = len(pids)
+        self.status = List[Int32](length=len(pids), fill=0)
+        self.ended = List[Bool](length=len(pids), fill=False)
+        self.crashed_at = List[Int](length=len(pids), fill=-1)
+        self.pids = pids^
+        self.base = base^
+
+    def ready(self) -> Bool:
+        """Whether every worker has finished or ended, or a declaration has failed."""
+        return (
+            Int(self.sh.word(2)[].load()) == self.jobs
+            or self.alive == 0
+            or Int(self.sh.word(1)[].load()) < NO_FAILURE
+        )
+
+    def reap_ended(mut self) raises -> Int:
+        """Reap the workers that have ended, without waiting, and return how many. A worker that
+        died while checking a declaration (and had not finished it) fails it at once, so the
+        others stop at it."""
+        var count = 0
+        while self.alive > 0:
+            var st = Int32(0)
+            var pid = reap(-1, st, False)
+            if pid == 0:
+                break
+            if pid < 0:
+                raise Error("lost track of the worker processes")
+            for w in range(len(self.pids)):
+                if self.pids[w] == pid and not self.ended[w]:
+                    self.status[w] = st
+                    self.ended[w] = True
+                    self.alive -= 1
+                    count += 1
+                    var at = HEADER_WORDS + w * WORKER_WORDS
+                    var cur = Int(self.sh.word(at)[].load())
+                    if (
+                        not exited_normally(st)
+                        and cur >= 0
+                        and self.sh.byte(_done_at(self.jobs) + cur)[] == 0
+                        and self.sh.word(at + 1)[].load() < 0
+                    ):
+                        self.crashed_at[w] = cur
+                        self.sh.lower_to(1, cur)
+        return count
+
+
+@always_inline
+def _done_at(workers: Int) -> Int:
+    """Where the bytes marking checked declarations start, after the workers' messages."""
+    return workers * MSG_BYTES
+
+
+def _launch(mut k: Kernel, mut ld: Loader) raises:
+    """Start worker processes on the queued declarations not yet started (`ld.flight`). They
+    inherit the reader's state copy on write, so the reader can go on while they check."""
+    debug_assert(len(ld.flight) == 0)
+    var t0 = perf_counter_ns()
+    if ld.next_task > 0:
+        # every declaration before `next_task` is checked
+        var rest = List[Task](capacity=len(ld.tasks) - ld.next_task)
+        for i in range(ld.next_task, len(ld.tasks)):
+            rest.append(ld.tasks[i].copy())
+        ld.tasks = rest^
+        ld.next_task = 0
+    var n = len(ld.tasks)
+    var jobs = min(ld.jobs, n)
+    var sh = SharedRegion(HEADER_WORDS + jobs * WORKER_WORDS, _done_at(jobs) + n)
+    sh.word(1)[].store(Int64(NO_FAILURE))
+    for w in range(jobs):
+        sh.word(HEADER_WORDS + w * WORKER_WORDS)[].store(-1)
+        sh.word(HEADER_WORDS + w * WORKER_WORDS + 1)[].store(-1)
+    var base = k.counters()
+    default_sigchld()
+    var pids = List[Int]()
+    for w in range(jobs):
+        var pid = fork_worker()
+        if pid == 0:
+            _worker(k, ld, sh, w, n, _done_at(jobs))
+        if pid < 0:
+            break
+        pids.append(pid)
+    if len(pids) == 0:
+        # no worker could be started: check in this process
+        _check_in_process(k, ld, n)
+        return
+    if len(pids) < jobs:
+        # the workers that did start claim every declaration; the missing ones count as finished
+        _ = sh.word(2)[].fetch_add(Int64(jobs - len(pids)))
+    ld.flight.append(Flight(sh^, jobs, n, pids^, base^))
+    ld.launched = n
+    ld.started += n
+    ld.check_ns += Int(perf_counter_ns() - t0)
+
+
+def _collect(mut k: Kernel, mut ld: Loader) raises:
+    """Wait for the workers of `ld.flight`. The verdict is the first failure in file order,
+    which is final once every declaration before it is checked: the workers still running are
+    then stopped, since a declaration after a failure may never finish (it can unfold the
+    ill-typed body). A worker that dies fails the declaration it was checking."""
+    var t0 = perf_counter_ns()
+    var f = ld.flight.pop()
+    var n = f.n
+    var jobs = len(f.pids)
+    var done_at = _done_at(f.jobs)
+    var stopped = False
+    var prefix = 0  # the declarations before it are checked
+    while f.alive > 0:
+        var ended: Int
+        try:
+            ended = f.reap_ended()
+        except err:
+            ld.failed = True
+            raise err^
+        if ended > 0:
+            continue
+        var fail = Int(f.sh.word(1)[].load())
+        if fail < NO_FAILURE:
+            while prefix < fail and f.sh.byte(done_at + prefix)[] == 1:
+                prefix += 1
+            if prefix >= fail:
+                for w in range(jobs):
+                    if not f.ended[w]:
+                        kill(f.pids[w], SIGKILL)
+                for w in range(jobs):
+                    if not f.ended[w]:
+                        _ = reap(f.pids[w], f.status[w], True)
+                        f.ended[w] = True
+                f.alive = 0
+                stopped = True
+                break
+        sleep_us(200)
+    ld.check_ns += Int(perf_counter_ns() - t0)
+    var fail = Int(f.sh.word(1)[].load())
+    for w in range(jobs):
+        if exited_normally(f.status[w]) and not stopped:
+            var c = List[Int](length=N_COUNTERS, fill=0)
+            for j in range(N_COUNTERS):
+                c[j] = Int(f.sh.word(HEADER_WORDS + w * WORKER_WORDS + 3 + j)[].load())
+            k.add_counters(c, f.base)
+    # Every declaration before the verdict must be checked (a worker could die after claiming
+    # one and before recording it).
+    for i in range(min(fail, n)):
+        if f.sh.byte(done_at + i)[] != 1:
+            var lost = ld.tasks[ld.next_task + i].copy()
+            ld.line_no = lost.line
+            ld.decl_line = lost.line
+            ld.current = k.name_str(k.env.consts[lost.idx].name)
+            ld.failed = True
+            raise Error("a worker process ended without checking this declaration")
+    if fail == NO_FAILURE:
+        ld.next_task = ld.launched
+        return
+    var t = ld.tasks[ld.next_task + fail].copy()
+    ld.next_task += fail
+    ld.line_no = t.line
+    ld.decl_line = t.line
+    ld.current = k.name_str(k.env.consts[t.idx].name)
+    ld.failed = True
+    for w in range(jobs):
+        if f.crashed_at[w] == fail:
+            var sig = term_signal(f.status[w])
+            if sig > 0:
+                raise Error(String("worker process killed by signal ", sig, " while checking this declaration"))
+            raise Error("worker process exited while checking this declaration")
+    for w in range(jobs):
+        var at = HEADER_WORDS + w * WORKER_WORDS
+        if Int(f.sh.word(at + 1)[].load()) == fail:
+            var m = Int(f.sh.word(at + 2)[].load())
+            if m > MSG_BYTES:
+                # too long to pass back: the check is deterministic, so repeat it here
+                _check_in_process(k, ld, ld.next_task + 1)
+                raise Error("a declaration that failed in a worker process passed when checked again")
+            var bytes = List[UInt8](capacity=m)
+            for j in range(m):
+                bytes.append(f.sh.byte(w * MSG_BYTES + j)[])
+            raise Error(String(unsafe_from_utf8=Span(bytes)))
+    raise Error("lost the failure of a worker process")
+
+
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
     var v = j.get(root, "axiom")
     if v >= 0:
@@ -685,10 +1150,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
-        check_type_header(k, name, lps, type, safety)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_AXIOM, name, lps^, type)
         ci.safety = safety
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_AXIOM)
         return
     v = j.get(root, "def")
     if v >= 0:
@@ -700,7 +1165,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var sf = j.str_at(v, "safety")
         var safety = UNSAFE if sf == "unsafe" else (PARTIAL if sf == "partial" else SAFE)
         var hints = _hints(j, v)
-        check_type_header(k, name, lps, type, safety, definition=True)
+        check_header_names(k, name, lps, definition=True)
         var ci = ConstInfo(C_DEFN, name, lps.copy(), type)
         ci.value = value
         ci.safety = safety
@@ -708,20 +1173,18 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.hint_height = hints[1]
         var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
         var string_prim = is_string_primitive(k, name)
-        if string_prim and safety != SAFE:
-            reject("invalid definition for primitive " + k.name_str(name))
+        var idx = k.env.size()
         if safety == SAFE:
-            check_value(k, type, value)
             ci.unfold_first = discards_argument(k, value)
-            if string_prim:
-                check_string_primitive(k, ci)
-            k.env.add(ci^)
+            _defer(k, ld, ci^, T_DEF, string_prim)
+            # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
+            # own check fails, that failure comes first anyway.
             if native_nat:
-                k.native_nat_ops.put(name, 1)
+                k.native_nat_ops.put(name, UInt32(idx))
         else:
-            # unsafe and partial definitions may be (mutually) recursive: add first, check later
-            var idx = k.env.size()
-            k.env.add(ci^)
+            # unsafe and partial definitions may be (mutually) recursive: their type is checked
+            # in order, their value after everything else (`finish`)
+            _defer(k, ld, ci^, T_HEADER, string_prim)
             ld.pending.append(Pending(idx, safety, ld.line_no))
         return
     v = j.get(root, "thm")
@@ -731,13 +1194,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
-        check_type_header(k, name, lps, type, SAFE)
-        if not is_prop(k, type):
-            reject("theorem type is not a proposition")
-        check_value(k, type, value)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_THM, name, lps^, type)
         ci.value = value
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_THM)
         return
     v = j.get(root, "opaque")
     if v >= 0:
@@ -747,12 +1207,11 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
-        check_type_header(k, name, lps, type, safety)
-        check_value(k, type, value)
+        check_header_names(k, name, lps)
         var ci = ConstInfo(C_OPAQUE, name, lps^, type)
         ci.value = value
         ci.safety = safety
-        k.env.add(ci^)
+        _defer(k, ld, ci^, T_OPAQUE)
         return
     v = j.get(root, "quot")
     if v >= 0:
@@ -890,7 +1349,9 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
 
 
 def finish(mut k: Kernel, mut ld: Loader) raises:
-    """Check the bodies of unsafe and partial definitions, which were added before checking."""
+    """Check the bodies of unsafe and partial definitions, which were added before checking.
+    They see the whole environment and the state at the end of the export."""
+    drain(k, ld)
     for i in range(len(ld.pending)):
         var idx = ld.pending[i].idx
         ld.line_no = ld.pending[i].line
