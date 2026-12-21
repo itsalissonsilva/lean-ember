@@ -96,9 +96,9 @@ before it, so it was read before the fork.
 - **Lost workers.** If no `fork` succeeds, the batch is checked in process; if only some
   start, they share the batch. While reading, dead workers are noticed every 256
   declarations (`reap_ended`). A worker that dies while checking a declaration fails it
-  ("worker process killed by signal N while checking this declaration"); a declaration
-  before the verdict left unchecked is reported as "a worker process ended without checking
-  this declaration".
+  ("worker process killed by signal N while checking this declaration", or "…exited while
+  checking…"); an unchecked declaration before the verdict is reported as "a worker process
+  ended without checking this declaration".
 - **Runtime threads.** The process also has the Mojo runtime's threads. A worker copies only
   the main thread and uses nothing from the runtime except memory allocation, which works
   after `fork`.
@@ -137,7 +137,7 @@ run, so reading is slower than above):
 | Reading (parsing and interning) | 4.7 s | 8.2 s |
 
 No declaration takes more than 1.5% of the time, so up to about 30 workers the slowest
-declaration is not the limit; reading is.
+declaration is not the limit; the work per worker is, and with more workers, reading.
 
 ## Processes, not threads
 
