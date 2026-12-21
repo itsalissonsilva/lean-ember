@@ -3,10 +3,9 @@
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
 `--jobs N` checks declarations in N worker processes while the export is read. The verdict
-and diagnostic are the same as with one job. It needs Linux (`fork`, shared `mmap`, `prctl`);
-elsewhere `--jobs` above 1 is a usage error. The default is 1 job (no
-workers), because the Arena ranks by instruction count, not wall time (see
-[The Arena](#the-arena)).
+and diagnostic are the same as with one job. It needs Linux; elsewhere `--jobs` above 1 is a
+usage error. The default is 1 job (no workers), because the Arena ranks by instruction
+count, not wall time (see [The Arena](#the-arena)).
 
 ## Reading and checking
 
@@ -89,17 +88,20 @@ before it, so it was read before the fork.
 - **Cleanup.** A worker is killed when its parent exits (`PR_SET_PDEATHSIG`), so a run
   stopped by a timeout leaves none behind. SIGCHLD is reset to its default, so workers are
   not reaped out of the parent's sight.
-- **Long messages.** Messages longer than 64 KiB are not passed back: the parent checks that task again,
-  which gives the same message.
+- **Long messages.** Messages longer than 64 KiB are not passed back: the parent checks that
+  task again, which gives the same message.
 - **`--stats`** adds up the workers' counters. Some differ from a run with one job, since
   each worker starts its caches afresh. It is printed only on acceptance, so no worker was
   stopped early.
-- **Lost workers.** If no `fork` succeeds, the batch is checked in process; workers that did not
-  start count as finished. While reading, dead workers are noticed every 256 declarations
-  (`reap_ended`). A task claimed by a worker that died is reported as "a worker process
-  ended without checking this declaration".
-- **Runtime threads.** The process also has the Mojo runtime's threads. A worker copies only the main thread and
-  uses nothing from the runtime except memory allocation, which works after `fork`.
+- **Lost workers.** If no `fork` succeeds, the batch is checked in process; if only some
+  start, they share the batch. While reading, dead workers are noticed every 256
+  declarations (`reap_ended`). A worker that dies while checking a declaration fails it
+  ("worker process killed by signal N while checking this declaration"); a declaration
+  before the verdict left unchecked is reported as "a worker process ended without checking
+  this declaration".
+- **Runtime threads.** The process also has the Mojo runtime's threads. A worker copies only
+  the main thread and uses nothing from the runtime except memory allocation, which works
+  after `fork`.
 
 ## Measurements
 
@@ -135,7 +137,7 @@ run, so reading is slower than above):
 | Reading (parsing and interning) | 4.7 s | 8.2 s |
 
 No declaration takes more than 1.5% of the time, so up to about 30 workers the slowest
-declaration is not the limit; the work per worker and reading are.
+declaration is not the limit; reading is.
 
 ## Processes, not threads
 
@@ -161,17 +163,17 @@ starting at most 3 or 4 workers while reading gained about 1 s with 12 jobs, wit
 
 ## The Arena
 
-The [Arena](https://arena.lean-lang.org/) ranks checkers by soundness and completeness,
-then by the time of the `mathlib` test: a virtual CPU time from instruction counts (6.0G
-instructions per second), which "does not reflect parallel processing capabilities that
-some checkers may use". `perf stat` counts the user-space instructions of every child process
-and thread, so workers do not improve the ranked time and can raise it a little (each worker
-rebuilds its caches). Timeouts of the real-world and performance tests are set from the
-official checker's wall times and enforced on wall time, which workers do help. Checkers
-run on an 8 vCPU, 16 GB runner (`nscloud-ubuntu-22.04-amd64-8x16`, per
+The [Arena](https://arena.lean-lang.org/) ranks checkers by soundness and completeness, then
+by the time of the `mathlib` test: a virtual CPU time from instruction counts (6.0G
+instructions per second), which "does not reflect parallel processing capabilities that some
+checkers may use". Wall time is recorded, not ranked. Several processes are not forbidden
+(checkers run unsandboxed), but `perf stat` counts the user-space instructions of every
+child process and thread, so workers do not improve the ranked time and can raise it a
+little (each worker rebuilds its caches). Timeouts of the real-world and performance tests
+are set from the official checker's wall times and enforced on wall time, which workers do
+help. Checkers run on an 8 vCPU, 16 GB runner (`nscloud-ubuntu-22.04-amd64-8x16`, per
 [lean-kernel-arena](https://github.com/leanprover/lean-kernel-arena)'s
-`.github/workflows/build-and-deploy.yml`). Several processes are allowed (checkers run unsandboxed), and wall time is recorded but not
-ranked. Hence the default of one job.
+`.github/workflows/build-and-deploy.yml`). Hence the default of one job.
 
 ## Tests
 
