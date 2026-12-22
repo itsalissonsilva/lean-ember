@@ -59,22 +59,12 @@ and diagnostic with the run without workers (`tests/compare_results.py`).
 `tests/run_arena.py --checker-option=--jobs --checker-option=4` passes the option to each
 run.
 
-## Normalization by evaluation self-check
-
-`build/mojolean FILE.ndjson --nbe-check` also normalizes the type and value of every
-definition, theorem and opaque declaration twice, by evaluation and readback (docs/NBE.md)
-and by substitution, and compares the weak head normal forms and types the type checker
-computes with the ones computed on values (types up to definitional equality when their
-normal forms differ). It fails with an internal error (exit 3) if any pair differs, prints
-how many agreed, were over the step budget or declined, and does not change verdicts.
-
 ## Continuous integration
 
 `scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
 It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, pinned Arena and extra tests. Both builds run the NbE self-check on
-`init-prelude`. The `-D ASSERT=all` build also checks bounds for `unsafe_get` and
-`unsafe_set` in the hot paths.
+primitive, pinned Arena and extra tests. The `-D ASSERT=all` build also checks bounds for
+`unsafe_get` and `unsafe_set` in the hot paths.
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression

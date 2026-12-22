@@ -2,7 +2,9 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
+Status: paused. Phases 1a to 1c are implemented on the
+[`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
+[Progress](#progress).
 
 ## Progress
 
