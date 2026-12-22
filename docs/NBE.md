@@ -10,15 +10,15 @@ Status: paused. Phases 1a to 1c are implemented on the
 
 - **1a. Evaluation and readback** (`values.mojo`, `nbe.mojo`). Values, interned
   environments, an evaluator with beta and zeta (constants and projections stay neutral;
-  until 1c it also unfolded let-bound free variables), and readback with de Bruijn levels. `--nbe-check` compares,
-  for the type and value of every definition, theorem and opaque declaration, the readback
-  of the evaluation with the normal form computed by substitution with the checker's own
-  `instantiate`; they must be the same expression id. It agrees on all 115,868 expressions
-  of `init` and 200,183 of `std` (one over budget). the branch's `scripts/test.sh --ci` runs it on `init-prelude`, and
-  `tests/unit/test_nbe.mojo` covers free variables, which exports never contain at the top
-  level. Two departures from the layout below: applications are binary (`V_APP` of a
-  function and one argument) rather than a head with a slice of an argument pool, and
-  readback locals are identified by depth only.
+  until 1c it also unfolded let-bound free variables), and readback with de Bruijn levels.
+  `--nbe-check` compares, for the type and value of every definition, theorem and opaque
+  declaration, the readback of the evaluation with the normal form computed by substitution
+  with the checker's own `instantiate`; they must be the same expression id. It agrees on
+  all 115,868 expressions of `init` and 200,183 of `std` (one over budget). The branch's
+  `scripts/test.sh --ci` runs it on `init-prelude`, and `tests/unit/test_nbe.mojo` covers
+  free variables, which exports never contain at the top level. Two departures from the
+  layout below: applications are binary (`V_APP` of a function and one argument) rather than
+  a head with a slice of an argument pool, and readback locals are identified by depth only.
 - **1b. Weak head reduction on values** (`nbe_whnf.mojo`). `nbe_whnf_core` and `nbe_whnf`
   follow `whnf_core` and `whnf` rule for rule: iota through the derived recursor rules,
   quotients, projections of constructor applications, delta by evaluating the unfolded body,
