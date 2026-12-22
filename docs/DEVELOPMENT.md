@@ -48,15 +48,16 @@ branches add up to the `defeq` total.
 
 ## Worker processes
 
-`build/mojolean --jobs N FILE.ndjson` checks the queued declarations in N worker processes
-on Linux (docs/PARALLEL.md); the verdict and diagnostic are the same as with one job. CI
-runs the suite and the extra tests with `--jobs 4` and compares them with the run without
-workers (`tests/compare_results.py`); `tests/run_arena.py --checker-option=--jobs
---checker-option=4` passes the option to each run. Work counters (`--stats`) add up the
-workers' counts; some differ from a run with one job, since each worker starts its caches
-afresh. Workers start on a batch once 2,048 declarations (`-D PAR_BATCH=N`) and a quarter
-of those started so far wait; CI's checked build uses 64, so tests start them many times
-while reading.
+`build/mojolean --jobs N FILE.ndjson` checks declarations in N worker processes on Linux
+([PARALLEL.md](PARALLEL.md)). On Linux, `scripts/test.sh` runs
+`tests/unit/test_streaming.py` with `--jobs 4` on the released build. CI's checked build
+checks every declaration at the end (`-D TASK_BATCH`), rolls back some inductives
+(`-D SOFT_STEPS=16`), starts workers on as few as 64 declarations (`-D PAR_BATCH=64`), and
+delays recording a failure (`-D FAILURE_DELAY_US`) so other workers run past it. It runs the
+streaming tests, the suite and the extra tests with `--jobs 4` and compares every verdict
+and diagnostic with the run without workers (`tests/compare_results.py`).
+`tests/run_arena.py --checker-option=--jobs --checker-option=4` passes the option to each
+run.
 
 ## Normalization by evaluation self-check
 
