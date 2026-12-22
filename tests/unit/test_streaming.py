@@ -182,7 +182,6 @@ def main(checker, options):
             ([path, path], 3, "expected one input file"),
             ([Path(tmp) / "missing.ndjson"], 3, "missing.ndjson"),
             (["--stats", path], 0, "accepted 1 declarations"),
-            (["--nbe-check", path], 0, "nbe check:"),
             (["--", "-example.ndjson"], 0, "accepted 1 declarations"),
             (["--jobs", "3", path], 0, "accepted 1 declarations")
             if sys.platform == "linux" else (["--jobs", "3", path], 3, "--jobs above 1 needs Linux"),

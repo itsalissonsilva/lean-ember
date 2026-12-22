@@ -26,7 +26,6 @@ from mojolean.store import (
 )
 from mojolean.env import Env, NO_LIMIT
 from mojolean.bignat import BigNat
-from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
@@ -73,7 +72,7 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
-comptime N_COUNTERS = 13 + D_COUNT
+comptime N_COUNTERS = 6 + D_COUNT
 """The number of work counters in `Kernel.counters`."""
 
 
@@ -128,16 +127,6 @@ struct Kernel(Movable):
     var n_defeq: Int
     var n_infer: Int
     var defeq_by: Array[Int, D_COUNT]
-    # normalization by evaluation (docs/NBE.md), checked against the type checker with --nbe-check
-    var vals: ValueStore
-    var nbe_check: Bool
-    var nbe_checked: Int
-    var nbe_whnf_checked: Int
-    var nbe_type_checked: Int
-    var nbe_type_defeq: Int
-    var nbe_modulo_lets: Int
-    var nbe_skipped: Int
-    var nbe_declined: Int
 
     # well-known names
     var n_Nat: UInt32
@@ -223,15 +212,6 @@ struct Kernel(Movable):
         self.n_defeq = 0
         self.n_infer = 0
         self.defeq_by = Array[Int, D_COUNT](fill=0)
-        self.vals = ValueStore()
-        self.nbe_check = False
-        self.nbe_checked = 0
-        self.nbe_whnf_checked = 0
-        self.nbe_type_checked = 0
-        self.nbe_type_defeq = 0
-        self.nbe_modulo_lets = 0
-        self.nbe_skipped = 0
-        self.nbe_declined = 0
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
@@ -354,13 +334,6 @@ struct Kernel(Movable):
         c.append(self.n_infer)
         c.append(self.n_closed_hits)
         c.append(self.exprs.n_intern)
-        c.append(self.nbe_checked)
-        c.append(self.nbe_whnf_checked)
-        c.append(self.nbe_type_checked)
-        c.append(self.nbe_type_defeq)
-        c.append(self.nbe_modulo_lets)
-        c.append(self.nbe_skipped)
-        c.append(self.nbe_declined)
         for i in range(D_COUNT):
             c.append(self.defeq_by[i])
         return c^
@@ -373,15 +346,8 @@ struct Kernel(Movable):
         self.n_infer += c[3] - base[3]
         self.n_closed_hits += c[4] - base[4]
         self.exprs.n_intern += c[5] - base[5]
-        self.nbe_checked += c[6] - base[6]
-        self.nbe_whnf_checked += c[7] - base[7]
-        self.nbe_type_checked += c[8] - base[8]
-        self.nbe_type_defeq += c[9] - base[9]
-        self.nbe_modulo_lets += c[10] - base[10]
-        self.nbe_skipped += c[11] - base[11]
-        self.nbe_declined += c[12] - base[12]
         for i in range(D_COUNT):
-            self.defeq_by[i] += c[13 + i] - base[13 + i]
+            self.defeq_by[i] += c[6 + i] - base[6 + i]
 
     # ------------------------------------------------------------------
     # per-declaration state
@@ -421,7 +387,6 @@ struct Kernel(Movable):
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
         self.lp_map = GenMap()
-        self.vals = ValueStore()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
         self.lparams = lparams^
@@ -435,8 +400,6 @@ struct Kernel(Movable):
         self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
-        if self.nbe_check:
-            self.vals.clear()  # values hold expression ids of the previous declaration
 
     # ------------------------------------------------------------------
     # term construction helpers

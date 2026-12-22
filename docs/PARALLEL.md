@@ -33,8 +33,7 @@ read:
 - **It sees the reader's state at its line.** A task records `nat_validated` and
   `quot_init`. A native Nat operation reduces only for tasks after its definition
   (`native_nat_ops` maps it to its index; `Kernel.native_nat_op`). `lean_438_rules` needs no
-  position, since the metadata precedes every declaration. The NbE modules read the same
-  flags.
+  position, since the metadata precedes every declaration.
 - **Unsafe and partial definitions**: their headers are tasks; their values are checked in
   `finish`, after the queue, against the whole environment and the state at the end of the
   export.
@@ -184,4 +183,3 @@ See [DEVELOPMENT.md](DEVELOPMENT.md#worker-processes).
 - [AnTT parallelism notes](https://github.com/anthropics/rattle/blob/main/antt/docs/parallelism.md):
   declaration-level tasks on a work-stealing pool, a shared append-only term arena with
   per-task memo tables and scratch space.
-- [docs/NBE.md](NBE.md): the NbE value store, which is per declaration and so per worker.
