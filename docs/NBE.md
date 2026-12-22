@@ -14,7 +14,7 @@ Status: paused. Phases 1a to 1c are implemented on the
   for the type and value of every definition, theorem and opaque declaration, the readback
   of the evaluation with the normal form computed by substitution with the checker's own
   `instantiate`; they must be the same expression id. It agrees on all 115,868 expressions
-  of `init` and 200,183 of `std` (one over budget). CI runs it on `init-prelude`, and
+  of `init` and 200,183 of `std` (one over budget). CI on the branch runs it on `init-prelude`, and
   `tests/unit/test_nbe.mojo` covers free variables, which exports never contain at the top
   level. Two departures from the layout below: applications are binary (`V_APP` of a
   function and one argument) rather than a head with a slice of an argument pool, and
