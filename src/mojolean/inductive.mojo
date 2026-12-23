@@ -929,12 +929,14 @@ def _replace_all_nested(
     return r
 
 
-def _open_params(mut k: Kernel, e: UInt32, n: Int, mut As: List[UInt32]) raises -> UInt32:
+def _open_params(mut k: Kernel, e: UInt32, n: Int, binder_kind: UInt8, mut As: List[UInt32]) raises -> UInt32:
+    """Check each binder before opening it. Rebuilding a constructor type with
+    mk_pi_fvars would otherwise turn a lambda in the export into a forall."""
     var cur = e
     for _ in range(n):
-        var kind = k.exprs.k(cur)
-        if kind != E_PI and kind != E_LAM:
-            reject("invalid inductive datatype declaration, incorrect number of parameters")
+        if k.exprs.k(cur) != binder_kind:
+            var expected = "forall" if binder_kind == E_PI else "lambda"
+            reject("invalid inductive parameter binder, expected " + String(expected))
         var a = k.mk_local(k.exprs.ga(cur))
         As.append(a)
         cur = k.exprs.instantiate1(k.exprs.gb(cur), a)
@@ -1025,14 +1027,13 @@ def _restore_rec(
 
 
 def _restore_nested(
-    mut k: Kernel, st: NestedState, rec_old: List[UInt32], rec_new: List[UInt32], e: UInt32
+    mut k: Kernel, st: NestedState, rec_old: List[UInt32], rec_new: List[UInt32], e: UInt32, binder_kind: UInt8
 ) raises -> UInt32:
-    var is_pi = k.exprs.k(e) == E_PI
     var As = List[UInt32]()
-    var body = _open_params(k, e, len(st.params), As)
+    var body = _open_params(k, e, len(st.params), binder_kind, As)
     var cache = U32Map()
     var r = _restore_rec(k, st, rec_old, rec_new, As, body, cache)
-    return k.mk_pi_fvars(As, r) if is_pi else k.mk_lam_fvars(As, r)
+    return k.mk_pi_fvars(As, r) if binder_kind == E_PI else k.mk_lam_fvars(As, r)
 
 
 def add_inductive(
@@ -1056,13 +1057,13 @@ def add_inductive(
                 _check_uniform_occurrences(k, types[t].ctor_types[c], names, lvls, nparams, 0, seen)
     var st = NestedState(types.copy(), lvls^)
     k.reset(lparams.copy(), UNSAFE if is_unsafe else SAFE)
-    _ = _open_params(k, types[0].type, nparams, st.params)
+    _ = _open_params(k, types[0].type, nparams, E_PI, st.params)
     var i = 0
     while i < len(st.new_types):
         var nctors = len(st.new_types[i].ctor_types)
         for c in range(nctors):
             var As = List[UInt32]()
-            var body = _open_params(k, st.new_types[i].ctor_types[c], nparams, As)
+            var body = _open_params(k, st.new_types[i].ctor_types[c], nparams, E_PI, As)
             var cache = U32Map()
             var nb = _replace_all_nested(k, st, As, body, cache)
             st.new_types[i].ctor_types[c] = k.mk_pi_fvars(As, nb)
@@ -1092,9 +1093,9 @@ def add_inductive(
     var final_recs = List[ConstInfo]()
     for d in range(len(derived)):
         var ci = derived[d].copy()
-        ci.type = _restore_nested(k, st, rec_old, rec_new, ci.type)
+        ci.type = _restore_nested(k, st, rec_old, rec_new, ci.type, E_PI)
         for r in range(len(ci.rule_rhs)):
-            ci.rule_rhs[r] = _restore_nested(k, st, rec_old, rec_new, ci.rule_rhs[r])
+            ci.rule_rhs[r] = _restore_nested(k, st, rec_old, rec_new, ci.rule_rhs[r], E_LAM)
         ci.all = orig_names.copy()
         if d >= ntypes:
             var a = d - ntypes

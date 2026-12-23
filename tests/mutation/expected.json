@@ -75,10 +75,6 @@
   "status": "survived",
   "why": "inductive.mojo _is_nested_app: removes reject(\"invalid nested inductive datatype, nested inductive datatypes parameters cannot contain local variables\")"
  },
- "drop-reject:inductive:_open_params:invalid-inductive-datatype-declaration-incorrect-number-of-p": {
-  "status": "survived",
-  "why": "inductive.mojo _open_params: removes reject(\"invalid inductive datatype declaration, incorrect number of parameters\")"
- },
  "drop-reject:inductive:_replace_if_nested:invalid-nested-inductive-datatype": {
   "status": "survived",
   "why": "inductive.mojo _replace_if_nested: removes reject(\"invalid nested inductive datatype\")"

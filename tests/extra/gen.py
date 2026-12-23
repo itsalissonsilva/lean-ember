@@ -348,6 +348,19 @@ def nat_mod(bad, prelude):
     return x
 
 
+def ctor_param_lambda(bad, prelude):
+    """Change the second parameter of And.intro from forall to fun. The outer
+    forall is still present, so checking only the first binder misses the error."""
+    x = Export()
+    x.import_closure(prelude, [("And",)])
+    if bad:
+        ctor = x.rows[-1]["inductive"]["ctors"][0]
+        exprs = {r["ie"]: r for r in x.rows if "ie" in r}
+        second = exprs[exprs[ctor["type"]]["forallE"]["body"]]
+        second["lam"] = second.pop("forallE")
+    return x
+
+
 def prop_structure_eta(bad, prelude):
     """A recursor on a structure in Prop does not reduce on an opaque major premise: with
     `h : And p q` an axiom, `And.rec (motive := fun _ => Type) (fun _ _ => A) h` is stuck, not `A`.
@@ -563,6 +576,7 @@ def quot_not_quotient(bad):
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
+    "ctor-param-lambda": ctor_param_lambda,
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
     "rec-rule-proof": rec_rule_proof,
