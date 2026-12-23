@@ -96,6 +96,35 @@ def open_lambdas() raises:
         raise Error("shared lambda chain rebuilt its remaining bodies")
 
 
+def shared_let_type() raises:
+    var k = Kernel()
+    var prop = k.e_prop
+    var p = k.mk_local(prop)
+    var combine = k.mk_local(k.exprs.pi(prop, k.exprs.pi(prop, prop)))
+    var x = k.mk_local(prop, p)
+    var y = k.mk_local(prop, p)
+    var locals = List[UInt32]()
+    locals.append(x)
+    locals.append(y)
+
+    # Each level shares both arguments. Looking for the unused y must not
+    # visit all 2^60 leaves, and dropping y must lower x from #1 to #0.
+    var body = x
+    var expected = k.exprs.bvar(0)
+    for _ in range(60):
+        body = k.exprs.app(k.exprs.app(combine, body), body)
+        expected = k.exprs.app(k.exprs.app(combine, expected), expected)
+    if k.mk_pi_fvars(locals, body) != k.exprs.let_(prop, p, expected):
+        raise Error("closing a shared type kept the wrong let binder")
+
+    # The domain and body share a node. Only the body sees #1 as the
+    # requested outer variable, so a memo keyed by expression alone fails.
+    var shared = k.exprs.app(k.exprs.bvar(3), k.exprs.bvar(1))
+    var both = k.exprs.pi(shared, shared)
+    if not k.exprs.has_loose_bvar(both, 0):
+        raise Error("missed a loose variable under a binder")
+
+
 def cache_lifetime() raises:
     var k = Kernel()
     var prop = k.e_prop
@@ -191,6 +220,7 @@ def unfolding() raises:
 def main() raises:
     applications()
     open_lambdas()
+    shared_let_type()
     cache_lifetime()
     unfolding()
     print("dependent applications, cache lifetime and unfolding passed")
