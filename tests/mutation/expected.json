@@ -3,41 +3,41 @@
   "status": "masked",
   "why": "checking reuses results computed without checking"
  },
- "drop-reject:inductive:_add_inductive_core:constructor-does-not-match-inductive-datatype-parameters": {
+ "drop-reject:inductive:_check_constructors:constructor-does-not-match-inductive-datatype-parameters": {
   "status": "masked",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"constructor does not match inductive datatype parameters\")"
+  "why": "inductive.mojo _check_constructors: removes reject(\"constructor does not match inductive datatype parameters\")"
  },
- "drop-reject:inductive:_add_inductive_core:duplicate-constructor-name": {
+ "drop-reject:inductive:_check_constructors:duplicate-constructor-name": {
   "status": "masked",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"duplicate constructor name\")"
+  "why": "inductive.mojo _check_constructors: removes reject(\"duplicate constructor name\")"
  },
- "drop-reject:inductive:_add_inductive_core:exported-number-of-indices-disagrees-with-the-derived-one": {
+ "drop-reject:inductive:_check_inductive_types:exported-number-of-indices-disagrees-with-the-derived-one": {
   "status": "survived",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"exported number of indices disagrees with the derived one\")"
+  "why": "inductive.mojo _check_inductive_types: removes reject(\"exported number of indices disagrees with the derived one\")"
  },
- "drop-reject:inductive:_add_inductive_core:invalid-return-type-for-constructor": {
+ "drop-reject:inductive:_check_constructors:invalid-return-type-for-constructor": {
   "status": "survived",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"invalid return type for constructor\")"
+  "why": "inductive.mojo _check_constructors: removes reject(\"invalid return type for constructor\")"
  },
- "drop-reject:inductive:_add_inductive_core:invalid-return-type-for-constructor#2": {
+ "drop-reject:inductive:_check_constructors:invalid-return-type-for-constructor#2": {
   "status": "crashes",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"invalid return type for constructor\")"
+  "why": "inductive.mojo _check_constructors: removes reject(\"invalid return type for constructor\")"
  },
- "drop-reject:inductive:_add_inductive_core:mutually-inductive-types-must-live-in-the-same-universe": {
+ "drop-reject:inductive:_check_inductive_types:mutually-inductive-types-must-live-in-the-same-universe": {
   "status": "survived",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"mutually inductive types must live in the same universe\")"
+  "why": "inductive.mojo _check_inductive_types: removes reject(\"mutually inductive types must live in the same universe\")"
  },
- "drop-reject:inductive:_add_inductive_core:number-of-parameters-mismatch-in-inductive-datatype-declarat": {
+ "drop-reject:inductive:_check_inductive_types:number-of-parameters-mismatch-in-inductive-datatype-declarat": {
   "status": "survived",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"number of parameters mismatch in inductive datatype declaration\")"
+  "why": "inductive.mojo _check_inductive_types: removes reject(\"number of parameters mismatch in inductive datatype declaration\")"
  },
- "drop-reject:inductive:_add_inductive_core:parameters-of-all-inductive-datatypes-must-match": {
+ "drop-reject:inductive:_check_inductive_types:parameters-of-all-inductive-datatypes-must-match": {
   "status": "survived",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"parameters of all inductive datatypes must match\")"
+  "why": "inductive.mojo _check_inductive_types: removes reject(\"parameters of all inductive datatypes must match\")"
  },
- "drop-reject:inductive:_add_inductive_core:universe-level-of-constructor-argument-is-too-big-for-the-in": {
+ "drop-reject:inductive:_check_constructors:universe-level-of-constructor-argument-is-too-big-for-the-in": {
   "status": "masked",
-  "why": "inductive.mojo _add_inductive_core: removes reject(\"universe level of constructor argument is too big for the inductive datatype\")"
+  "why": "inductive.mojo _check_constructors: removes reject(\"universe level of constructor argument is too big for the inductive datatype\")"
  },
  "drop-reject:inductive:_compare_rec:recursor-metadata-disagrees-with-the-derived-recursor": {
   "status": "masked",
@@ -123,13 +123,13 @@
   "status": "survived",
   "why": "inductive.mojo check_positivity: removes reject(\"non valid occurrence of the datatypes being declared\")"
  },
- "drop-reject:loader:_get:reference-to-undefined": {
+ "drop-reject:loader:get:reference-to-undefined": {
   "status": "survived",
-  "why": "loader.mojo _get: removes reject(\"reference to undefined \" + what + \" #\" + String(i))"
+  "why": "loader.mojo get: removes raise Error(\"REJECT: reference to undefined \" + what + \" #\" + String(i))"
  },
- "drop-reject:loader:check_type_header:invalid-declaration-for-nat-primitive": {
+ "drop-reject:loader:check_header_names:invalid-declaration-for-nat-primitive": {
   "status": "survived",
-  "why": "loader.mojo check_type_header: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
+  "why": "loader.mojo check_header_names: removes reject(\"invalid declaration for Nat primitive \" + k.name_str(name))"
  },
  "drop-reject:loader:process_line:export-record-is-not-an-object": {
   "status": "survived",
