@@ -2,7 +2,10 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
+Status: paused after phase 2. Phases 1a to 1c are on the
+[`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe) as a differential
+check (`--nbe-check`). Phase 2, on this branch (`nbe-2`), missed the check-time threshold
+(peak RSS was within its limit), so it is not merged. See [Progress](#progress).
 
 ## Progress
 
@@ -42,6 +45,39 @@ Status: in progress. Phases 1a to 1c are implemented; see [Progress](#progress).
   beta-equivalent terms can differ by unfolding (`Id α` and `α`). On `init`, 12,351,553
   types agree syntactically and 119 more by definitional equality; on `std`, 21,181,209
   and 151. The differential flag in `is_def_eq` itself comes with phase 2.
+- **2. Definitional equality on values** (this branch, not merged).
+  `nbe_defeq.mojo` follows `is_def_eq_core` rule for rule on values; structure eta, string
+  literals and unit-like types read back, as do binder domains for new free variables and
+  `nbe_type` for lambdas, Pis and projections, so readback stays on the hot path.
+  `--nbe-check` compares its answer with the expression-level one on every `is_def_eq`
+  call it reaches, nested ones included (unlike the design under [Soundness](#soundness)):
+  all 2,147,956 agree on `init`. `--nbe` uses it instead (24 calls on `init` fell back to
+  the expression path at the depth limit) and accepts `init` and `std`. Profiling then
+  avoided list allocations per application in evaluation and weak head reduction (a shared
+  argument stack, spines collected only when a rule needs them), memoized `whnf_core` with
+  cheap projections, cached recursor rule values per rule and head constant, memoized
+  evaluation only for terms with no loose bound variables, stopped interning environments,
+  and emptied the value store between outermost calls past 2^18 (262,144) values (one
+  `BVDecide` declaration in `std` built about 6 million values). Dropping hash-consing of
+  applications and closures as well made it slower (77 s and 790 MB on `init`), since the
+  memos keyed by value id stopped hitting. Final figures (user-mode cycles from `perf
+  stat`, one run each; wall time varied too much on the test machine):
+
+  | Export | Cycles, default | Cycles, `--nbe` | Peak RSS, default | Peak RSS, `--nbe` |
+  | --- | --- | --- | --- | --- |
+  | `init` | 128 G | 136 G (+6%) | 391 MB | 470 MB (+20%) |
+  | `std` | 234 G | 258 G (+10%) | 720 MB | 789 MB (+10%) |
+
+  The cycles include reading the export, which is the same in both runs, so the slowdown
+  in check time alone is larger than these percentages; user-mode cycles also leave out
+  page faults, which favors the larger `--nbe` run. The gate asks for 5% less check time,
+  so phase 2 stops here. Stack samples from gdb (35 of 71 and 42 of 80) put `is_def_eq` at
+  about half of both runs: conversion on values is not cheaper than on expressions.
+  Inference and the declaration checks still substitute; phase 3 would move inference to
+  values. It is not started: it replaces inference, the gain is uncertain, and
+  declaration-level parallelism is the better next step toward faster checking. Phase 4
+  (values kept across declarations) would add state shared between declarations, which
+  works against that parallelism.
 
 ## Why
 
@@ -177,9 +213,10 @@ inside `tc.mojo`:
   Lean4Lean and the C++ kernel. The docstring of each function names the rule it ports, so
   the code can still be reviewed side by side with Lean4Lean even though the structure
   differs.
-- **Differential checking during the transition.** A build flag runs both implementations
-  at the top-level `is_def_eq` boundary only (nested calls stay on one path, so the cost does
-  not multiply with depth), each with its own caches, and aborts when they disagree. A
+- **Differential checking during the transition** (planned; phase 2 checks every
+  `is_def_eq` call instead). A build flag runs both implementations at the top-level
+  `is_def_eq` boundary only (nested calls stay on one path, so the cost does not multiply
+  with depth), each with its own caches, and aborts when they disagree. A
   decline from either path, for running out of fuel, is reported as a decline, not a
   disagreement. The Arena suite, the extra tests, `init`, `std` and the OpenAI ERH export
   run under it before the old path is removed.
@@ -222,10 +259,12 @@ machine, best of three alternating runs).
    functions with `--nbe-check`. Infrastructure: this phase is judged on correctness and on
    the counters, not on speed.
 2. **Full `is_def_eq` on values**, behind the differential flag: lazy delta, proof
-   irrelevance, eta, structure eta, unit-like types, Nat offsets (`Nat.zero` against literal `0`, via `nat_lit_ext`), string
-   literals. The old path stays for differential runs. **Go/no-go**: at least 5% less check
-   time on both `init` and `std`, peak RSS at most 25% higher, no new Arena timeouts. If
-   it misses, the plan stops here and the code is not merged.
+   irrelevance, eta, structure eta, unit-like types, Nat offsets (`Nat.zero` against literal
+   `0`, via `nat_lit_ext`), string literals. The old path stays for differential runs.
+   **Go/no-go**: at least 5% less check time on both `init` and `std`, peak RSS at most 25%
+   higher, no new Arena timeouts. If it misses, the plan stops here and the code is not
+   merged. Result: it missed the check-time threshold and is not merged (see
+   [Progress](#progress)).
 3. **Inference on values**, so `instantiate`, `instantiate_lparams` and most interning
    leave the hot path. Remove the old path once the differential runs agree.
 4. **Keep values across declarations**, under the truncation rule above, if the memory
@@ -257,9 +296,11 @@ as a source of planned techniques.
 
 ## Open questions
 
-- Eager or delayed arguments: measure both on `init` in phase 1.
+Both stay open while the plan is paused.
+
+- Eager or delayed arguments: measure both on `init` (phase 1 used eager arguments only).
 - Whether to keep the derived recursor rules as expressions evaluated on use, or to store
-  them as closures.
+  them as closures. Phase 2 caches the value of each rule per head constant.
 
 ## References
 
