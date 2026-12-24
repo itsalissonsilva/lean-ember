@@ -82,6 +82,11 @@ A `casesOn` whose major premise is a constructor becomes its branch in one step.
 recognizes such definitions by their value (`find_cases_on`), never by name, and only for
 types outside `Prop`; anything else is unfolded as before.
 
+An `attempt` tries a shortcut for a limited amount of work, which includes the size of the
+terms it creates. If it fails, the comparison goes on without it. Besides branches, attempts
+look for the same native Nat operation on both sides before evaluating it, and compare the
+arguments and structures of two applied projections before reducing them.
+
 ### Cache lifetime
 
 A safe declaration can reuse the checked type of a closed expression from an earlier

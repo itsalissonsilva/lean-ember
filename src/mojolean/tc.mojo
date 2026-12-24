@@ -519,11 +519,18 @@ def nat_lit_ext(mut k: Kernel, e: UInt32) -> UInt32:
     return NONE
 
 
+def nat_lit_pred(mut k: Kernel, v: BigNat) -> UInt32:
+    """The literal `v - 1`, for `v > 0`. In an `attempt` its size counts as steps."""
+    if k.attempting:
+        k.steps += v.bit_length() // 64
+    return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+
+
 def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
     var v = k.nat_val(e)
     if v.is_zero():
         return k.e_nat_zero
-    return k.exprs.app(k.e_nat_succ, k.mk_nat(nat_sub(v, BigNat.from_u64(1))))
+    return k.exprs.app(k.e_nat_succ, nat_lit_pred(k, v))
 
 
 def string_ctor_name(k: Kernel) -> UInt32:
@@ -1300,12 +1307,15 @@ def attempt[
     kind: Int, f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
 ](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     """Run `f`, which may find that two terms agree without some costly work, for a bounded number
-    of steps. False decides nothing: the caller goes on as if it had not tried. After enough
-    steps in vain, the declaration stops trying attempts of that `kind`. Within another attempt
-    only Nat operations are tried: the rest would use up its steps."""
+    of steps; the terms it creates count too. False decides nothing: the caller goes on as if it
+    had not tried. After enough steps in vain, the declaration stops trying attempts of that
+    `kind`. Within another attempt only Nat operations are tried: the rest would use up its
+    steps."""
     if k.wasted_steps[kind] >= WASTED_STEPS or (k.attempting and kind != A_NAT_OP):
         return False
     var nested = k.attempting
+    if not nested:
+        k.counted_size = k.exprs.size()
     k.attempting = True
     var limit = k.step_limit
     var eager = k.eager_reduce
@@ -1448,7 +1458,7 @@ def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
         var v = k.nat_val(t)
         if v.is_zero():
             return NONE
-        return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+        return nat_lit_pred(k, v)
     if k.exprs.k(t) == E_APP and k.exprs.ga(t) == k.e_nat_succ:
         return k.exprs.gb(t)
     return NONE

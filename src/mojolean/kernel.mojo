@@ -111,6 +111,7 @@ struct Kernel(Movable):
     var step_limit: Int
     var wasted_steps: Array[Int, 3]
     var attempting: Bool
+    var counted_size: Int  # of `exprs`, at the last step of an attempt
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -202,6 +203,7 @@ struct Kernel(Movable):
         self.step_limit = NO_LIMIT
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
+        self.counted_size = 0
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -299,6 +301,9 @@ struct Kernel(Movable):
     @always_inline
     def tick(mut self) raises:
         self.steps += 1
+        if self.attempting:  # a step may instantiate a large body: 16 new terms are one more
+            self.steps += (self.exprs.size() - self.counted_size) // 16
+            self.counted_size = self.exprs.size()
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 
@@ -405,6 +410,7 @@ struct Kernel(Movable):
         self.stable_limit = 0
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
+        self.counted_size = 0
         self.whnf_core_c.clear()
         self.whnf_c.clear()
         self.unfold_c.clear()
