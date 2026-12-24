@@ -37,6 +37,15 @@ python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson
 python3 tests/extra/gen.py --check-official LEANCHECKER
 ```
 
+[`diff_official.py`](../tests/diff_official.py) compares verdicts with `leanchecker` on
+random declarations of an export and on mutants of them. Each one is checked in a file of
+its own, so a disagreement comes with a small reproduction. `leanchecker` must be of the
+Lean version of the export.
+
+```sh
+python3 tests/diff_official.py ~/mojo-lean-data/init.ndjson --official LEANCHECKER --keep /tmp/diff
+```
+
 ## Work counters
 
 The work counters are compiled in only with `-D STATS`, so the default build pays nothing
