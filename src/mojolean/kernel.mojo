@@ -120,6 +120,7 @@ struct Kernel(Movable):
     var unfold_c: U32Scratch
     var eqv: U32Scratch
     var failure: U64Scratch
+    var unit_like_c: U32Scratch
     var lp_map: GenMap
     # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
@@ -206,6 +207,7 @@ struct Kernel(Movable):
         self.unfold_c = U32Scratch()
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
+        self.unit_like_c = U32Scratch()
         self.lp_map = GenMap()
         self.n_whnf = 0
         self.n_whnf_core = 0
@@ -386,6 +388,7 @@ struct Kernel(Movable):
         self.unfold_c = U32Scratch()
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
+        self.unit_like_c = U32Scratch()
         self.lp_map = GenMap()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
@@ -400,6 +403,7 @@ struct Kernel(Movable):
         self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
+        self.unit_like_c.clear()
 
     # ------------------------------------------------------------------
     # term construction helpers

@@ -88,6 +88,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Skip the per-call `instantiate` memo for bound-variable leaves that need no lift (≈4% on `init`, ≈2% on `std`). A cache of `instantiate` results across calls was measured and dropped: repeated (body, argument) pairs are about 5% of the instantiation work on `init`, mostly small terms.
 - [ ] Measure the remaining Pestka and Gruszka rules on the Arena `perf/` tests, including proof arguments and the order of native Nat reductions.
 - [x] Take the branch of a `casesOn` directly, without building its recursor (≈15% on `init`).
+- [x] Remember which types are unit-like within a declaration (nested structures took exponential time).
 - [x] Check dependent applications in groups and borrow argument spans during substitution.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
