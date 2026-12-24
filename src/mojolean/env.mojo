@@ -37,6 +37,12 @@ struct ConstInfo(Copyable, Movable):
     var hint_kind: UInt8
     var hint_height: UInt32
     var unfold_first: Bool
+    # `casesOn` definitions (`find_cases_on`): the recursor, or -1, the number of parameters, and
+    # which of them are the major premise and the minor premises
+    var cases_rec: Int
+    var cases_arity: Int
+    var cases_major: Int
+    var cases_minors: List[Int]
     var safety: UInt8
     # inductive types
     var num_params: Int
@@ -73,6 +79,10 @@ struct ConstInfo(Copyable, Movable):
         self.hint_kind = H_OPAQUE
         self.hint_height = 0
         self.unfold_first = False
+        self.cases_rec = -1
+        self.cases_arity = 0
+        self.cases_major = 0
+        self.cases_minors = List[Int]()
         self.safety = SAFE
         self.num_params = 0
         self.num_indices = 0

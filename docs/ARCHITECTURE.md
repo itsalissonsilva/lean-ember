@@ -76,6 +76,10 @@ the checker unfolds `f` and `g` before attempting to compare the arguments of tw
 calls to `f`. This changes which reduction it tries first. It still checks the type
 of each argument and compares the resulting terms.
 
+A `casesOn` whose major premise is a constructor becomes its branch in one step. The loader
+recognizes such definitions by their value (`find_cases_on`), never by name, and only for
+types outside `Prop`; anything else is unfolded as before.
+
 ### Cache lifetime
 
 A safe declaration can reuse the checked type of a closed expression from an earlier

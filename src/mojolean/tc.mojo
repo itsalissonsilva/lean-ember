@@ -838,8 +838,49 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
     return r
 
 
-def unfold_definition(mut k: Kernel, e: UInt32) -> UInt32:
+def reduce_cases_on(mut k: Kernel, e: UInt32) raises -> UInt32:
+    """The branch a `casesOn` application takes when its major premise is a constructor or a Nat
+    literal, else NONE. The same term as unfolding `casesOn` and reducing its recursor, without
+    building the recursor's minor premises and induction hypotheses."""
+    var i = delta_index(k, e)
+    if i < 0 or k.env.consts[i].cases_rec < 0:
+        return NONE
+    var arity = k.env.consts[i].cases_arity
+    var n = k.exprs.app_nargs(e)
+    if n < arity:
+        return NONE
+    var args = k.exprs.app_args(e)
+    var major = whnf(k, args[k.env.consts[i].cases_major])
+    if k.exprs.k(major) == E_NAT:
+        if not k.nat_validated:
+            return NONE
+        major = nat_lit_to_ctor(k, major)
+    var c = k.exprs.app_fn(major)
+    if k.exprs.k(c) != E_CONST:
+        return NONE
+    ref rec = k.env.consts[k.env.consts[i].cases_rec]
+    for j in range(len(rec.rule_ctor)):
+        if rec.rule_ctor[j] != k.exprs.ga(c):
+            continue
+        var nf = rec.rule_nfields[j]
+        var fields = k.exprs.app_args(major)
+        if len(fields) < nf:
+            return NONE
+        var minor = args[k.env.consts[i].cases_minors[j]]
+        var rest = List[UInt32](capacity=nf + n - arity)
+        for q in range(len(fields) - nf, len(fields)):
+            rest.append(fields[q])
+        for q in range(arity, n):
+            rest.append(args[q])
+        return apply_lambda(k, minor, rest)
+    return NONE
+
+
+def unfold_definition(mut k: Kernel, e: UInt32) raises -> UInt32:
     if k.exprs.k(e) == E_APP:
+        var branch = reduce_cases_on(k, e)
+        if branch != NONE:
+            return branch
         var f0 = k.exprs.app_fn(e)
         var f = unfold_definition_core(k, f0)
         if f == NONE:

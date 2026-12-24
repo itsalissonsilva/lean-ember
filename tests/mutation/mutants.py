@@ -6,6 +6,19 @@ whose `old` text no longer matches fails the selftest, so the list cannot go sta
 """
 
 MUTANTS = [
+    # -- reduction --
+    dict(id="cases-on-any-arguments", file="loader.mojo",
+         why="a definition that passes other arguments than the fields to a branch is taken for casesOn",
+         old="            if k.exprs.k(a) != E_BVAR or Int(k.exprs.ga(a)) != i:\n                return",
+         new="            if False:\n                return"),
+    dict(id="cases-on-fewer-lambdas", file="loader.mojo",
+         why="a branch that leaves out an induction hypothesis, which the recursor still passes, is taken for casesOn",
+         old="        if depth != k.exprs.app_nargs(rhs) or",
+         new="        if depth < nf or depth > k.exprs.app_nargs(rhs) or"),
+    dict(id="cases-on-more-lambdas", file="loader.mojo",
+         why="a branch that takes an argument after the induction hypotheses is taken for casesOn",
+         old="        if depth != k.exprs.app_nargs(rhs) or",
+         new="        if depth < k.exprs.app_nargs(rhs) or"),
     # -- definitional equality --
     dict(id="proof-irrel-any-type", file="tc.mojo",
          why="proof irrelevance applied to terms whose type is not a proposition",
