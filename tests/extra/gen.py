@@ -435,6 +435,23 @@ def rec_only_defeq(bad, prelude, part):
     return x
 
 
+def rec_sort(bad, prelude):
+    """The universe levels in the sorts of an exported recursor are compared. The motive of
+    Bool.rec is `Bool → Sort u`; the bad test has `Bool → Sort 0`."""
+    x = Export()
+
+    def patch(rec):
+        if bad and "inductive" in rec:
+            (r,) = rec["inductive"]["recs"]
+            nodes = {row["ie"]: row for row in x.rows if "ie" in row}
+            t = nodes[r["type"]]["forallE"]
+            motive = nodes[t["type"]]["forallE"]
+            r["type"] = x.pi(t["name"], x.pi(motive["name"], motive["type"], x.sort(0)), t["body"], t["binderInfo"])
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    return x
+
+
 def rec_levels(bad, prelude):
     """The universe levels of an exported recursor are compared up to equivalence, because Lean
     simplifies some of them. With `axiom C.{w} : Type w`, the test declares
@@ -499,6 +516,38 @@ def rec_levels(bad, prelude):
                 pis(head + [box_n], x.app(*var(2, 0), x.app(x.const(rec_1, u, a, b), *var(4, 3, 2, 1, 0))), x.lam)),
                (rec_1, pis(head + [box_n], x.app(*var(3, 0))), mk, 2,
                 pis(head + [c_l, n], x.app(*var(2, 1, 0), x.app(x.const(rec, u, a, b), *var(5, 4, 3, 2, 0))), x.lam))])
+    return x
+
+
+def quot_axioms(bad, prelude):
+    """`Quot.lift f h (Quot.mk r a)` reduces to `f a` only for the quotient declarations, for
+    which the shape of `Eq` is checked. The bad test declares the same four constants as axioms."""
+    x = Export()
+    quot = [("Quot",), ("Quot", "mk"), ("Quot", "lift"), ("Quot", "ind")]
+    if bad:
+        x.import_closure(prelude, [("Eq",)])
+        src = Prelude(prelude)
+        for r in src.closure(quot):
+            if "quot" in r:
+                q = src.remap_decl(r, x)["quot"]
+                x.axiom(q["name"], q["type"], q["levelParams"])
+    else:
+        x.import_closure(prelude, quot)
+    T, t, r, f, h, v, one = *(x.name(n) for n in ("T", "t", "r", "f", "h", "x")), x.lnum(1)
+    eq, refl = x.const(x.name("Eq"), one), x.const(x.name("Eq", "refl"), one)
+    ty = x.const(T)
+    x.axiom(T, x.sort(one))
+    x.axiom(t, ty)
+    x.axiom(r, x.pi(v, ty, x.pi(v, ty, x.sort(0))))
+    x.axiom(f, x.pi(v, ty, ty))
+    x.axiom(h, x.pi(v, ty, x.pi(v, ty, x.pi(v, x.app(x.const(r), x.bvar(1), x.bvar(0)), x.app(
+        eq, ty, x.app(x.const(f), x.bvar(2)), x.app(x.const(f), x.bvar(1)))))))
+    lift = x.app(x.const(x.name("Quot", "lift"), one, one), ty, x.const(r), ty, x.const(f), x.const(h), x.bvar(0))
+    mk = x.app(x.const(x.name("Quot", "mk"), one), ty, x.const(r), x.const(t))
+    f_t = x.app(x.const(f), x.const(t))
+    # leanchecker adds the four constants when it meets `Quot`, so the theorem has to name it
+    proof = x.app(x.lam(v, x.app(x.const(x.name("Quot"), one), ty, x.const(r)), x.app(refl, ty, lift)), mk)
+    x.thm(x.name("bad" if bad else "good"), x.app(eq, ty, f_t, f_t), proof)
     return x
 
 
@@ -974,8 +1023,10 @@ TESTS = {
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
     "rec-levels": rec_levels,
+    "quot-axioms": quot_axioms,
     "rec-rule-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "rule"),
     "rec-rule-proof": rec_rule_proof,
+    "rec-sort": rec_sort,
     "rec-type-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "type"),
     **{name: primitive_test(name) for name in PRIMITIVE_DOCS},
     "bool-shape": bool_shape,
