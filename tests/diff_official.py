@@ -3,19 +3,24 @@
 
     python3 tests/diff_official.py EXPORT --official LEANCHECKER [--checker build/mojolean]
                                    [--count N] [--mutants N] [--kind KIND] [--seed N]
-                                   [--jobs N] [--timeout SECONDS] [--keep DIR] [-v]
+                                   [--jobs N] [--timeout SECONDS] [--full] [--keep DIR] [-v]
 
-Takes N random declarations of an export. Each one is written to an export of its own, with the
-declarations it depends on (theorems and opaque definitions as axioms), and so are some mutants:
-copies with one small random change in its terms, such as another literal, variable, universe
-level or argument, or a redex that reduces to the same term. Both checkers run on every file, and must agree.
+Takes N random safe declarations of an export. Each one is written to an export of its own, with
+the declarations it depends on (theorems and opaque definitions as axioms, unless --full), and so
+are some mutants: copies with one small random change in its terms, such as another Nat literal,
+variable, universe level or argument, or a redex that reduces to the same term. Both checkers run
+on every file, and must agree.
 
-Some disagreements are by design: we check the primitives of primitives.mojo and compare universe
-levels completely, and the official kernel does not.
+The exit status is 1 if there is a disagreement, if either checker times out or fails to run, or
+if one of them does not accept an unchanged declaration; --keep saves those files. A decline of
+ours or a "deep recursion" of the official checker on a mutant is only counted. LEANCHECKER must
+be of the Lean version of the export.
 
-An official verdict of "deep recursion" and a decline of ours are counted, but are no
-disagreement. The exit status is 1 if there is any disagreement or timeout of ours, and --keep
-saves those files. LEANCHECKER must be of the Lean version of the export.
+These need no fix:
+- We check the primitives of primitives.mojo and compare universe levels completely; the official
+  kernel does not.
+- leanchecker may not find String.ofList when only a string literal needs it.
+- A declaration that has to unfold a theorem is only accepted with --full.
 """
 import argparse
 import collections
@@ -73,7 +78,8 @@ class Levels:
 class Source(Prelude):
     """An export of any size: keeps the offsets of its records and parses only declarations."""
 
-    def __init__(self, path):
+    def __init__(self, path, full=False):
+        self.full = full
         self.file = open(path, "rb")
         data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
         tables = {b"in": Rows(data), b"il": Rows(data), b"ie": Rows(data)}
@@ -98,9 +104,19 @@ class Source(Prelude):
         self.quot = {self.names[r["quot"]["name"]] for r in self.decls if "quot" in r}
         self.root = None
 
+    def as_axiom(self, r):
+        return not self.full and r is not self.root and ("thm" in r or "opaque" in r)
+
     def _decl_exprs(self, r):
         exprs = super()._decl_exprs(r)
-        return exprs[:1] if r is not self.root and ("thm" in r or "opaque" in r) else exprs
+        return exprs[:1] if self.as_axiom(r) else exprs
+
+    @staticmethod
+    def is_safe(r):
+        if "inductive" in r:
+            return not any(t["isUnsafe"] for t in r["inductive"]["types"])
+        (body,) = r.values()
+        return body.get("safety", "safe") == "safe" and not body.get("isUnsafe", False)
 
     def _consts(self, e, seen, out):
         super()._consts(e, seen, out)
@@ -118,7 +134,7 @@ class Source(Prelude):
             i = next(i for i, r in enumerate(rows) if r is root)
             rows = rows[:i] + [r for r in rows[i:] if "quot" in r] + [root]
         for r in rows:
-            if r is not root and ("thm" in r or "opaque" in r):
+            if self.as_axiom(r):
                 (body,) = r.values()
                 r = {"axiom": {"isUnsafe": False, **{k: body[k] for k in ("levelParams", "name", "type")}}}
             x.rows.append(self.remap_decl(r, x))
@@ -261,15 +277,22 @@ class Mutator:
         return text
 
 
-def verdict(command, path, timeout):
+def verdict(command, path, timeout, rejection):
+    """The verdict of a checker, and the last line it printed if it is none. An exit status of 1 is
+    a rejection only if the output has the text `rejection`."""
     try:
         p = subprocess.run(["bash", "-c", 'ulimit -s unlimited 2>/dev/null; exec "$0" "$@"', *command, str(path)],
                            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
-        return "timeout"
-    if "deep recursion" in p.stdout + p.stderr:
-        return "deep recursion"
-    return {0: "accept", 1: "reject", 2: "decline"}.get(p.returncode, f"error {p.returncode}")
+        return "timeout", ""
+    out = p.stdout + p.stderr
+    if "deep recursion" in out:
+        return "deep recursion", ""
+    if p.returncode == 1 and rejection not in out:
+        return "error 1", (out.strip().splitlines() or [""])[-1]
+    if p.returncode in (0, 1, 2):
+        return ("accept", "reject", "decline")[p.returncode], ""
+    return f"error {p.returncode}", (out.strip().splitlines() or [""])[-1]
 
 
 def main():
@@ -283,13 +306,14 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--timeout", type=float, default=20.0)
+    ap.add_argument("--full", action="store_true", help="keep the proofs of the theorems it depends on")
     ap.add_argument("--keep", type=Path, help="directory for the files with a disagreement")
     ap.add_argument("-v", action="store_true", help="print every verdict")
     args = ap.parse_args()
 
-    src = Source(args.export)
+    src = Source(args.export, args.full)
     rng = random.Random(args.seed)
-    decls = [r for r in src.decls if args.kind is None or args.kind in r]
+    decls = [r for r in src.decls if src.is_safe(r) and (args.kind is None or args.kind in r)]
     roots = rng.sample(decls, min(args.count, len(decls)))
     counts = collections.Counter()
     failures = 0
@@ -298,8 +322,8 @@ def main():
         with tempfile.NamedTemporaryFile("w", suffix=".ndjson", encoding="utf-8") as f:
             f.write(text)
             f.flush()
-            ours = verdict([args.checker], f.name, args.timeout)
-            official = verdict([args.official, "--from-export"], f.name, args.timeout)
+            ours = verdict([args.checker], f.name, args.timeout, "REJECT")
+            official = verdict([args.official, "--from-export"], f.name, args.timeout, "rejects the solution")
         return name, text, ours, official
 
     def texts():
@@ -318,17 +342,23 @@ def main():
 
     def report(future):
         nonlocal failures
-        (file, name), text, ours, official = future.result()
-        kind = "original" if file.endswith("original") else "mutant"
-        counts[kind, ours, official] += 1
-        bad = ours not in (official, "decline") and official in ("accept", "reject")
+        (file, name), text, (ours, our_error), (official, official_error) = future.result()
+        original = file.endswith("original")
+        counts["original" if original else "mutant", ours, official] += 1
+        if original:
+            bad = (ours, official) != ("accept", "accept")
+        else:
+            bad = (ours not in (official, "decline") and official != "deep recursion"
+                   or official not in ("accept", "reject", "deep recursion") or ours == "timeout")
         if bad:
             failures += 1
             if args.keep:
                 args.keep.mkdir(parents=True, exist_ok=True)
                 (args.keep / f"{file}.ndjson").write_text(text, encoding="utf-8")
         if bad or args.v:
-            print(f"{'DISAGREE ' if bad else ''}{file} {name}: ours {ours}, official {official}", flush=True)
+            print(f"{'FAIL ' if bad else ''}{file} {name}: ours {ours}, official {official}", flush=True)
+            for error in filter(None, (our_error, official_error)):
+                print(f"  {error}", flush=True)
 
     with cf.ThreadPoolExecutor(args.jobs) as pool:
         running = set()
@@ -344,7 +374,7 @@ def main():
     print(f"{'':9} {'ours':15} {'official':15} files")
     for (kind, ours, official), n in sorted(counts.items()):
         print(f"{kind:9} {ours:15} {official:15} {n}")
-    print(f"{failures} disagreements")
+    print(f"{failures} failures")
     return failures > 0
 
 
@@ -352,7 +382,14 @@ if __name__ == "__main__":
     sys.setrecursionlimit(1_000_000)
     threading.stack_size(512 << 20)  # gen.py remaps terms recursively
     status = []
-    thread = threading.Thread(target=lambda: status.append(main()))
+
+    def run():
+        try:
+            status.append(main())
+        except SystemExit as e:  # a thread ignores it
+            status.append(e.code)
+
+    thread = threading.Thread(target=run)
     thread.start()
     thread.join()
     sys.exit(status[0] if status else 1)
