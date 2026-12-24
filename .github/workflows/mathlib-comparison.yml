@@ -1,0 +1,141 @@
+name: Mathlib comparison
+
+on:
+  push:
+    branches: [codex/mathlib-rc1-comparison]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      SUBMITTED: 0ce55d1da06bcd80a9829d65dae60fc16f3d6359
+      CANDIDATE: 35803f14cbac985241052bbd3c84c7db6dd4423b
+      LOJOK: cfdaf2e2327898d40d2c09a6d3b9820bba9cd5d8
+      MATHLIB: 59eeb892afd065d2c2235b764388c2ea2f47e00b
+      EXPORT_HASH: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
+      LIMIT: 4120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
+          lscpu | tee "$RUNNER_TEMP/report/cpu.txt"
+          free -h
+          df -h / /mnt
+          # Only preinstalled SDKs on this disposable GitHub-hosted VM.
+          if (( $(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}') < 55*1024*1024 )); then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libgmp-dev python3-venv time zstd
+          if ! command -v perf >/dev/null; then
+            sudo apt-get install -y -qq --no-install-recommends linux-tools-generic || true
+          fi
+          df -h /
+          git diff --exit-code "$CANDIDATE" HEAD -- src
+          for spec in "submitted:$SUBMITTED" "candidate:$CANDIDATE"; do
+            dir="$RUNNER_TEMP/${spec%:*}"
+            mkdir -p "$dir"
+            git archive "${spec#*:}" src | tar -x -C "$dir"
+          done
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-unknown-linux-gnu.tar.gz -o elan.tar.gz
+          tar -xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build both Lean Ember revisions with Mojo 1.3.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 -m venv ember-env
+          ember-env/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
+          ember-env/bin/mojo --version | tee report/ember-compiler.txt
+          for rev in submitted candidate; do
+            (
+              cd "$rev"
+              mkdir -p build
+              PATH=/usr/bin:$PATH ../ember-env/bin/mojo build -I src src/main.mojo -o build/mojolean
+              status=0
+              ./build/mojolean >/dev/null || status=$?
+              test "$status" -eq 3
+            )
+          done
+      - name: Export and verify all of Mathlib
+        id: export
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 --branch v4.38.0-rc1 https://github.com/leanprover-community/mathlib4.git mathlib
+          cd mathlib
+          test "$(git rev-parse HEAD)" = "$MATHLIB"
+          cat lean-toolchain
+          export MATHLIB_CACHE_DIR="$RUNNER_TEMP/mathlib-cache"
+          lake --version
+          lake exe cache get > "$RUNNER_TEMP/cache.log" 2>&1 || { tail -c 2500 "$RUNNER_TEMP/cache.log"; exit 1; }
+          tail -c 500 "$RUNNER_TEMP/cache.log"
+          rm -rf -- "$RUNNER_TEMP/mathlib-cache"
+          lake build Mathlib > "$RUNNER_TEMP/lake.log" 2>&1 || { tail -c 2500 "$RUNNER_TEMP/lake.log"; exit 1; }
+          tail -c 500 "$RUNNER_TEMP/lake.log"
+          df -h /
+          lake env "$(elan which leanexport)" Mathlib > "$RUNNER_TEMP/mathlib.ndjson"
+          cd "$RUNNER_TEMP"
+          test "$(stat -c %s mathlib.ndjson)" = 6744548877
+          echo "$EXPORT_HASH  mathlib.ndjson" | sha256sum -c -
+          wc -cl mathlib.ndjson | tee report/export.txt
+          echo "$MATHLIB $EXPORT_HASH" >> report/export.txt
+          rm -rf -- "$RUNNER_TEMP/mathlib"
+          df -h /
+      - uses: cachix/install-nix-action@v31
+        continue-on-error: true
+      - name: Build the Arena revision of Lojok
+        id: lojok_build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init -q lojok
+          cd lojok
+          git fetch --depth 1 https://github.com/pmatos/lojok.git "$LOJOK"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$LOJOK"
+          bash scripts/arena-build.sh 2>&1 | tee "$RUNNER_TEMP/report/lojok-build.log"
+          .venv/bin/mojo --version | tee "$RUNNER_TEMP/report/lojok-compiler.txt"
+          mode=plain
+          if test -f pgo/lojok.profdata && ! grep -q 'keeping the plain build' "$RUNNER_TEMP/report/lojok-build.log"; then
+            mode=PGO
+          fi
+          echo "::notice title=Lojok build::$mode"
+          echo "$mode" > "$RUNNER_TEMP/report/lojok-mode.txt"
+      - name: Measure Lojok
+        if: steps.lojok_build.outcome == 'success'
+        continue-on-error: true
+        run: python3 -u .github/mathlib_comparison.py lojok
+      - name: Measure the release candidate
+        if: "!cancelled() && steps.export.outcome == 'success'"
+        continue-on-error: true
+        run: python3 -u .github/mathlib_comparison.py candidate
+      - name: Measure the current Arena submission
+        if: "!cancelled() && steps.export.outcome == 'success'"
+        continue-on-error: true
+        run: python3 -u .github/mathlib_comparison.py submitted
+      - name: Compare verdicts and resource use
+        if: "!cancelled() && steps.export.outcome == 'success'"
+        run: python3 -u .github/mathlib_comparison.py report
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mathlib-comparison
+          path: ${{ runner.temp }}/report
+          retention-days: 30
