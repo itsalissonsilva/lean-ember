@@ -66,7 +66,7 @@ MUTANTS = [
          new="            if True:\n                k.settled(D_CONST)"),
     dict(id="defeq-sort-ignore-levels", file="tc.mojo",
          why="every two sorts are equal",
-         old="        return _lb(k.levels.is_equiv(k.exprs.ga(t), k.exprs.ga(s)))",
+         old="        return _lb(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))",
          new="        return LTRUE"),
     dict(id="defeq-literals-ignore-value", file="tc.mojo",
          why="every two Nat (or String) literals are equal",
