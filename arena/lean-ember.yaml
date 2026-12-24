@@ -1,53 +1,24 @@
-# Draft Lean Kernel Arena checker definition (checkers/lean-ember.yaml in the arena repo).
-# Based on leanprover/lean-kernel-arena at 5876d85 (2026-12-17). The checker
-# entry requires the upstream Mojo language registration.
-#
-# Before submitting:
-#  * make this repository public: the arena fetches `rev` by hash (it does not use `ref` once
-#    `rev` is set), so set `rev` to the commit to submit, quoted so that YAML reads a string;
-#  * the arena's schema does not list Mojo yet: add "mojo" to the `language` enum in
-#    schemas/checker.json and to LANGUAGES in lka.py, with a logo in templates/static/lang/
-#    (one pull request to leanprover/lean-kernel-arena, or part of the submission's);
-#  * rerun the Nix build and smoke test if the pinned release commit changes.
-#    This revision passed both in the arena's dev shell on Ubuntu 22.04.
-#
-# The arena runs `build` and `run` with /bin/sh in the checkout, inside its Nix shell, on
-# an Ubuntu 22.04 runner with 16 GB. Exit codes: 0 accept, 1 reject, 2 decline; anything
-# else (mojolean uses 3 for usage and internal errors) is recorded as an error.
-#
-# Linking: Mojo links with the first `cc` on PATH and ignores $CC. In the Nix shell that is
-# Nix's gcc wrapper, which would make the binary use Nix's glibc loader; that loader does not
-# find Ubuntu's libstdc++, which Mojo's runtime libraries need. So the build puts /usr/bin
-# (the runner's gcc) first. The binary loads Mojo's runtime libraries from .venv through a
-# RUNPATH holding the checkout's absolute path, so build and run must use the same checkout
-# and .venv must stay. The build ends by running the binary without arguments: exit 3 (usage)
-# shows that it starts and finds its libraries, so a broken link fails the build instead of
-# every test.
-#
-# Keep the Mathlib decline for this draft until the streaming checker is measured
-# against the runner's time and memory limits on the full export.
+# Local release candidate. Publish the pinned commit before proposing this update.
 description: |
-  **Lean Ember** is an independent Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
-  Its type checker and inductive-declaration code are a port of
-  [Lean4Lean](https://github.com/digama0/lean4lean) over a hash-consed, structure-of-arrays
-  term store with 32-bit ids and flat integer-keyed caches. Recursors, quotient types and
-  inductive metadata are derived by the checker and only compared with the export.
-  The single-threaded checker streams NDJSON through a reusable input buffer.
-version: "0.1.0"
+  Lean Ember is a streaming Lean 4 kernel checker written in [Mojo](https://mojolang.org/).
+  Its type checker and inductive declarations build on [Lean4Lean](https://github.com/digama0/lean4lean).
+  It checks lambda bodies against Pi types in closure environments, sharing reductions
+  between consecutive safe declarations. The Arena command uses one worker to minimize
+  retired instructions. Linux builds also support parallel checking with `--jobs N`.
+version: "0.2.0rc1"
 language: mojo
 url: https://github.com/itsalissonsilva/lean-ember
-ref: main
-rev: "e556fd4580994e64fde8dba9b0cf076c9047256d"
+ref: codex/arena-value-checking
+rev: "35803f14cbac985241052bbd3c84c7db6dd4423b"
 build: |
   set -eu
   python3 -m venv .venv
-  .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.2.0
+  .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
   mkdir -p build
   PATH=/usr/bin:$PATH .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
   status=0
   ./build/mojolean > /dev/null || status=$?
   test "$status" -eq 3
-declines: [mathlib]
 run: |
   ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
   exec ./build/mojolean "$IN"

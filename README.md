@@ -34,6 +34,11 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
+On the first million lines of the Lean 4.38.0-rc1 Mathlib export, 0.2.0rc1
+used [25.3% fewer instructions](docs/RESULTS.md#lean-ember-020rc1) than the
+build in [Arena PR #580](https://github.com/leanprover/lean-kernel-arena/pull/580).
+The full Mathlib result for this candidate is still open.
+
 On the Lean 4.38.0-rc1 Arena exports, the checker used [25.9% fewer instructions
 on Init and 25.0% fewer on Std](docs/RESULTS.md#lean-4380-rc1-cpu-optimizations)
 than v0.1.0. Both builds accepted every declaration in both exports.

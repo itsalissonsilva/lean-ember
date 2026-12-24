@@ -1,5 +1,108 @@
 # Results
 
+## Lean Ember 0.2.0rc1
+
+The release candidate `fda8b7b` checks open applications in closure
+environments and reuses reductions across up to 16 consecutive safe declarations.
+The comparison build was `0ce55d1`, the revision in
+[Arena PR #580](https://github.com/leanprover/lean-kernel-arena/pull/580).
+
+Both checkers accepted each input below. The Mathlib sample contains the first
+1,000,000 lines of the Lean 4.38.0-rc1 Arena export. Init and Std are complete
+Lean 4.36.0 exports. The sample measures the start of the stream and cannot
+predict a Mathlib score or leaderboard position.
+
+| Input | Jobs | Declarations | Baseline instructions | Candidate instructions | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mathlib sample | 1 | 10,514 | 15,309,604,408 | 11,433,036,847 | 25.3% |
+| Mathlib sample | 4 | 10,514 | 15,555,875,849 | 11,756,034,069 | 24.4% |
+| Init | 1 | 58,547 | 103,442,076,606 | 83,681,133,578 | 19.1% |
+| Std | 1 | 101,146 | 177,660,359,527 | 142,844,530,807 | 19.6% |
+
+The measurements used Mojo 1.3.0 (`421b1046`) on an Intel Core i7-8650U
+under WSL 2. The hardware counter measured user-space instructions, including
+worker processes. Its running time matched its enabled time on each input.
+The [Arena](https://arena.lean-lang.org/) breaks ties on wrong acceptances
+and wrong rejections using the Mathlib instruction count. The local Arena
+configuration keeps one worker because four workers used 2.8% more
+instructions on the same sample.
+
+For Mathlib, the table gives the median of three runs per build and worker
+count. Each pair ran sequentially on the same in-memory sample, varying
+which build went first. One-worker counts varied by less than 0.01% within
+each build. The spread in elapsed time was much larger. Four workers reduced
+the candidate's median time from 11.44 s to 8.00 s, although the baseline
+finished the four-worker run in 6.78 s.
+
+| Mathlib sample | Baseline elapsed (s) | Candidate elapsed (s) |
+| --- | --- | --- |
+| 1 job | 19.61, 10.70, 14.40 | 11.44, 9.33, 15.90 |
+| 4 jobs | 6.78, 5.64, 8.80 | 8.00, 4.97, 10.55 |
+
+Other tests were running during the sample measurements. The full Init and
+Std measurements also overlapped with builds and memory pressure, and each
+ran once per revision. The following times and peak resident sizes recorded
+by GNU time describe those runs. They do not establish a speedup in elapsed
+time.
+
+| Input | Baseline wall | Candidate wall | Baseline peak RSS | Candidate peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Init | 87.20 s | 190.19 s | 386,036 KiB | 398,364 KiB |
+| Std | 225.17 s | 454.17 s | 732,524 KiB | 744,832 KiB |
+
+The full Mathlib run stopped before a verdict because Windows reached 99%
+of its memory commit limit. No full Mathlib instruction count is available
+for this revision.
+
+### Regression tests
+
+The candidate and `0ce55d1` gave the same verdict on all 483 tests in the
+local Arena archive. Its content digest from `tests/check_ratchet.py` was
+`a328df429779b1c51bde89d8f4f3dc2ca11b52f375047df6e6551b76cb2964ac`.
+Each gave 482 correct answers and declined `nat-pow-huge`, whose exponent
+exceeds the checker's 32-bit limit. The diagnostic comparison flagged two
+changes in generated local names, `x84` to `x77` in `binder-local-reuse-value`
+and `x14` to `x4` in `open-term-cache-context`. The declarations, lines and
+reasons for rejection matched.
+
+The optimized and bounds-checked builds passed all 238 cases pinned in
+`tests/arena-baseline.json` with identical verdicts and diagnostics. Each build
+also passed 78 extra exports and 39 streaming tests with one and four jobs.
+Two new mutation tests caught an unchecked argument and a checked type reused
+after a change of universe parameters.
+
+The [local Arena draft](../arena/lean-ember.yaml) pins `35803f1`, which adds a
+pair of tests to `fda8b7b` without changing the checker. Both tests pass the
+same lambda to a function nine times. In the invalid case the ninth argument
+requires a different type. The candidate agreed with Lean 4.36.0's official
+checker on both cases and on variants with 2, 8 and 32 arguments.
+
+### Reproduction
+
+Build each revision with `scripts/build.sh` and use the same export for both.
+On Linux with hardware counters enabled, the following commands measure the
+sample and the full file. Run the sample three times per build. Set `MATHLIB`
+to the path of the
+[4.38.0-rc1 export](DEVELOPMENT.md#reproduce-the-benchmarks).
+
+```sh
+ulimit -s unlimited
+head -n 1000000 "$MATHLIB" > build/mathlib-prefix.ndjson
+sha256sum "$MATHLIB" build/mathlib-prefix.ndjson
+for j in 1 4
+do
+  /usr/bin/time -v perf stat -e instructions:u build/mojolean --jobs "$j" build/mathlib-prefix.ndjson
+done
+/usr/bin/time -v timeout 4120 perf stat -e instructions:u build/mojolean "$MATHLIB"
+```
+
+| Export | SHA-256 |
+| --- | --- |
+| Mathlib | `69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290` |
+| Mathlib sample | `9b0c707c7f50cb3f4dec0f62a18ec77aa1db7851114243b55e2e27b08855bebe` |
+| Init | `93b61a432ed4241b1d2184de65354e0b98333bf4403a8d63922da18e10b430ba` |
+| Std | `15b659c12c14eb5c104b169ff288dcbd35baaff51412f43c9a078f79e9cf2f7d` |
+
 ## Lean 4.38.0-rc1 full Mathlib on `d22832c`
 
 Lean Ember accepted all **820,355 declarations** in the Arena Mathlib export.
