@@ -1175,16 +1175,15 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
-def _level_comparison_cost(k: Kernel, x: UInt32, y: UInt32) -> Int:
-    """The levels that `LevelStore.leq` visits, in steps of 16. It walks both levels as trees, the
-    right side of an `imax` twice, for two cases per parameter there."""
+def _levels_equiv_in_attempt(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    """`LevelStore.is_equiv`, counting 16 visited levels as a step. It walks both levels as trees:
+    once to normalize them, and in `leq` for two cases per parameter on the right of an `imax`,
+    which it visits twice."""
     var todo: List[UInt32] = [x, y]
     var visits = 0
-    while len(todo) > 0:
+    while len(todo) > 0 and visits <= 16 * ATTEMPT_STEPS:
         var l = todo.pop()
         visits += 1
-        if visits > 16 * ATTEMPT_STEPS:
-            return visits
         var kind = k.levels.kind[Int(l)]
         if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
             todo.append(k.levels.ga(l))
@@ -1192,15 +1191,21 @@ def _level_comparison_cost(k: Kernel, x: UInt32, y: UInt32) -> Int:
             todo.append(k.levels.gb(l))
         if kind == L_IMAX:
             todo.append(k.levels.gb(l))
+    if len(todo) > 0:
+        k.charge(ATTEMPT_STEPS + 1)
+    k.charge(visits // 16)
+    if k.levels.normalize(x) == k.levels.normalize(y):
+        return True
     var split = List[UInt32]()
     k.levels._collect_imax_params(x, False, split)
     k.levels._collect_imax_params(y, False, split)
-    return (visits << min(len(split), 16)) // 16
+    k.charge((visits << min(len(split), 16)) // 16)
+    return k.levels.is_equiv(x, y)
 
 
 def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
-    if k.attempting and x != y and k.levels.normalize(x) != k.levels.normalize(y):
-        k.charge(_level_comparison_cost(k, x, y))
+    if k.attempting and x != y:
+        return _levels_equiv_in_attempt(k, x, y)
     return k.levels.is_equiv(x, y)
 
 
