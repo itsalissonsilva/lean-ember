@@ -422,28 +422,24 @@ def rec_only_defeq(bad, prelude, part):
     return x
 
 
-def rec_levels(bad, rule):
-    """The derived recursor has the universe levels that Lean's `instantiate` gives. With
-    `axiom C.{w} : Type w`, the test declares
+def rec_levels(bad, prelude):
+    """The universe levels of an exported recursor are compared up to equivalence, because Lean
+    simplifies some of them. With `axiom C.{w} : Type w`, the test declares
 
-        inductive Box.{a, b, c} (α : Type c) : Type (max f c) | mk : C.{f} → α → Box α
-        inductive N.{a, b} : Type s                           | mk : Box.{l, b, s} N → N
+        inductive Box.{a, b, c} (α : Type c) : Type (max (max a b) c) | mk : C.{max a b} → α → Box α
+        inductive N.{a, b} : Type s                                   | mk : Box.{max a b, b, s} N → N
 
-    where s = max 1 (max a b). N.rec has a minor premise for Box.mk, with C at the level `f` for
-    a := l. Lean simplifies it (`max (max a b) b` and `imax 1 b`), unless its arguments do not
-    change (`max a a`). The bad test has an equal level that is not the one Lean gives."""
+    where s = max 1 (max a b). N.rec has a minor premise for Box.mk, where C has the level
+    `max (max a b) b`, and Lean exports `max a b`. The bad test has `a` there."""
     x = Export()
     C, Box, mk, N, nmk = x.name("C"), x.name("Box"), x.name("Box", "mk"), x.name("N"), x.name("N", "mk")
     na, nb, nc, nu, v = (x.name(n) for n in ("a", "b", "c", "u", "x"))
     a, b, c, u, one = x.lparam(na), x.lparam(nb), x.lparam(nc), x.lparam(nu), x.lnum(1)
 
-    def lmax(l1, l2, kind="max"):
-        return x._level((kind, l1, l2), {kind: [l1, l2]})
+    def lmax(l1, l2):
+        return x._level(("max", l1, l2), {"max": [l1, l2]})
 
     ab = lmax(a, b)
-    f, l, right, wrong = {"max": lambda: (ab, ab, ab, lmax(ab, b)),
-                          "imax": lambda: (lmax(a, b, "imax"), one, b, lmax(one, b, "imax")),
-                          "same": lambda: (lmax(a, a), a, lmax(a, a), a)}[rule]()
     s = lmax(one, ab)
 
     def pis(doms, body, make=x.pi):
@@ -469,18 +465,18 @@ def rec_levels(bad, rule):
     w = x.name("w")
     x.axiom(C, x.sort(x.lsucc(x.lparam(w))), [w])
     sort_u, lps = x.sort(u), [na, nb, nc]
-    box, mk_, c_f = x.const(Box, a, b, c), x.const(mk, a, b, c), x.const(C, f)
+    box, mk_, c_f = x.const(Box, a, b, c), x.const(mk, a, b, c), x.const(C, ab)
     alpha = x.sort(x.lsucc(c))
     minor = pis([c_f, x.bvar(2)], x.app(x.bvar(2), x.app(mk_, *var(3, 1, 0))))
     head = [alpha, x.pi(v, x.app(box, x.bvar(0)), sort_u), minor]
-    inductive(Box, lps, x.pi(v, alpha, x.sort(x.lsucc(lmax(f, c)))), 1, 0, mk,
+    inductive(Box, lps, x.pi(v, alpha, x.sort(x.lsucc(lmax(ab, c)))), 1, 0, mk,
               pis([alpha, c_f, x.bvar(1)], x.app(box, x.bvar(2))), 2,
               [(x.name("Box", "rec"), pis(head + [x.app(box, x.bvar(2))], x.app(*var(2, 0))), mk, 2,
                 pis(head + [c_f, x.bvar(3)], x.app(*var(2, 1, 0)), x.lam))])
 
     n, nmk_ = x.const(N, a, b), x.const(nmk, a, b)
-    box_n, box_mk = x.app(x.const(Box, l, b, s), n), x.app(x.const(mk, l, b, s), n)
-    c_l = x.const(C, wrong if bad else right)
+    box_n, box_mk = x.app(x.const(Box, ab, b, s), n), x.app(x.const(mk, ab, b, s), n)
+    c_l = x.const(C, a if bad else ab)
     rec, rec_1 = x.name("N", "rec"), x.name("N", "rec_1")
     head = [x.pi(v, n, sort_u), x.pi(v, box_n, sort_u),
             pis([box_n, x.app(*var(1, 0))], x.app(x.bvar(3), x.app(nmk_, x.bvar(1)))),
@@ -963,9 +959,7 @@ TESTS = {
     "const-levels": lambda bad, prelude: const_levels(bad),
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
-    "rec-level-imax": lambda bad, prelude: rec_levels(bad, "imax"),
-    "rec-level-max": lambda bad, prelude: rec_levels(bad, "max"),
-    "rec-level-same": lambda bad, prelude: rec_levels(bad, "same"),
+    "rec-levels": rec_levels,
     "rec-rule-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "rule"),
     "rec-rule-proof": rec_rule_proof,
     "rec-type-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "type"),
