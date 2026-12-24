@@ -9,7 +9,7 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR
+from mojolean.store import NONE, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -55,6 +55,7 @@ comptime T_OPAQUE: UInt8 = 4
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
 # `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
 comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+comptime MATCH_SIZE_LIMIT: Int = 4096
 
 # Queued declarations are checked once this many are waiting, while their expressions are
 # still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
@@ -809,6 +810,41 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
     return i >= 0 and k.env.consts[i].unfold_first
 
 
+def match_size(k: Kernel, value: UInt32) -> Int:
+    """The size of a definition that is a match, else 0. The body of a match applies the recursor
+    of a non-recursive type, or an earlier match, as `cond` and `dite` do. The size counts the
+    terms that unfolding instantiates, up to a limit."""
+    var body = value
+    while k.exprs.k(body) == E_LAM:
+        body = k.exprs.gb(body)
+    var f = k.exprs.app_fn(body)
+    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == E_CONST else -1
+    if i < 0:
+        return 0
+    if k.env.consts[i].kind == C_REC:
+        var ind = k.env.find(k.env.consts[i].induct)
+        if ind < 0 or k.env.consts[ind].is_rec:
+            return 0
+    elif k.env.consts[i].match_size == 0:
+        return 0
+    var todo: List[UInt32] = [body]
+    var size = 1
+    while len(todo) > 0 and size < MATCH_SIZE_LIMIT:
+        var e = todo.pop()
+        if not k.exprs.has_loose(e):
+            continue
+        size += 1
+        var kind = k.exprs.k(e)
+        if kind == E_BVAR:
+            continue
+        if kind != E_PROJ:
+            todo.append(k.exprs.ga(e))
+            todo.append(k.exprs.gb(e))
+        if kind == E_LET or kind == E_PROJ:
+            todo.append(k.exprs.gc(e))
+    return size
+
+
 def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     """Recognize `casesOn` by its value, not its name: a recursor applied to parameters of the
     definition, where each minor premise takes exactly the constructor's fields and the induction
@@ -1236,6 +1272,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var idx = k.env.size()
         if safety == SAFE:
             ci.unfold_first = discards_argument(k, value)
+            ci.match_size = match_size(k, value)
             find_cases_on(k, value, ci)
             _defer(k, ld, ci^, T_DEF, string_prim)
             # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its

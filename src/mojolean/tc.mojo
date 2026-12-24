@@ -82,9 +82,12 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
-# steps of one attempt in `agree_before_evaluating`, and of failed ones in a declaration
+# steps of one `attempt`, and of the failed ones of a kind in a declaration
 comptime ATTEMPT_STEPS: Int = 256
 comptime WASTED_STEPS: Int = 4096
+# kinds of `attempt`, each with its own count of failed steps
+comptime A_NAT_OP: Int = 0
+comptime A_BRANCH: Int = 1
 
 
 def reject(msg: String) raises:
@@ -1286,6 +1289,91 @@ def has_argument(k: Kernel, var app: UInt32, target: UInt32) -> Bool:
     return False
 
 
+def attempt[
+    kind: Int, f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
+](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Run `f`, which may find that two terms agree without some costly work, for a bounded number
+    of steps. False decides nothing: the caller goes on as if it had not tried. After enough
+    steps in vain, the declaration stops trying attempts of that `kind`. Within another attempt
+    only Nat operations are tried: the rest would use up its steps."""
+    if k.wasted_steps[kind] >= WASTED_STEPS or (k.attempting and kind != A_NAT_OP):
+        return False
+    var nested = k.attempting
+    k.attempting = True
+    var limit = k.step_limit
+    var eager = k.eager_reduce
+    var start = k.steps
+    k.step_limit = min(limit, start + ATTEMPT_STEPS)
+    var agree = False
+    try:
+        agree = f(k, tn, sn)
+    except err:
+        k.eager_reduce = eager
+        if k.steps > k.step_limit:
+            if k.step_limit == limit:
+                k.attempting = nested
+                raise err^
+            k.steps = k.step_limit  # an operation too large to start is charged all at once
+    k.step_limit = limit
+    k.attempting = nested
+    if not agree:
+        k.wasted_steps[kind] += k.steps - start
+    return agree
+
+
+def take_branch(mut k: Kernel, e0: UInt32) raises -> UInt32:
+    """Unfold `e0` while it is a match. Only for `attempt`: a large match counts as more steps."""
+    var e = e0
+    while True:
+        var i = delta_index(k, e)
+        if i < 0 or k.env.consts[i].match_size == 0:
+            return e
+        k.charge(k.env.consts[i].match_size // 16)
+        e = _delta(k, e)
+
+
+def _may_be_decided(k: Kernel, var e: UInt32, mut visits: Int) -> Bool:
+    """Whether `e` is a match that may be worth unfolding: with local variables, only if an
+    argument is a constant constructor (`true`), or a match of this kind."""
+    var i = delta_index(k, e)
+    if i < 0 or k.env.consts[i].match_size == 0:
+        return False
+    if not k.exprs.has_fvar(e):
+        return True
+    while k.exprs.k(e) == E_APP and visits > 0:
+        visits -= 1
+        var a = k.exprs.gb(e)
+        if (k.exprs.k(a) == E_CONST and is_constructor_app(k, a)) or _may_be_decided(k, a, visits):
+            return True
+        e = k.exprs.ga(e)
+    return False
+
+
+def may_be_decided(k: Kernel, e: UInt32) -> Bool:
+    var visits = 64
+    return _may_be_decided(k, e, visits)
+
+
+def take_same_branch(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    var branch = take_branch(k, tn)
+    return branch != tn and branch == take_branch(k, sn)
+
+
+def branch_is(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    return take_branch(k, tn) == sn
+
+
+def may_take(k: Kernel, app: UInt32, target: UInt32) -> Bool:
+    """Whether `app` is a match with a branch `fun _ => target`."""
+    var e = app
+    while k.exprs.k(e) == E_APP:
+        var a = k.exprs.gb(e)
+        if k.exprs.k(a) == E_LAM and k.exprs.gb(a) == target:
+            return may_be_decided(k, app)
+        e = k.exprs.ga(e)
+    return False
+
+
 def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var dt = delta_index(k, tn)
     var ds = delta_index(k, sn)
@@ -1305,6 +1393,10 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
     var ht = k.env.consts[dt].hint_height
     var hsk = k.env.consts[ds].hint_kind
     var hs = k.env.consts[ds].hint_height
+    if may_take(k, tn, sn) and attempt[A_BRANCH, branch_is](k, tn, sn):
+        return (RS_TRUE, tn, sn)
+    if may_take(k, sn, tn) and attempt[A_BRANCH, branch_is](k, sn, tn):
+        return (RS_TRUE, tn, sn)
     # Reducing an enclosing application can expose the other side unchanged,
     # for example when the selected branch of a conditional is the target.
     if hint_lt(htk, ht, hsk, hs):
@@ -1325,6 +1417,9 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         and not k.env.consts[dt].unfold_first
         and not k.failure.contains(_failure_key(tn, sn))
     ):
+        # Calls whose matches are decided may agree without comparing the arguments they discard.
+        if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
+            return (RS_TRUE, tn, sn)
         var lt = k.const_levels(k.exprs.app_fn(tn))
         var ls = k.const_levels(k.exprs.app_fn(sn))
         if levels_equiv_list(k, lt, ls):
@@ -1372,9 +1467,11 @@ def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
     return k.exprs.k(f) == E_CONST and is_nat_bin_op(k, k.exprs.ga(f)) and k.native_nat_op(k.exprs.ga(f))
 
 
-def agree_unevaluated(mut k: Kernel, var tn: UInt32, var sn: UInt32) raises -> Bool:
+def agree_unevaluated(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Bool:
     """Whether unfolding the side that is not a native Nat operation leads to a call to the same
-    operation with equal operands."""
+    operation with equal operands. Evaluating it may be slow."""
+    var tn = tn0
+    var sn = sn0
     while True:
         var top = _is_native_nat_op_app(k, tn)
         var sop = _is_native_nat_op_app(k, sn)
@@ -1392,31 +1489,6 @@ def agree_unevaluated(mut k: Kernel, var tn: UInt32, var sn: UInt32) raises -> B
             tn = other
 
 
-def agree_before_evaluating(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
-    """Try `agree_unevaluated` for a bounded number of steps, since evaluating a native Nat
-    operation may be slow. False decides nothing: the caller goes on as if it had not tried.
-    After enough steps in vain, the declaration stops trying."""
-    if k.wasted_steps >= WASTED_STEPS:
-        return False
-    var limit = k.step_limit
-    var eager = k.eager_reduce
-    var start = k.steps
-    k.step_limit = min(limit, start + ATTEMPT_STEPS)
-    var agree = False
-    try:
-        agree = agree_unevaluated(k, tn, sn)
-    except err:
-        k.eager_reduce = eager
-        if k.steps > k.step_limit:
-            if k.step_limit == limit:
-                raise err^
-            k.steps = k.step_limit  # an operation too large to start is charged all at once
-    k.step_limit = limit
-    if not agree:
-        k.wasted_steps += k.steps - start
-    return agree
-
-
 def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var tn = tn0
     var sn = sn0
@@ -1432,7 +1504,7 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
         if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
             tried = True
-            if agree_before_evaluating(k, tn, sn):
+            if attempt[A_NAT_OP, agree_unevaluated](k, tn, sn):
                 return (RS_TRUE, tn, sn)
         if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)

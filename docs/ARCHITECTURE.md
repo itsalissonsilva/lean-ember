@@ -73,8 +73,10 @@ a nested call without caching open terms across scopes.
 Unfolding a definition whose body starts with a lambda consumes the supplied
 arguments directly. For example, when `f x := g (h x)` and `g` ignores its argument,
 the checker unfolds `f` and `g` before attempting to compare the arguments of two
-calls to `f`. This changes which reduction it tries first. It still checks the type
-of each argument and compares the resulting terms.
+calls to `f`. If `f` is a match, such as `cond`, it first looks for the branch each call
+takes, within a step limit (`attempt`); likewise to compare a match with one of its own
+branches. This changes which reduction it tries first. It still checks the type of each
+argument and compares the resulting terms.
 
 A `casesOn` whose major premise is a constructor becomes its branch in one step. The loader
 recognizes such definitions by their value (`find_cases_on`), never by name, and only for
