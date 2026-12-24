@@ -29,7 +29,6 @@ META = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"},
                  "lean": {"githash": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9", "version": "4.36.0"}}}
 
 
-
 class Export:
     """Writes an export with dense, hash-consed name, level and expression tables."""
 
@@ -563,7 +562,7 @@ def quot_not_quotient(bad):
 
 def _cases_env(prelude, *roots):
     """An export with Nat, Eq and `roots`, and helpers for definitions that apply a recursor:
-    `define(name, binders, result, value)` and `claim(name, lhs, n)`, a theorem `lhs = n` by `rfl`."""
+    `define(name, binders, result, value)` and `claim(name, lhs, rhs)`, a theorem by `rfl`."""
     x = Export()
     x.import_closure(prelude, [("Nat",), ("Eq",), *roots])
     nat = x.const(x.name("Nat"))
@@ -576,9 +575,9 @@ def _cases_env(prelude, *roots):
         x.defn(x.name(name), result, value)
         return x.const(x.name(name))
 
-    def claim(name, lhs, n):
-        x.thm(x.name(name), x.app(x.const(x.name("Eq"), one), nat, lhs, x.nat(n)),
-              x.app(x.const(x.name("Eq", "refl"), one), nat, x.nat(n)))
+    def claim(name, lhs, rhs):
+        x.thm(x.name(name), x.app(x.const(x.name("Eq"), one), nat, lhs, rhs),
+              x.app(x.const(x.name("Eq", "refl"), one), nat, rhs))
 
     def fun(n, body, dom=nat):
         for _ in range(n):
@@ -596,7 +595,7 @@ def cases_on_hypothesis(bad, prelude):
     rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, nat))
     f = define("f", [nat, nat, x.pi(x.name("x"), nat, nat)], nat,
                x.app(rec, v(1), fun(2, x.app(v(2), v(0))), v(2)))
-    claim("bad" if bad else "good", x.app(f, x.nat(3), x.nat(7), fun(1, v(0))), 2 if bad else 7)
+    claim("bad" if bad else "good", x.app(f, x.nat(3), x.nat(7), fun(1, v(0))), x.nat(2 if bad else 7))
     return x
 
 
@@ -612,15 +611,45 @@ def cases_on_arguments(bad, prelude):
     first = define("majorFirst", [nat, fn, fn2], fn, x.app(rec, v(1), fun(1, x.lam(x.name("x"), fn, x.app(v(2), v(1)))), v(2)))
     last = define("majorLast", [fn, fn2, nat], fn, x.app(rec, v(2), fun(1, x.lam(x.name("x"), fn, x.app(v(3), v(1)))), v(0)))
     zero, succ = fun(1, v(0)), fun(2, v(1))
-    claim("firstSucc", x.app(first, x.nat(3), zero, succ, x.nat(5)), 2)
-    claim("firstZero", x.app(first, x.nat(0), zero, succ, x.nat(5)), 5)
-    claim("lastSucc", x.app(last, zero, succ, x.nat(3), x.nat(5)), 2)
+    claim("firstSucc", x.app(first, x.nat(3), zero, succ, x.nat(5)), x.nat(2))
+    claim("firstZero", x.app(first, x.nat(0), zero, succ, x.nat(5)), x.nat(5))
+    claim("lastSucc", x.app(last, zero, succ, x.nat(3), x.nat(5)), x.nat(2))
     pair = x.app(x.const(x.name("Prod"), 0, 0), nat, nat)
     f = define("f", [pair, fn2], nat,
                x.app(x.const(x.name("Prod", "rec"), x.lnum(1), 0, 0), nat, nat, x.lam(x.name("x"), pair, nat),
                      fun(2, x.app(v(2), v(0), v(1))), v(1)))
     p = x.app(x.const(x.name("Prod", "mk"), 0, 0), nat, nat, x.nat(1), x.nat(2))
-    claim("bad" if bad else "good", x.app(f, p, fun(2, v(1))), 1 if bad else 2)
+    claim("bad" if bad else "good", x.app(f, p, fun(2, v(1))), x.nat(1 if bad else 2))
+    return x
+
+
+def cases_on_missing_lambda(bad, prelude):
+    """`f t z s := Nat.rec z (fun n => s n) t` still passes the induction hypothesis to `s n`:
+    `f 1 z (fun _ ih => ih)` is `z`. Taken for `casesOn` it would be `fun ih => ih` for every `z`,
+    and `f 1 1 s = f 1 0 s` would prove `1 = 0`."""
+    x, nat, define, claim, fun = _cases_env(prelude)
+    b, v = x.name("x"), x.bvar
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, nat))
+    f = define("f", [nat, nat, x.pi(b, nat, x.pi(b, nat, nat))], nat,
+               x.app(rec, v(1), fun(1, x.app(v(1), v(0))), v(2)))
+    s = fun(2, v(0))
+    claim("bad" if bad else "good", x.app(f, x.nat(1), x.nat(1), s), x.app(f, x.nat(1), x.nat(0), s) if bad else x.nat(1))
+    return x
+
+
+def cases_on_extra_lambda(bad, prelude):
+    """`f t z s := Nat.rec z (fun n ih y => s n) t` drops its next argument: for `s := fun _ m => m`,
+    `f 1 z s (fun _ => 0) 1` is 1. Taken for `casesOn` it would be `(fun _ => 0) 1`."""
+    x, nat, define, claim, fun = _cases_env(prelude)
+    b, v = x.name("x"), x.bvar
+    fn = x.pi(b, nat, nat)
+    fn2 = x.pi(b, fn, fn)
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, fn2))
+    minor = fun(1, x.lam(b, fn2, x.lam(b, fn, x.app(v(3), v(2)))))
+    f = define("f", [nat, fn2, x.pi(b, nat, fn)], fn2, x.app(rec, v(1), minor, v(2)))
+    zero = fun(1, x.nat(0))
+    lhs = x.app(f, x.nat(1), fun(1, zero, fn), fun(2, v(0)), zero, x.nat(1))
+    claim("bad" if bad else "good", lhs, x.nat(0 if bad else 1))
     return x
 
 
@@ -637,6 +666,8 @@ TESTS = {
     "quot-not-quotient": lambda bad, prelude: quot_not_quotient(bad),
     "cases-on-hypothesis": cases_on_hypothesis,
     "cases-on-arguments": cases_on_arguments,
+    "cases-on-missing-lambda": cases_on_missing_lambda,
+    "cases-on-extra-lambda": cases_on_extra_lambda,
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).

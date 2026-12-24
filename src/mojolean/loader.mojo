@@ -811,7 +811,7 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
 
 def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     """Recognize `casesOn` by its value, not its name: a recursor applied to parameters of the
-    definition, where each minor premise takes the constructor's fields and the induction
+    definition, where each minor premise takes exactly the constructor's fields and the induction
     hypotheses and passes exactly the fields, in order, to a parameter. The type is never a
     proposition: with the Lean 4.38 rules, a recursor does not evaluate a proof."""
     var body = value
@@ -850,7 +850,11 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
             m = k.exprs.gb(m)
             depth += 1
         var nf = c.rule_nfields[j]
-        if depth < nf or k.exprs.app_nargs(m) != nf:
+        # The body of the recursor's rule applies the minor premise to the fields and hypotheses.
+        var rhs = c.rule_rhs[j]
+        while k.exprs.k(rhs) == E_LAM:
+            rhs = k.exprs.gb(rhs)
+        if depth != k.exprs.app_nargs(rhs) or k.exprs.app_nargs(m) != nf:
             return
         # the last field first: field `q` is bound variable `depth - 1 - q`
         for i in range(depth - nf, depth):
