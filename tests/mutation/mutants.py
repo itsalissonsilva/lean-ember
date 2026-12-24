@@ -19,6 +19,10 @@ MUTANTS = [
          why="a branch that takes an argument after the induction hypotheses is taken for casesOn",
          old="        if depth != k.exprs.app_nargs(rhs) or",
          new="        if depth < k.exprs.app_nargs(rhs) or"),
+    dict(id="nat-op-operands-ignored", file="tc.mojo",
+         why="two calls to the same native Nat operation are equal whatever their operands",
+         old="            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn) and is_def_eq_args(k, tn, sn)",
+         new="            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn)"),
     # -- definitional equality --
     dict(id="unit-like-cache-kept", file="kernel.mojo",
          why="which types are unit-like is remembered across declarations, where their ids are reused",

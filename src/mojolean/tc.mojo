@@ -82,6 +82,9 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
+# steps of one attempt in `agree_before_evaluating`, and of failed ones in a declaration
+comptime ATTEMPT_STEPS: Int = 256
+comptime WASTED_STEPS: Int = 4096
 
 
 def reject(msg: String) raises:
@@ -936,7 +939,7 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
         return NONE
     var x = k.nat_val(la)
     var y = k.nat_val(lb)
-    # One step can do arbitrary work on large literals: under the reader's step bound, the
+    # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
         k.charge(_nat_op_cost(k, op, x, y))
@@ -1362,10 +1365,63 @@ def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return _lb(is_def_eq_core(k, tp, sp))
 
 
+def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
+    if not k.nat_validated or k.exprs.k(e) != E_APP or k.exprs.app_nargs(e) != 2:
+        return False
+    var f = k.exprs.app_fn(e)
+    return k.exprs.k(f) == E_CONST and is_nat_bin_op(k, k.exprs.ga(f)) and k.native_nat_op(k.exprs.ga(f))
+
+
+def agree_unevaluated(mut k: Kernel, var tn: UInt32, var sn: UInt32) raises -> Bool:
+    """Whether unfolding the side that is not a native Nat operation leads to a call to the same
+    operation with equal operands."""
+    while True:
+        var top = _is_native_nat_op_app(k, tn)
+        var sop = _is_native_nat_op_app(k, sn)
+        if top and sop:
+            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn) and is_def_eq_args(k, tn, sn)
+        if top == sop:
+            return False
+        var other = sn if top else tn
+        other = _delta(k, other) if delta_index(k, other) >= 0 else try_unfold_proj_app(k, other)
+        if other == NONE:
+            return False
+        if top:
+            sn = other
+        else:
+            tn = other
+
+
+def agree_before_evaluating(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Try `agree_unevaluated` for a bounded number of steps, since evaluating a native Nat
+    operation may be slow. False decides nothing: the caller goes on as if it had not tried.
+    After enough steps in vain, the declaration stops trying."""
+    if k.wasted_steps >= WASTED_STEPS:
+        return False
+    var limit = k.step_limit
+    var eager = k.eager_reduce
+    var start = k.steps
+    k.step_limit = min(limit, start + ATTEMPT_STEPS)
+    var agree = False
+    try:
+        agree = agree_unevaluated(k, tn, sn)
+    except err:
+        k.eager_reduce = eager
+        if k.steps > k.step_limit:
+            if k.step_limit == limit:
+                raise err^
+            k.steps = k.step_limit  # an operation too large to start is charged all at once
+    k.step_limit = limit
+    if not agree:
+        k.wasted_steps += k.steps - start
+    return agree
+
+
 def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var tn = tn0
     var sn = sn0
     var fuel = LAZY_DELTA_FUEL
+    var tried = False
     while True:
         if fuel == 0:
             decline("lazy delta reduction fuel exhausted")
@@ -1373,7 +1429,12 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         var r = is_def_eq_offset(k, tn, sn)
         if r != LUNDEF:
             return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
-        if (not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)) or k.eager_reduce:
+        var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
+        if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
+            tried = True
+            if agree_before_evaluating(k, tn, sn):
+                return (RS_TRUE, tn, sn)
+        if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)
             if tn2 != NONE:
                 return (RS_TRUE if is_def_eq_core(k, tn2, sn) else RS_FALSE, tn2, sn)
