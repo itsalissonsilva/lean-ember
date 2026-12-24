@@ -74,7 +74,7 @@ Correctness and compatibility come first, followed by CPU performance and GPU ex
 - [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean. `Eq` is checked when the quotient module is initialised.
 - [ ] Large Arena tests. Accepted `init`, `std`, `cslib`, and `mathlib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `navier-stokes-euler`, `reachability`, and `con-leche`.
 - [x] Stream NDJSON exports through a reusable input buffer.
-- [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration
+- [ ] Differential testing against the official kernel and nano-lean/Gruszka on every Arena export, per declaration. `tests/diff_official.py` compares samples with the official kernel.
 - [x] The [Lean Kernel Arena](https://github.com/leanprover/lean-kernel-arena/pull/504) merged the registration for [Lean Ember v0.1.0](https://github.com/itsalissonsilva/lean-ember/releases/tag/v0.1.0) with Mathlib enabled.
 
 #### P1. CPU performance (measured, in order of expected payoff)
