@@ -1294,9 +1294,12 @@ def attempt[
 ](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     """Run `f`, which may find that two terms agree without some costly work, for a bounded number
     of steps. False decides nothing: the caller goes on as if it had not tried. After enough
-    steps in vain, the declaration stops trying attempts of that `kind`."""
-    if k.wasted_steps[kind] >= WASTED_STEPS:
+    steps in vain, the declaration stops trying attempts of that `kind`. Within another attempt
+    only Nat operations are tried: the rest would use up its steps."""
+    if k.wasted_steps[kind] >= WASTED_STEPS or (k.attempting and kind != A_NAT_OP):
         return False
+    var nested = k.attempting
+    k.attempting = True
     var limit = k.step_limit
     var eager = k.eager_reduce
     var start = k.steps
@@ -1308,41 +1311,47 @@ def attempt[
         k.eager_reduce = eager
         if k.steps > k.step_limit:
             if k.step_limit == limit:
+                k.attempting = nested
                 raise err^
             k.steps = k.step_limit  # an operation too large to start is charged all at once
     k.step_limit = limit
+    k.attempting = nested
     if not agree:
         k.wasted_steps[kind] += k.steps - start
     return agree
 
 
 def take_branch(mut k: Kernel, e0: UInt32) raises -> UInt32:
-    """Unfold `e0` while it is a match (`is_match`). Only for `attempt`: large branches count as
-    more steps."""
+    """Unfold `e0` while it is a match. Only for `attempt`: a large match counts as more steps."""
     var e = e0
     while True:
         var i = delta_index(k, e)
-        if i < 0 or not k.env.consts[i].is_match:
+        if i < 0 or k.env.consts[i].match_size == 0:
             return e
-        var size = k.exprs.size()
+        k.charge(k.env.consts[i].match_size // 16)
         e = _delta(k, e)
-        k.charge((k.exprs.size() - size) // 16)
 
 
-def _may_be_decided(k: Kernel, var e: UInt32, depth: Int = 4) -> Bool:
+def _may_be_decided(k: Kernel, var e: UInt32, mut visits: Int) -> Bool:
     """Whether `e` is a match that may be worth unfolding: with local variables, only if an
     argument is a constant constructor (`true`), or a match of this kind."""
     var i = delta_index(k, e)
-    if depth == 0 or i < 0 or not k.env.consts[i].is_match:
+    if i < 0 or k.env.consts[i].match_size == 0:
         return False
     if not k.exprs.has_fvar(e):
         return True
-    while k.exprs.k(e) == E_APP:
+    while k.exprs.k(e) == E_APP and visits > 0:
+        visits -= 1
         var a = k.exprs.gb(e)
-        if (k.exprs.k(a) == E_CONST and is_constructor_app(k, a)) or _may_be_decided(k, a, depth - 1):
+        if (k.exprs.k(a) == E_CONST and is_constructor_app(k, a)) or _may_be_decided(k, a, visits):
             return True
         e = k.exprs.ga(e)
     return False
+
+
+def may_be_decided(k: Kernel, e: UInt32) -> Bool:
+    var visits = 64
+    return _may_be_decided(k, e, visits)
 
 
 def take_same_branch(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
@@ -1360,7 +1369,7 @@ def may_take(k: Kernel, app: UInt32, target: UInt32) -> Bool:
     while k.exprs.k(e) == E_APP:
         var a = k.exprs.gb(e)
         if k.exprs.k(a) == E_LAM and k.exprs.gb(a) == target:
-            return _may_be_decided(k, app)
+            return may_be_decided(k, app)
         e = k.exprs.ga(e)
     return False
 
@@ -1409,7 +1418,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         and not k.failure.contains(_failure_key(tn, sn))
     ):
         # Calls whose matches are decided may agree without comparing the arguments they discard.
-        if _may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
+        if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
             return (RS_TRUE, tn, sn)
         var lt = k.const_levels(k.exprs.app_fn(tn))
         var ls = k.const_levels(k.exprs.app_fn(sn))

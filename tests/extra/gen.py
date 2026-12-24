@@ -756,6 +756,33 @@ def untaken_branch(bad, prelude):
     return x
 
 
+def nat_op_nested_match(bad, prelude):
+    """`3 ^ n % a = dividend % b`, where `dividend` is `3 ^ n` and `a` and `b` are ten nested matches
+    around `g 5` and `g (ident 5)`, for an axiom `g`. For `n = 6000000` the operands must be
+    compared before evaluating the power, whatever is tried on the matches. The bad test has `g 6`
+    in place of `g 5`, and `n = 3`."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Nat", "pow"), ("Nat", "mod"))
+    v, bool_, true = x.bvar, x.const(x.name("Bool")), x.const(x.name("Bool", "true"))
+    x.axiom(x.name("g"), x.pi(x.name("x"), nat, nat))
+    g = x.const(x.name("g"))
+    rec = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(x.name("x"), bool_, nat))
+    pick = define("pick", [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2)))
+    _set_height(x, 3)
+    ident = define("ident", [nat], nat, v(0))
+    _set_height(x, 1)
+    a, b = x.app(g, x.nat(6 if bad else 5)), x.app(g, x.app(ident, x.nat(5)))
+    for _ in range(10):
+        a, b = x.app(pick, true, a, x.nat(1)), x.app(pick, true, b, x.nat(1))
+    power = x.app(x.const(x.name("Nat", "pow")), x.nat(3), x.nat(3 if bad else 6000000))
+    mod = x.const(x.name("Nat", "mod"))
+    dividend = define("dividend", [], nat, power)
+    _set_height(x, 1)
+    right = define("right", [], nat, x.app(mod, dividend, b))
+    _set_height(x, 2)
+    claim("bad" if bad else "good", x.app(mod, power, a), right)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -771,6 +798,7 @@ TESTS = {
     "cases-on-arguments": cases_on_arguments,
     "cases-on-missing-lambda": cases_on_missing_lambda,
     "cases-on-extra-lambda": cases_on_extra_lambda,
+    "nat-op-nested-match": nat_op_nested_match,
     "nat-op-stuck": nat_op_stuck,
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,

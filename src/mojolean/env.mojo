@@ -37,7 +37,7 @@ struct ConstInfo(Copyable, Movable):
     var hint_kind: UInt8
     var hint_height: UInt32
     var unfold_first: Bool
-    var is_match: Bool
+    var match_size: Int  # see `match_size` in loader.mojo
     # `casesOn` definitions (`find_cases_on`): the recursor, or -1, the number of parameters, and
     # which of them are the major premise and the minor premises
     var cases_rec: Int
@@ -80,7 +80,7 @@ struct ConstInfo(Copyable, Movable):
         self.hint_kind = H_OPAQUE
         self.hint_height = 0
         self.unfold_first = False
-        self.is_match = False
+        self.match_size = 0
         self.cases_rec = -1
         self.cases_arity = 0
         self.cases_major = 0
