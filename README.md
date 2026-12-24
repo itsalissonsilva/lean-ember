@@ -95,9 +95,10 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Check dependent applications in groups and borrow argument spans during substitution.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
-- [ ] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), behind the same interface, compared on identical declarations. Paused; the code is on the [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe). See the [design proposal and progress](docs/NBE.md).
+- [x] Check lambda bodies against Pi types and compare open applications in [closure environments](docs/NBE.md).
+- [ ] Extend normalization by evaluation to the remaining reduction rules and compare against the expression checker.
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): `std` takes 11.3 s with 4 jobs, 38.8 s with one. See [PARALLEL.md](docs/PARALLEL.md).
-- [ ] SIMD newline/structural scanning in the reader
+- [x] Scan for newlines with `memchr` and decode common application, lambda and Pi records directly.
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
 

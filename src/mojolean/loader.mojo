@@ -31,6 +31,7 @@ from mojolean.env import (
     Q_IND,
 )
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
+from mojolean.nbe import check_lambda
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
 from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
@@ -60,6 +61,8 @@ comptime MATCH_SIZE_LIMIT: Int = 4096
 # Queued declarations are checked once this many are waiting, while their expressions are
 # still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
 comptime TASK_BATCH = get_defined_int["TASK_BATCH", 64]()
+comptime TASK_RUN = max(1, get_defined_int["TASK_RUN", 16]())
+comptime RUN_TEMPS = 65536
 
 # With worker processes (`--jobs N`, N > 1), workers start on the queued declarations while
 # the reader goes on (`_overlap`), once no earlier batch is still being checked and at least
@@ -273,11 +276,49 @@ def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
     return True
 
 
+def _binder_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
+    """Decode the usual Pi and lambda layouts. Other layouts use the key parser."""
+    var pi = j.c_match('{"forallE":{"binderInfo":')
+    var idx = -1
+    if not pi:
+        if not j.c_match('{"ie":'):
+            return False
+        idx = j.c_int()
+        if not j.c_match(',"lam":{"binderInfo":'):
+            return False
+    j.c_skip()
+    if not j.c_match(',"body":'):
+        return False
+    var body = j.c_int()
+    if not j.c_match(',"name":'):
+        return False
+    j.c_skip()
+    if not j.c_match(',"type":'):
+        return False
+    var domain = j.c_int()
+    if pi:
+        if not j.c_match('},"ie":'):
+            return False
+        idx = j.c_int()
+    elif not j.c_match("}"):
+        return False
+    if not j.c_match("}") or j.pos != j.end:
+        return False
+    var t = ld.expr_map.get(domain, "expression")
+    var b = ld.expr_map.get(body, "expression")
+    var e = k.exprs.pi(t, b) if pi else k.exprs.lam(t, b)
+    ld.expr_map.set(idx, e, "expression")
+    return True
+
+
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path."""
     j.cur_begin(start, end)
     if _app_record(k, ld, j):
+        return True
+    j.cur_begin(start, end)
+    if _binder_record(k, ld, j):
         return True
     j.cur_begin(start, end)
     j.c_expect(123)
@@ -778,8 +819,8 @@ def check_header_names(
     check_dup_lparams(k, lparams)
 
 
-def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
-    k.reset(lparams.copy(), safety)
+def check_header_type(mut k: Kernel, var lparams: List[UInt32], type: UInt32, safety: UInt8, reuse: Bool = False) raises:
+    k.reset(lparams^, safety, reuse)
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
     if safety == SAFE:
@@ -788,7 +829,14 @@ def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety
     _ = ensure_sort(k, s, type)
 
 
-def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
+def check_value(mut k: Kernel, type: UInt32, value: UInt32, use_closures: Bool = True) raises:
+    if (
+        use_closures and k.safety == SAFE and k.exprs.k(value) == E_LAM
+        and k.exprs.k(type) == E_PI and not k.exprs.has_loose(value)
+    ):
+        if check_lambda(k, value, type):
+            return
+        # Preserve the complete declaration mismatch diagnostic.
     var vt = infer(k, value, False)
     if not is_def_eq(k, vt, type):
         reject("declaration type mismatch: value has type " + pp(k, vt, 400) + " but is declared as " + pp(k, type, 400))
@@ -916,7 +964,7 @@ def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string
     k.env.add(ci^)
 
 
-def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
+def check_task(mut k: Kernel, mut ld: Loader, t: Task, reuse: Bool = False, use_closures: Bool = True) raises:
     """Check a deferred declaration as the streaming checker did when it reached its line."""
     var name = k.env.consts[t.idx].name
     var lps = k.env.consts[t.idx].lparams.copy()
@@ -928,11 +976,11 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
-    check_header_type(k, lps, type, t.safety)
+    check_header_type(k, lps^, type, t.safety, reuse)
     if t.kind == T_THM and not is_prop(k, type):
         reject("theorem type is not a proposition")
     if t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE:
-        check_value(k, type, value)
+        check_value(k, type, value, use_closures)
     if t.string_prim:
         if t.kind == T_HEADER:
             reject("invalid definition for primitive " + k.name_str(name))
@@ -973,6 +1021,52 @@ def _overlap(mut k: Kernel, mut ld: Loader) raises:
         _launch(k, ld)
 
 
+struct TaskRun(Movable):
+    """One worker's temporary expressions and local ids, valid until the next rollback."""
+
+    var mark: Int
+    var count: Int
+
+    def __init__(out self, k: Kernel):
+        self.mark = k.lc_size()
+        self.count = 0
+
+    def finish(mut self, mut k: Kernel):
+        if self.count:
+            k.stable_limit = 0
+            k.exprs.rollback()
+            k.lc_truncate(self.mark)
+            self.count = 0
+
+    def check(mut self, mut k: Kernel, mut ld: Loader, t: Task) raises:
+        # Keep ids only across adjacent safe declarations with the same primitive
+        # state. The environment can only grow, and every task sets its own limit.
+        if self.count and (
+            self.count >= TASK_RUN or k.exprs.size() - k.exprs.temp_mark() >= RUN_TEMPS
+            or k.env.limit + 1 != t.idx or t.safety != SAFE or k.safety != SAFE
+            or t.nat_validated != k.nat_validated or t.quot_init != k.env.quot_init
+        ):
+            self.finish(k)
+        if self.count == 0:
+            k.exprs.begin_temps()
+        self.count += 1
+        try:
+            check_task(k, ld, t, self.count > 1)
+        except err:
+            # A diagnostic can print the local ids or an open argument. Repeat
+            # the failed declaration alone to make those independent of which
+            # tasks this worker claimed and which arguments it forced.
+            var msg = String(err)
+            if not (msg.startswith("REJECT:") or msg.startswith("DECLINE:")):
+                raise err^
+            self.finish(k)
+            k.exprs.begin_temps()
+            self.count = 1
+            check_task(k, ld, t, False, False)
+            # A diagnostic retry cannot turn a failure into acceptance.
+            raise err^
+
+
 def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
     """Check the queued declarations from `ld.next_task` up to `stop` in this process."""
     var nat_validated = k.nat_validated
@@ -980,22 +1074,18 @@ def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
     var line = ld.line_no
     var decl_line = ld.decl_line
     var current = ld.current
-    var mark_lc = k.lc_size()
+    var run = TaskRun(k)
+    var t0 = perf_counter_ns()
     while ld.next_task < stop:
-        var t0 = perf_counter_ns()
-        k.exprs.begin_temps()
         try:
-            check_task(k, ld, ld.tasks[ld.next_task].copy())
+            run.check(k, ld, ld.tasks[ld.next_task].copy())
         except err:
             ld.failed = True
-            k.stable_limit = 0
-            k.exprs.rollback()
+            run.finish(k)
             raise err^
         ld.next_task += 1
-        k.stable_limit = 0
-        k.exprs.rollback()
-        k.lc_truncate(mark_lc)
-        ld.check_ns += Int(perf_counter_ns() - t0)
+    run.finish(k)
+    ld.check_ns += Int(perf_counter_ns() - t0)
     k.env.limit = NO_LIMIT
     k.nat_validated = nat_validated
     k.env.quot_init = quot_init
@@ -1009,16 +1099,21 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
     none is left or one before the next has failed. A failure is recorded, and ends the loop."""
     var at = HEADER_WORDS + w * WORKER_WORDS
     var first = ld.next_task
-    var mark_lc = k.lc_size()
     k.freeze()
+    var run = TaskRun(k)
+    # Small batches and the tail still distribute single tasks across workers.
+    var i = 0
+    var stop = 0
     while True:
-        var i = Int(sh.word(0)[].fetch_add(1))
+        if i == stop:
+            var width = TASK_RUN if n - Int(sh.word(0)[].load()) >= 2 * ld.jobs * TASK_RUN else 1
+            i = Int(sh.word(0)[].fetch_add(Int64(width)))
+            stop = i + width
         if i >= n or i > Int(sh.word(1)[].load()):
             break
         sh.word(at)[].store(Int64(i))
-        k.exprs.begin_temps()
         try:
-            check_task(k, ld, ld.tasks[first + i].copy())
+            run.check(k, ld, ld.tasks[first + i].copy())
         except err:
             comptime if FAILURE_DELAY_US > 0:
                 sleep_us(FAILURE_DELAY_US)
@@ -1031,10 +1126,8 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
             sh.word(at + 1)[].store(Int64(i))
             sh.lower_to(1, i)
             break
-        k.stable_limit = 0
-        k.exprs.rollback()
-        k.lc_truncate(mark_lc)
         sh.byte(done_at + i)[] = 1
+        i += 1
     var c = k.counters()
     for j in range(N_COUNTERS):
         sh.word(at + 3 + j)[].store(Int64(c[j]))

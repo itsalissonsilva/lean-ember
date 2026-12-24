@@ -2,11 +2,44 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: paused. Phases 1a to 1c are implemented on the
-[`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
-[Progress](#progress).
+## Checking lambdas and applications
 
-## Progress
+The default checker uses a fragment of normalization by evaluation for safe
+declarations whose value starts with a lambda and whose checked type starts
+with a Pi. Following the approach in [Lojok](https://github.com/pmatos/lojok),
+inference and conversion share the same representation. The full evaluator
+described in the original proposal below remains an experiment.
+
+For example, checking `fun (A : Type) (x : A) => id A x` against
+`(A : Type) → A → A` introduces one local for each pair of binders. Each
+application extends the environment of the function's Pi with the checked
+argument. The result type of `id A x` then evaluates to the local for `A`.
+The checker can compare that local directly with the expected result, without
+building the inferred Pi and opening both Pis again.
+
+- [Closures](../src/mojolean/closures.mojo) pair an expression with an
+  environment. Each binding points to an earlier environment. Closed terms
+  use environment zero. The inference and readback tables use both IDs and
+  are cleared for each declaration, including declarations on the same worker.
+- [Inference](../src/mojolean/nbe.mojo) checks arguments even when a function
+  ignores them. A shared lambda checked against one domain must still have
+  a type equal to each subsequent domain. A binder annotation can reuse its
+  expected domain's sort check only when their evaluated syntax agrees.
+- Comparison visits at most 24 application nodes before reading the values
+  back into the expression checker. That checker remains responsible for
+  unfolding, recursors, proof irrelevance, eta and universe comparison.
+  Failing tasks repeat in isolation for diagnostics. A successful retry
+  cannot override a failure.
+
+The tests cover dependent applications, captured variables, discarded
+arguments and cache lifetime in [test_app.mojo](../tests/unit/test_app.mojo)
+and the [paired exports](../tests/extra/).
+
+## Original experiment
+
+Phases 1a to 1c are available on the
+[`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe).
+The measurements and command line flags below refer to that experiment.
 
 - **1a. Evaluation and readback** (`values.mojo`, `nbe.mojo`). Values, interned
   environments, an evaluator with beta and zeta (constants and projections stay neutral;

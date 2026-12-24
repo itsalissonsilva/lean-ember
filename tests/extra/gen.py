@@ -1016,7 +1016,45 @@ def applied_projection_nat_ops(bad, prelude):
     return x
 
 
+def closure_argument(bad, prelude):
+    """The result ignores the last argument, which still has to be a proposition."""
+    e = Export(META_438)
+    p, q = e.name("p"), e.name("q")
+    prop = e.sort(0)
+    keep = e.lam(q, prop, e.bvar(1))
+    body = e.app(keep, prop if bad else e.bvar(0))
+    e.defn(e.name("keep"), e.pi(p, prop, prop), e.lam(p, prop, body))
+    return e
+
+
+def closure_capture(bad, prelude):
+    """The shared open lambda has type Prop → Prop in only one of the two scopes."""
+    e = Export(META_438)
+    p, q = e.name("p"), e.name("q")
+    prop = e.sort(0)
+    arrow = e.pi(q, prop, prop)
+    use = e.name("use")
+    e.axiom(use, e.pi(p, arrow, prop))
+    body = e.app(e.const(use), e.lam(q, prop, e.bvar(1)))
+    for i, domain in enumerate((prop, e.sort(e.lnum(1)) if bad else prop)):
+        e.defn(e.name(f"capture{i}"), e.pi(p, domain, prop), e.lam(p, domain, body))
+    return e
+
+
+def task_universes(bad, prelude):
+    """A cached type from the preceding task cannot introduce a level parameter."""
+    e = Export(META_438)
+    u, v = e.name("u"), e.name("v")
+    t = e.sort(e.lparam(u))
+    e.axiom(e.name("first"), t, (u,))
+    e.axiom(e.name("second"), t, (v if bad else u,))
+    return e
+
+
 TESTS = {
+    "closure-argument": closure_argument,
+    "closure-capture": closure_capture,
+    "task-universes": task_universes,
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
     "ctor-param-lambda": ctor_param_lambda,

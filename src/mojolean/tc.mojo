@@ -299,20 +299,33 @@ def infer_pi(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
 
 
 def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
-    var f = k.exprs.app_fn(e)
-    var args = k.exprs.app_args(e)
+    comptime width = 8
+    var args = Array[UInt32, width](fill=0)
+    var start = width
+    var f = e
+    while start > 0 and k.exprs.k(f) == E_APP:
+        start -= 1
+        args[start] = k.exprs.gb(f)
+        f = k.exprs.ga(f)
+    if k.exprs.k(f) == E_APP:
+        var full = k.exprs.app_args(e)
+        return infer_spine(k, e, k.exprs.app_fn(f), Span(full))
+    return infer_spine(k, e, f, Span(args)[start:])
+
+
+def infer_spine(mut k: Kernel, e: UInt32, f: UInt32, args: Span[UInt32, _]) raises -> UInt32:
     var ftype = infer(k, f, True)
     var j = 0
     for i in range(len(args)):
         if k.exprs.k(ftype) == E_PI:
             ftype = k.exprs.gb(ftype)
         else:
-            var inst = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
+            var inst = k.exprs.instantiate_rev_span(ftype, args[j:i])
             charge_instantiation(k, ftype)
             ftype = ensure_pi(k, inst, e)
             ftype = k.exprs.gb(ftype)
             j = i
-    var type = k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    var type = k.exprs.instantiate_rev_span(ftype, args[j:])
     charge_instantiation(k, ftype)
     return type
 
@@ -462,6 +475,11 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         reject("type checker does not support loose bound variables")
     if infer_only:
         var hit = k.infer_i.get(e)
+        if hit != EMPTY32:
+            return hit
+        # Checking establishes a type that reduction can reuse. The reverse
+        # direction would skip argument, safety and universe checks.
+        hit = k.checked_type(e)
         if hit != EMPTY32:
             return hit
     else:
@@ -762,10 +780,11 @@ def reduce_proj_core(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32) r
     if k.env.consts[ci].induct != sname:
         return NONE
     var n = k.env.consts[ci].num_params + idx
-    var nargs = k.exprs.app_nargs(c)
-    if n < nargs:
-        var args = k.exprs.app_args(c)
-        return args[n]
+    var skip = k.exprs.app_nargs(c) - 1 - n
+    if skip >= 0:
+        for _ in range(skip):
+            c = k.exprs.ga(c)
+        return k.exprs.gb(c)
     return NONE
 
 
@@ -787,16 +806,34 @@ def charge_instantiation(mut k: Kernel, body: UInt32) raises:
         k.counted_size = size
 
 
-def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
+def apply_lambda(mut k: Kernel, f: UInt32, args: Span[UInt32, _]) raises -> UInt32:
     """Consume the leading lambdas and reapply any remaining arguments."""
     var m = 0
     var body = f
     while m < len(args) and k.exprs.k(body) == E_LAM:
         body = k.exprs.gb(body)
         m += 1
-    var inst = k.exprs.instantiate_rev_span(body, Span(args)[:m])
+    var inst = k.exprs.instantiate_rev_span(body, args[:m])
     charge_instantiation(k, body)
-    return k.exprs.mk_app_range(inst, args, m, len(args))
+    for i in range(m, len(args)):
+        inst = k.exprs.app(inst, args[i])
+    return inst
+
+
+def apply_spine(mut k: Kernel, f: UInt32, e: UInt32) raises -> UInt32:
+    """Apply the reduced head to the arguments of e, borrowing short spines."""
+    comptime width = 8
+    var args = Array[UInt32, width](fill=0)
+    var start = width
+    var cur = e
+    while start > 0 and k.exprs.k(cur) == E_APP:
+        start -= 1
+        args[start] = k.exprs.gb(cur)
+        cur = k.exprs.ga(cur)
+    if k.exprs.k(cur) == E_APP:
+        var full = k.exprs.app_args(e)
+        return apply_lambda(k, f, Span(full))
+    return apply_lambda(k, f, Span(args)[start:])
 
 
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
@@ -816,9 +853,9 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
     var r: UInt32
     if kind == E_APP:
         var f0 = k.exprs.app_fn(e)
-        var f = whnf_core(k, f0, cheap_proj)
+        var f = f0 if k.exprs.k(f0) == E_CONST else whnf_core(k, f0, cheap_proj)
         if k.exprs.k(f) == E_LAM:
-            r = whnf_core(k, apply_lambda(k, f, k.exprs.app_args(e)), cheap_proj)
+            r = whnf_core(k, apply_spine(k, f, e), cheap_proj)
         elif f == f0:
             var red = reduce_recursor(k, e)
             if red != NONE:
@@ -826,8 +863,7 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
             else:
                 r = e
         else:
-            var args = k.exprs.app_args(e)
-            r = whnf_core(k, k.exprs.mk_apps(f, args), cheap_proj)
+            r = whnf_core(k, apply_spine(k, f, e), cheap_proj)
     elif kind == E_LET:
         var body = k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e))
         charge_instantiation(k, k.exprs.gc(e))
@@ -907,7 +943,7 @@ def reduce_cases_on(mut k: Kernel, e: UInt32) raises -> UInt32:
             rest.append(fields[q])
         for q in range(arity, n):
             rest.append(args[q])
-        return apply_lambda(k, minor, rest)
+        return apply_lambda(k, minor, Span(rest))
     return NONE
 
 
@@ -920,12 +956,9 @@ def unfold_definition(mut k: Kernel, e: UInt32) raises -> UInt32:
         var f = unfold_definition_core(k, f0)
         if f == NONE:
             return NONE
-        var args = k.exprs.app_args(e)
         # Both callers continue with whnf_core. Consume a leading lambda now
         # to avoid interning the intermediate application and unpacking it again.
-        if k.exprs.k(f) == E_LAM:
-            return apply_lambda(k, f, args)
-        return k.exprs.mk_apps(f, args)
+        return apply_spine(k, f, e)
     return unfold_definition_core(k, e)
 
 
@@ -1218,6 +1251,20 @@ def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) raises ->
     return True
 
 
+def const_levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
+    """Compare interned level lists directly without allocating copies."""
+    var x = k.exprs.gb(a)
+    var y = k.exprs.gb(b)
+    if x == y:
+        return True
+    if k.lls.size(x) != k.lls.size(y):
+        return False
+    for i in range(k.lls.size(x)):
+        if not levels_equiv(k, k.lls.at(x, i), k.lls.at(y, i)):
+            return False
+    return True
+
+
 def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     if k.exprs.k(t) == E_LAM and k.exprs.k(s) != E_LAM:
         var stype = whnf(k, infer(k, s, True))
@@ -1493,9 +1540,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         # Calls whose matches are decided may agree without comparing the arguments they discard.
         if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
             return (RS_TRUE, tn, sn)
-        var lt = k.const_levels(k.exprs.app_fn(tn))
-        var ls = k.const_levels(k.exprs.app_fn(sn))
-        if failed != F_ARGS and levels_equiv_list(k, lt, ls):
+        if failed != F_ARGS and const_levels_equiv(k, k.exprs.app_fn(tn), k.exprs.app_fn(sn)):
             if is_def_eq_args(k, tn, sn):
                 return (RS_TRUE, tn, sn)
         k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
@@ -1751,9 +1796,7 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var sk = k.exprs.k(sn)
     if tk == E_CONST and sk == E_CONST:
         if k.exprs.ga(tn) == k.exprs.ga(sn):
-            var lt = k.const_levels(tn)
-            var ls = k.const_levels(sn)
-            if levels_equiv_list(k, lt, ls):
+            if const_levels_equiv(k, tn, sn):
                 k.settled(D_CONST)
                 return True
     elif tk == E_FVAR and sk == E_FVAR:

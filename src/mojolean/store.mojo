@@ -600,7 +600,7 @@ struct LevelLists(Movable):
         return id
 
     def get(self, id: UInt32) -> List[UInt32]:
-        var out = List[UInt32]()
+        var out = List[UInt32](capacity=Int(self.length[Int(id)]))
         var s = Int(self.start[Int(id)])
         for i in range(Int(self.length[Int(id)])):
             out.append(self.items[s + i])

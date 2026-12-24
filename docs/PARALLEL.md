@@ -20,6 +20,26 @@ With one job, the queue is checked every 64 tasks (`-D TASK_BATCH`), while their
 are still in cache. Checking all of them after reading cost 8% more cycles and 50 MB on
 `std`.
 
+### Neighboring declarations
+
+The checker processes up to 16 neighboring tasks at a time in each worker
+and in the single process path. As in the [AnTT parallelism design](https://github.com/anthropics/rattle/blob/main/antt/docs/parallelism.md),
+each task has a fixed view of the environment and its own evaluation tables.
+Lean Ember uses the existing process pool and reports failures in file order.
+
+Keeping local IDs and temporary expressions alive lets neighboring safe
+declarations reuse reductions and inferred types. The checked type table is
+cleared whenever the list of universe parameters changes. A gap in the
+declaration indices, a change in primitive state or an unsafe or partial
+declaration ends the run. The next task also starts a fresh run once the
+current one has created at least 65,536 temporary expressions.
+
+Workers claim up to 16 tasks at once, switching to single claims near the
+end of a batch. Each worker still publishes its current task and completion
+byte individually. A rejection or decline is checked again in isolation so
+the reported variables do not depend on which tasks the worker claimed.
+Build with `-D TASK_RUN=1` to measure one task at a time.
+
 ### Same verdict as checking each line when read
 
 The verdict is the first failure in file order. Unsafe and partial values come after all

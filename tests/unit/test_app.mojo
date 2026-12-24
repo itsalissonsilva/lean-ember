@@ -4,6 +4,8 @@ from mojolean.env import SAFE, UNSAFE, ConstInfo, C_DEFN, H_REGULAR
 from mojolean.loader import discards_argument
 from mojolean.hashmap import EMPTY32
 from mojolean.kernel import Kernel, CLOSED_SLOTS
+from mojolean.nbe import check_lambda, evaluate, quote, agrees
+from mojolean.closures import Value
 from mojolean.store import E_PI
 from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step, RS_TRUE
 
@@ -94,6 +96,43 @@ def open_lambdas() raises:
     var before = k.exprs.size()
     if infer(k, term, False) != prop or k.exprs.size() - before > 8 * depth:
         raise Error("shared lambda chain rebuilt its remaining bodies")
+
+
+def closure_checking() raises:
+    var k = Kernel()
+    var prop = k.e_prop
+    var type0 = k.mk_sort(k.levels.succ(0))
+    var x = k.exprs.bvar(0)
+    var y = k.exprs.bvar(1)
+    var z = k.exprs.bvar(2)
+    # (A : Type) -> A -> A. Use a function whose remaining Pi appears
+    # only after a beta step, then check its application under both binders.
+    var result = k.exprs.pi(type0, k.exprs.pi(x, y))
+    var family = k.exprs.lam(type0, k.exprs.pi(x, y))
+    var f = k.mk_local(k.exprs.pi(type0, k.exprs.app(family, x)))
+    var call = k.exprs.app(k.exprs.app(f, y), x)
+    var value = k.exprs.lam(type0, k.exprs.lam(x, call))
+    if not check_lambda(k, value, result):
+        raise Error("dependent result lost an argument while exposing its Pi")
+
+    # The same open syntax can refer to different locals. Entering an
+    # additional binder during readback must leave its bound variable alone.
+    var a = k.mk_local(prop)
+    var b = k.mk_local(prop)
+    var left = k.closures.push(0, Value(a, 0))
+    var right = k.closures.push(0, Value(b, 0))
+    var g = k.mk_local(k.exprs.pi(prop, prop))
+    var term = k.exprs.app(g, x)
+    var l = evaluate(k, term, left)
+    var r = evaluate(k, term, right)
+    if agrees(k, l, r) or quote(k, l) != k.exprs.app(g, a) or quote(k, r) != k.exprs.app(g, b):
+        raise Error("a captured variable was read from another environment")
+    var env = k.closures.push(left, r)
+    var lam = k.exprs.lam(prop, k.exprs.app(k.exprs.lam(prop, z), y))
+    var closed = quote(k, evaluate(k, lam, env))
+    var values: List[UInt32] = [a, k.exprs.app(g, b)]
+    if closed != k.exprs.instantiate_rev(lam, values):
+        raise Error("closure readback differs from capture-avoiding substitution")
 
 
 def shared_let_type() raises:
@@ -220,6 +259,7 @@ def unfolding() raises:
 def main() raises:
     applications()
     open_lambdas()
+    closure_checking()
     shared_let_type()
     cache_lifetime()
     unfolding()

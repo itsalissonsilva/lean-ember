@@ -6,6 +6,8 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 (escapes resolved) only when a caller asks for their value.
 """
 
+from std.ffi import external_call
+
 comptime J_NULL: UInt8 = 0
 comptime J_FALSE: UInt8 = 1
 comptime J_TRUE: UInt8 = 2
@@ -59,10 +61,12 @@ struct Json(Movable):
 
     def line_end(self, start: Int, limit: Int) -> Int:
         """Find the next newline between `start` and `limit`, or return `limit`."""
-        var i = start
-        while i < limit and self.buf[i] != 10:
-            i += 1
-        return i
+        if start == limit:
+            return limit
+        debug_assert(0 <= start and start < limit and limit <= len(self.buf))
+        var p = Pointer(to=self.buf[start])
+        var found = external_call["memchr", Int](p, Int32(10), limit - start)
+        return start + (found - Int(p)) if found != 0 else limit
 
     def parse(mut self, start: Int, end: Int) raises -> Int:
         self.kind.clear()

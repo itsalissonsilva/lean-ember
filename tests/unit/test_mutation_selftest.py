@@ -65,6 +65,13 @@ class DiscoverTest(unittest.TestCase):
         src = '"""Errors are raised as `Error("REJECT: ...")`.\n\nreject(x) is the helper."""\n# reject("y")\n'
         self.assertEqual(selftest.discover_rejects({"a.mojo": src}), [])
 
+    def test_inspecting_a_diagnostic_does_not_reject(self):
+        src = 'if msg.startswith("REJECT:"):\n    reject("bad input")\n'
+        muts = selftest.discover_rejects({"a.mojo": src})
+        self.assertEqual([m["line"] for m in muts], [2])
+        with self.assertRaises(selftest.MutantError):
+            selftest.discover_rejects({"a.mojo": src + 'var err = "REJECT: hidden"\n'})
+
     def test_code_after_rejection_on_same_line_is_refused(self):
         src = 'def g() raises:\n    reject("x"); return\n'
         with self.assertRaises(selftest.MutantError):

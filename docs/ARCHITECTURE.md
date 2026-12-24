@@ -8,7 +8,7 @@ declarations before it. The first failure rejects the file.
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Algorithmic foundation | Port of [Lean4Lean](https://github.com/digama0/lean4lean) (the reference kernel in readable Lean) | Correctness first: it is the closest readable statement of what the official kernel accepts, and every function name maps 1:1, so the port can be audited side by side. nano-lean and Gruszka (NbE) are faster but larger and harder to verify; their techniques are planned as later, measured optimizations. |
+| Algorithmic foundation | Port of [Lean4Lean](https://github.com/digama0/lean4lean) with [closure checking](NBE.md) for safe lambda bodies | The expression checker supplies the reduction and conversion rules for terms that need readback. |
 | Term representation | Hash-consed structure-of-arrays store, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
 | Binding | Locally nameless (de Bruijn bound variables, free variables for opened binders) | Same as the reference kernel, so the port stays faithful. |
 | Caches | Flat open-addressing `UInt32`/`UInt64` maps (`hashmap.mojo`) | Mojo's general `Dict` was the main constant-factor cost; replacing it halved the run time. |
@@ -25,6 +25,7 @@ declarations before it. The first failure rejects the file.
 | `hashmap.mojo` | `U32Map`, `U64Map` |
 | `bignat.mojo` | Arbitrary-precision naturals |
 | `env.mojo` | `ConstInfo`, `Env` |
+| `closures.mojo`, `nbe.mojo` | Delayed substitutions, checking a lambda against a Pi, application inference and conversion |
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
 | `stats.mojo` | `STATS`: whether the work counters are compiled in (`-D STATS`) |
@@ -93,11 +94,13 @@ A safe declaration can reuse the checked type of a closed expression from an ear
 declaration because the loader adds fresh names and leaves earlier definitions intact.
 The cache has 65,536 slots and stores both 32-bit IDs in one word. A lookup compares
 the full expression ID, so a collision can only evict a result. Both IDs must predate
-the current declaration and both terms must be independent of local variables and
-universe parameters. Inference without checking uses its own cache. Sharing stays
-disabled while checking inductives, where temporary names can disappear.
+the current [run of tasks](PARALLEL.md#neighboring-declarations) and both terms
+must be independent of local variables and universe parameters. Inference without
+checking can reuse checked results. Checking never consults the inference-only
+table. Sharing stays disabled while checking inductives, where temporary names
+can disappear.
 
-For each declaration whose temporary nodes can be discarded, the expression store
+For each run of declarations whose temporary nodes can be discarded, the expression store
 records the hash slots it fills. If the table grows, the store reinserts permanent
 nodes first, then rebuilds the log as it places temporary nodes. Clearing the logged
 slots therefore leaves every permanent node reachable along its probe chain.

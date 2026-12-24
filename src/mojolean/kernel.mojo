@@ -8,6 +8,7 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 """
 
 from mojolean.stats import STATS
+from mojolean.closures import Closures
 from mojolean.store import (
     NONE,
     NameTable,
@@ -114,6 +115,7 @@ struct Kernel(Movable):
     var counted_size: Int  # of `exprs`, at the last step of an attempt
     var infer_i: U32Scratch
     var infer_c: U32Scratch
+    var closures: Closures
     # Only safe definition headers and bodies can share checked, closed types.
     # The low word is the exact expression id, the high word its type.
     var closed_types: List[UInt64]
@@ -204,6 +206,7 @@ struct Kernel(Movable):
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
         self.counted_size = 0
+        self.closures = Closures()
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -391,6 +394,7 @@ struct Kernel(Movable):
         on write, so it stops writing the expression table and starts its caches afresh, rather
         than copy every page of them it would touch."""
         self.exprs.freeze()
+        self.closures = Closures()
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.whnf_core_c = U32Scratch()
@@ -401,22 +405,27 @@ struct Kernel(Movable):
         self.unit_like_c = U32Scratch()
         self.lp_map = GenMap()
 
-    def reset(mut self, var lparams: List[UInt32], safety: UInt8):
+    def reset(mut self, var lparams: List[UInt32], safety: UInt8, reuse: Bool = False):
+        self.closures.clear()
+        # A run of safe tasks keeps its locals and expressions alive. Inference
+        # with checking additionally depends on the allowed universe parameters.
+        if not reuse or self.lparams != lparams:
+            self.infer_c.clear()
+        if not reuse:
+            self.infer_i.clear()
+            self.whnf_core_c.clear()
+            self.whnf_c.clear()
+            self.unfold_c.clear()
+        self.unit_like_c.clear()
         self.lparams = lparams^
         self.safety = safety
         self.eager_reduce = False
-        self.infer_i.clear()
-        self.infer_c.clear()
         self.stable_limit = 0
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
         self.counted_size = 0
-        self.whnf_core_c.clear()
-        self.whnf_c.clear()
-        self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
-        self.unit_like_c.clear()
 
     # ------------------------------------------------------------------
     # term construction helpers
@@ -540,22 +549,25 @@ struct Kernel(Movable):
         if k == E_SORT:
             r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
         elif k == E_CONST:
-            var ls = self.const_levels(e)
-            for i in range(len(ls)):
-                ls[i] = self.levels.instantiate(ls[i], params, vals)
-            r = self.mk_const(self.exprs.ga(e), ls)
+            # Many constants in one body use the same universe arguments.
+            # The upper word separates list ids from expression ids.
+            var key = (UInt64(1) << 32) | UInt64(self.exprs.gb(e))
+            var ll = self.lp_map.get(key)
+            if ll == EMPTY32:
+                var ls = self.const_levels(e)
+                for i in range(len(ls)):
+                    ls[i] = self.levels.instantiate(ls[i], params, vals)
+                ll = self.lls.intern(ls, self.levels)
+                self.lp_map.put(key, ll)
+            r = e if ll == self.exprs.gb(e) else self.exprs.const(self.exprs.ga(e), ll, self.lls.has_param(ll))
         elif k == E_APP:
             var f = self._inst_lp(self.exprs.ga(e), params, vals)
             var x = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.app(f, x)
-        elif k == E_LAM:
+            r = e if f == self.exprs.ga(e) and x == self.exprs.gb(e) else self.exprs.app(f, x)
+        elif k == E_LAM or k == E_PI:
             var t = self._inst_lp(self.exprs.ga(e), params, vals)
             var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.lam(t, bd)
-        elif k == E_PI:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.pi(t, bd)
+            r = e if t == self.exprs.ga(e) and bd == self.exprs.gb(e) else self.exprs._binder(k, t, bd)
         elif k == E_LET:
             var t = self._inst_lp(self.exprs.ga(e), params, vals)
             var v = self._inst_lp(self.exprs.gb(e), params, vals)

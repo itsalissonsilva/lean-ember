@@ -131,8 +131,9 @@ def discover_rejects(files: dict) -> list:
         # every rejection in the file must have been found: count the raw occurrences
         n_found = sum(1 for m in out if m["file"] == fname)
         n_raw = len(re.findall(r"(?<![\w.])reject\(", src)) - len(re.findall(r"def reject\(", src))
-        # any "REJECT..." string literal (the helper's own excepted) must be a discovered site
-        n_raw += len(re.findall(r"""["']REJECT""", src)) - (1 if re.search(r"def reject\(", src) else 0)
+        # Reading the prefix of a caught error does not create a rejection.
+        messages = src.replace('.startswith("REJECT:")', '')
+        n_raw += len(re.findall(r"""["']REJECT""", messages)) - (1 if re.search(r"def reject\(", src) else 0)
         if n_raw != n_found:
             raise MutantError(f"{fname}: {n_raw} rejections in the source but {n_found} found as mutants; "
                               "every rejection must start its own line (see selftest.py)")
