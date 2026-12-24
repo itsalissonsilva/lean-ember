@@ -813,9 +813,9 @@ def applied_projection(bad, prelude):
 def applied_projection_retry(bad, prelude):
     """`s.1 (pick true (pick' true slow 1) 5) = s.1 (pick true slow 6)`, where `s` is `(g, 0)` for an
     axiom `g`. Comparing the arguments of the projections as they are fails. That must not prevent
-    comparing the branches taken later: `slow` is a loop of 10^7 steps. In the bad test `slow` is
-    3 and the other side takes 6."""
-    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Prod",))
+    comparing the branches taken later: reducing `slow` evaluates `3 ^ 16000000`. In the
+    bad test the exponent is 3 and the other side takes 6."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Prod",), ("Nat", "pow"), ("Nat", "mod"))
     pairs, pair, first = _pairs(x, nat)
     v, bool_, one = x.bvar, x.const(x.name("Bool")), x.lnum(1)
     true, false = x.const(x.name("Bool", "true")), x.const(x.name("Bool", "false"))
@@ -826,7 +826,9 @@ def applied_projection_retry(bad, prelude):
         picks.append(define(name, [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2))))
         _set_height(x, 1)
     rec = x.app(x.const(x.name("Nat", "rec"), one), fun(1, nat))
-    slow = define("slow", [], nat, x.app(rec, x.nat(3), fun(2, v(0)), x.nat(3 if bad else 10**7)))
+    power = x.app(x.const(x.name("Nat", "pow")), x.nat(3), x.nat(3 if bad else 16000000))
+    major = x.app(x.const(x.name("Nat", "mod")), power, x.nat(1000007))
+    slow = define("slow", [], nat, x.app(rec, x.nat(3), fun(2, x.nat(4)), major))
     _set_height(x, 1)
     s = define("s", [], pairs, pair(x.const(x.name("g")), x.nat(0)))
     _set_height(x, 1)

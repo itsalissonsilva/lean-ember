@@ -1242,6 +1242,12 @@ def is_def_eq_proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return _lb(is_def_eq(k, ttype, infer(k, s, True)))
 
 
+# what failed for a pair in `failure`: comparing the arguments, or also the branches taken, which
+# an attempt does not try
+comptime F_ARGS: UInt32 = 1
+comptime F_ALL: UInt32 = 2
+
+
 def _failure_key(t: UInt32, s: UInt32) -> UInt64:
     if t <= s:
         return (UInt64(t) << 32) | UInt64(s)
@@ -1408,6 +1414,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         if has_argument(k, sn, tn):
             return _cont(k, tn, _delta(k, sn))
         return _cont(k, _delta(k, tn), sn)
+    var failed = k.failure.get(_failure_key(tn, sn))
     if (
         k.exprs.k(tn) == E_APP
         and k.exprs.k(sn) == E_APP
@@ -1416,18 +1423,17 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         # A constant function may discard a costly argument. The hint only
         # changes the order of reduction. Both unfolded results must agree.
         and not k.env.consts[dt].unfold_first
-        and not k.failure.contains(_failure_key(tn, sn))
+        and failed != F_ALL
     ):
         # Calls whose matches are decided may agree without comparing the arguments they discard.
         if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
             return (RS_TRUE, tn, sn)
         var lt = k.const_levels(k.exprs.app_fn(tn))
         var ls = k.const_levels(k.exprs.app_fn(sn))
-        if levels_equiv_list(k, lt, ls):
+        if failed != F_ARGS and levels_equiv_list(k, lt, ls):
             if is_def_eq_args(k, tn, sn):
                 return (RS_TRUE, tn, sn)
-        if not k.attempting:  # an attempt skips rules that may still settle this pair
-            k.failure.put(_failure_key(tn, sn), 1)
+        k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
     return _cont(k, _delta(k, tn), _delta(k, sn))
 
 
