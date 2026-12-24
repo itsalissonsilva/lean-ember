@@ -79,7 +79,7 @@ comptime N_COUNTERS = 6 + D_COUNT
 comptime CLOSED_SLOTS = 1 << 16
 
 
-comptime SOFT_LIMIT = "SOFT: step limit of the reader reached"
+comptime SOFT_LIMIT = "SOFT: step limit reached"
 
 
 struct Kernel(Movable):
@@ -105,9 +105,11 @@ struct Kernel(Movable):
     var safety: UInt8
     var eager_reduce: Bool
     # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
-    # SOFT_LIMIT: the reader bounds inductive checks with it (loader.mojo)
+    # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and optional attempts
+    # (`agree_before_evaluating`), whose steps in vain add up in `wasted_steps`.
     var steps: Int
     var step_limit: Int
+    var wasted_steps: Int
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -197,6 +199,7 @@ struct Kernel(Movable):
         self.eager_reduce = False
         self.steps = 0
         self.step_limit = NO_LIMIT
+        self.wasted_steps = 0
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -398,6 +401,7 @@ struct Kernel(Movable):
         self.infer_i.clear()
         self.infer_c.clear()
         self.stable_limit = 0
+        self.wasted_steps = 0
         self.whnf_core_c.clear()
         self.whnf_c.clear()
         self.unfold_c.clear()

@@ -82,7 +82,9 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
-comptime NAT_OP_STEPS: Int = 256  # see `agree_before_evaluating`
+# steps of one attempt in `agree_before_evaluating`, and of failed ones in a declaration
+comptime ATTEMPT_STEPS: Int = 256
+comptime WASTED_STEPS: Int = 4096
 
 
 def reject(msg: String) raises:
@@ -937,7 +939,7 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
         return NONE
     var x = k.nat_val(la)
     var y = k.nat_val(lb)
-    # One step can do arbitrary work on large literals: under the reader's step bound, the
+    # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
         k.charge(_nat_op_cost(k, op, x, y))
@@ -1392,10 +1394,14 @@ def agree_unevaluated(mut k: Kernel, var tn: UInt32, var sn: UInt32) raises -> B
 
 def agree_before_evaluating(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     """Try `agree_unevaluated` for a bounded number of steps, since evaluating a native Nat
-    operation may be slow. False decides nothing: the caller goes on as if it had not tried."""
+    operation may be slow. False decides nothing: the caller goes on as if it had not tried.
+    After enough steps in vain, the declaration stops trying."""
+    if k.wasted_steps >= WASTED_STEPS:
+        return False
     var limit = k.step_limit
     var eager = k.eager_reduce
-    k.step_limit = min(limit, k.steps + NAT_OP_STEPS)
+    var start = k.steps
+    k.step_limit = min(limit, start + ATTEMPT_STEPS)
     var agree = False
     try:
         agree = agree_unevaluated(k, tn, sn)
@@ -1406,6 +1412,8 @@ def agree_before_evaluating(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Boo
                 raise err^
             k.steps = k.step_limit  # an operation too large to start is charged all at once
     k.step_limit = limit
+    if not agree:
+        k.wasted_steps += k.steps - start
     return agree
 
 
