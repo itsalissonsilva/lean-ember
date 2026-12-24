@@ -519,14 +519,14 @@ def nat_lit_ext(mut k: Kernel, e: UInt32) -> UInt32:
     return NONE
 
 
-def nat_lit_pred(mut k: Kernel, v: BigNat) -> UInt32:
+def nat_lit_pred(mut k: Kernel, v: BigNat) raises -> UInt32:
     """The literal `v - 1`, for `v > 0`. In an `attempt` its size counts as steps."""
     if k.attempting:
-        k.steps += v.bit_length() // 64
+        k.charge(v.bit_length() // 64)
     return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
 
 
-def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
+def nat_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     var v = k.nat_val(e)
     if v.is_zero():
         return k.e_nat_zero
@@ -769,7 +769,14 @@ def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_
     return reduce_proj_core(k, sname, idx, c)
 
 
-def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
+def charge_instantiation(mut k: Kernel, body: UInt32) raises:
+    """In an `attempt`, count the terms of `body` just visited by an instantiation, new or not."""
+    if k.attempting and k.exprs.has_loose(body):
+        k.charge(k.exprs.inst_map.count // 16)
+        k.counted_size = k.exprs.size()
+
+
+def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
     """Consume the leading lambdas and reapply any remaining arguments."""
     var m = 0
     var body = f
@@ -777,6 +784,7 @@ def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
         body = k.exprs.gb(body)
         m += 1
     var inst = k.exprs.instantiate_rev_span(body, Span(args)[:m])
+    charge_instantiation(k, body)
     return k.exprs.mk_app_range(inst, args, m, len(args))
 
 
@@ -810,7 +818,9 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
             var args = k.exprs.app_args(e)
             r = whnf_core(k, k.exprs.mk_apps(f, args), cheap_proj)
     elif kind == E_LET:
-        r = whnf_core(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), cheap_proj)
+        var body = k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e))
+        charge_instantiation(k, k.exprs.gc(e))
+        r = whnf_core(k, body, cheap_proj)
     else:
         var m = reduce_proj(k, k.exprs.ga(e), Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
         if m != NONE:
@@ -1137,7 +1147,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if tk == E_PI and sk == E_PI:
         return _lb(is_def_eq_binding(k, t, s, E_PI))
     if tk == E_SORT and sk == E_SORT:
-        return _lb(k.levels.is_equiv(k.exprs.ga(t), k.exprs.ga(s)))
+        return _lb(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))
     if (tk == E_NAT and sk == E_NAT) or (tk == E_STR and sk == E_STR):
         return _lb(t == s)
     return LUNDEF
@@ -1154,11 +1164,21 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
+def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    if k.attempting and x != y and k.levels.normalize(x) != k.levels.normalize(y):
+        # `LevelStore.leq` tries two cases per parameter under an `imax`
+        var split = List[UInt32]()
+        k.levels._collect_imax_params(x, False, split)
+        k.levels._collect_imax_params(y, False, split)
+        k.charge(1 << min(len(split), 16))
+    return k.levels.is_equiv(x, y)
+
+
 def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) raises -> Bool:
     if len(a) != len(b):
         return False
     for i in range(len(a)):
-        if not k.levels.is_equiv(a[i], b[i]):
+        if not levels_equiv(k, a[i], b[i]):
             return False
     return True
 
@@ -1453,7 +1473,7 @@ def is_nat_zero(k: Kernel, t: UInt32) -> Bool:
     return k.exprs.k(t) == E_NAT and k.nat_is_zero(k.exprs.ga(t))
 
 
-def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
+def nat_succ_of(mut k: Kernel, t: UInt32) raises -> UInt32:
     if k.exprs.k(t) == E_NAT:
         var v = k.nat_val(t)
         if v.is_zero():
