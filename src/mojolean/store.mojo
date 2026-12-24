@@ -1040,25 +1040,40 @@ struct ExprStore(Movable):
         self.lower_map.put(key, r)
         return r
 
-    def has_loose_bvar(self, e: UInt32, i: UInt32) -> Bool:
+    def has_loose_bvar(mut self, e: UInt32, i: UInt32) -> Bool:
         """Does loose bound variable `i` occur in `e`?"""
-        if self.lbr.unsafe_get(Int(e)) <= i:
+        # mk_binding finishes this search before calling lower, which starts
+        # its own generation, so the two traversals can share one scratch map.
+        self.lower_map.begin()
+        return self._has_loose_bvar(e, i)
+
+    def _has_loose_bvar(mut self, e: UInt32, i: UInt32) -> Bool:
+        var bound = self.lbr.unsafe_get(Int(e))
+        if bound <= i:
             return False
+        if bound - 1 == i:
+            return True
         var k = self.kind.unsafe_get(Int(e))
         if k == E_BVAR:
-            return self.ga(e) == i
+            return False
+        # The same subterm can occur under different numbers of binders.
+        # A successful search returns immediately, so every revisit is a miss.
+        var key = (UInt64(e) << 32) | UInt64(i)
+        if self.lower_map.contains(key):
+            return False
+        self.lower_map.put(key, 0)
         if k == E_APP:
-            return self.has_loose_bvar(self.ga(e), i) or self.has_loose_bvar(self.gb(e), i)
+            return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i)
         if k == E_LAM or k == E_PI:
-            return self.has_loose_bvar(self.ga(e), i) or self.has_loose_bvar(self.gb(e), i + 1)
+            return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i + 1)
         if k == E_LET:
             return (
-                self.has_loose_bvar(self.ga(e), i)
-                or self.has_loose_bvar(self.gb(e), i)
-                or self.has_loose_bvar(self.gc(e), i + 1)
+                self._has_loose_bvar(self.ga(e), i)
+                or self._has_loose_bvar(self.gb(e), i)
+                or self._has_loose_bvar(self.gc(e), i + 1)
             )
         if k == E_PROJ:
-            return self.has_loose_bvar(self.gc(e), i)
+            return self._has_loose_bvar(self.gc(e), i)
         return False
 
     def instantiate(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
