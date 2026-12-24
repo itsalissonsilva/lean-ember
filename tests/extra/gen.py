@@ -1041,6 +1041,24 @@ def closure_capture(bad, prelude):
     return e
 
 
+def shared_lambda_domain(bad, prelude):
+    """The ninth use of the same open lambda must match its own expected domain."""
+    e = Export()
+    p, q = e.name("p"), e.name("q")
+    prop = e.sort(0)
+    arrow = e.pi(q, prop, prop)
+    use = e.name("applyShared")
+    different = e.pi(q, e.sort(e.lnum(1)), prop)
+    ty = e.pi(q, different if bad else arrow, prop)
+    for _ in range(8):
+        ty = e.pi(p, arrow, ty)
+    e.axiom(use, ty)
+    arg = e.lam(q, prop, e.bvar(1))
+    body = e.app(e.const(use), *([arg] * 9))
+    e.defn(e.name("useShared"), e.pi(p, prop, prop), e.lam(p, prop, body))
+    return e
+
+
 def task_universes(bad, prelude):
     """A cached type from the preceding task cannot introduce a level parameter."""
     e = Export(META_438)
@@ -1054,6 +1072,7 @@ def task_universes(bad, prelude):
 TESTS = {
     "closure-argument": closure_argument,
     "closure-capture": closure_capture,
+    "shared-lambda-domain": shared_lambda_domain,
     "task-universes": task_universes,
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
