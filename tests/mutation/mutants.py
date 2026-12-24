@@ -20,6 +20,10 @@ MUTANTS = [
          old="        if depth != k.exprs.app_nargs(rhs) or",
          new="        if depth < k.exprs.app_nargs(rhs) or"),
     # -- definitional equality --
+    dict(id="unit-like-cache-kept", file="kernel.mojo",
+         why="which types are unit-like is remembered across declarations, where their ids are reused",
+         old="        self.unit_like_c.clear()\n",
+         new=""),
     dict(id="proof-irrel-any-type", file="tc.mojo",
          why="proof irrelevance applied to terms whose type is not a proposition",
          old="    if not is_prop(k, ttype):\n        return LUNDEF\n",

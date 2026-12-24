@@ -28,12 +28,17 @@ META = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"},
                  "format": {"version": "3.1.0"},
                  "lean": {"githash": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9", "version": "4.36.0"}}}
 
+# For tests of code that only runs with the Lean 4.38 rules.
+META_438 = {"meta": {"exporter": {"name": "lean4export", "version": "3.2.0"},
+                     "format": {"version": "3.2.0"},
+                     "lean": {"githash": "4b0b4e960f459d46bcc702df65fcda065cba602f", "version": "4.38.0-rc1"}}}
+
 
 class Export:
     """Writes an export with dense, hash-consed name, level and expression tables."""
 
-    def __init__(self):
-        self.rows = [META]
+    def __init__(self, meta=META):
+        self.rows = [meta]
         self.names = {(): 0}
         self.levels = {("zero",): 0}
         self.exprs = {}
@@ -653,6 +658,49 @@ def cases_on_extra_lambda(bad, prelude):
     return x
 
 
+def unit_like_cache(bad):
+    """Whether a type is unit-like is only remembered within a declaration: `Empty A` is, for a
+    local `A` whose expression id the next theorem reuses, so its `Other A` gets the id of
+    `Empty A`. `Other A` has no fields either in the good test, and one of type `A` in the bad one."""
+    x = Export(META_438)
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    motive_level = x.name("u")
+
+    def structure(name, field):
+        ind, mk, rec = x.name(name), x.name(name, "mk"), x.name(name, "rec")
+        I, c, n = x.const(ind), x.const(mk), int(field)
+        args = [v(0)] if field else []
+        bind = lambda binder, dom, body: binder(b, dom, body) if field else body
+        ctor = x.pi(b, type_, bind(x.pi, v(0), x.app(I, v(n))))
+        motive = x.pi(b, x.app(I, v(0)), x.sort(x.lparam(motive_level)))
+        minor = bind(x.pi, v(1), x.app(v(n), x.app(c, v(1 + n), *args)))
+        rec_type = x.pi(b, type_, x.pi(b, motive, x.pi(b, minor, x.pi(b, x.app(I, v(2)), x.app(v(2), v(0))))))
+        rule = x.lam(b, type_, x.lam(b, motive, x.lam(b, minor, bind(x.lam, v(2), x.app(v(n), *args)))))
+        shared = {"isUnsafe": False, "numParams": 1}
+        x.rows.append({"inductive": {
+            "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [], "name": mk, "numFields": n, "type": ctor}],
+            "recs": [{**shared, "all": [ind], "k": False, "levelParams": [motive_level], "name": rec, "numIndices": 0,
+                      "numMinors": 1, "numMotives": 1, "rules": [{"ctor": mk, "nfields": n, "rhs": rule}],
+                      "type": rec_type}],
+            "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": True, "hasLargeElim": True,
+                       "hasProjections": True, "isImpredicative": False, "isK": False, "isRec": False,
+                       "isReflexive": False, "levelParams": [], "name": ind, "numIndices": 0, "numNested": 0,
+                       "type": x.pi(b, type_, type_)}]}})
+        return I
+
+    def all_equal(name, I):
+        """∀ (A : Type) (a b : I A) (P : I A → Prop), P a → P b, proved by `fun A a b P h => h`."""
+        stmt, proof = x.app(v(1), v(2)), v(0)
+        for dom in (x.app(v(0), v(2)), x.pi(b, x.app(I, v(2)), x.sort(0)), x.app(I, v(1)), x.app(I, v(0)), type_):
+            stmt, proof = x.pi(b, dom, stmt), x.lam(b, dom, proof)
+        x.thm(x.name(name), stmt, proof)
+
+    empty, other = structure("Empty", False), structure("Other", bad)
+    all_equal("first", empty)
+    all_equal("bad" if bad else "good", other)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -668,6 +716,7 @@ TESTS = {
     "cases-on-arguments": cases_on_arguments,
     "cases-on-missing-lambda": cases_on_missing_lambda,
     "cases-on-extra-lambda": cases_on_extra_lambda,
+    "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).

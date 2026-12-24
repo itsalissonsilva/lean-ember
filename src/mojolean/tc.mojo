@@ -1428,7 +1428,18 @@ def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return try_string_lit_expansion_core(k, s, t)
 
 
-def _is_unit_like(mut k: Kernel, var type: UInt32) raises -> Bool:
+def _is_unit_like(mut k: Kernel, type: UInt32) raises -> Bool:
+    """Whether all values of `type` are equal. Remembered per declaration: nested structures ask
+    about the same field type once for each path that leads to it."""
+    var hit = k.unit_like_c.get(type)
+    if hit != EMPTY32:
+        return hit == 1
+    var r = _is_unit_like_core(k, type)
+    k.unit_like_c.put(type, UInt32(1) if r else UInt32(0))
+    return r
+
+
+def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
     type = whnf(k, type)
     while k.exprs.k(type) == E_PI:
         var x = k.mk_local(k.exprs.ga(type))
