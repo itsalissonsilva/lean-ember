@@ -1152,7 +1152,9 @@ def _contains(xs: List[UInt32], x: UInt32) -> Bool:
 
 
 def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
-    """The exported recursor must agree with the derived one."""
+    """The exported recursor must be the derived one, as in Lean's `checkPostponedRecursors`: a type
+    or rule that is only definitionally equal is rejected. Terms are hash-consed, so equal ids are
+    equal terms up to binder names and annotations."""
     var found = -1
     for i in range(len(recs)):
         if recs[i].name == ours.name:
@@ -1174,12 +1176,12 @@ def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
         reject("recursor metadata disagrees with the derived recursor")
     if len(recs[found].rule_ctor) != len(ours.rule_ctor):
         reject("recursor rules disagree")
-    if not is_def_eq(k, recs[found].type, ours.type):
+    if recs[found].type != ours.type:
         reject("recursor type disagrees with the derived recursor")
     for i in range(len(ours.rule_ctor)):
         if recs[found].rule_ctor[i] != ours.rule_ctor[i] or recs[found].rule_nfields[i] != ours.rule_nfields[i]:
             reject("recursor rules disagree")
-        if not is_def_eq(k, recs[found].rule_rhs[i], ours.rule_rhs[i]):
+        if recs[found].rule_rhs[i] != ours.rule_rhs[i]:
             reject("recursor rule disagrees with the derived rule")
 
 

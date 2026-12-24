@@ -55,10 +55,6 @@
   "status": "masked",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor rules disagree\")"
  },
- "drop-reject:inductive:_compare_rec:recursor-type-disagrees-with-the-derived-recursor": {
-  "status": "survived",
-  "why": "inductive.mojo _compare_rec: removes reject(\"recursor type disagrees with the derived recursor\")"
- },
  "drop-reject:inductive:_compare_rec:recursor-universe-parameters-disagree": {
   "status": "masked",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor universe parameters disagree\")"

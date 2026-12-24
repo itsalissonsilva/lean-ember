@@ -405,6 +405,23 @@ def rec_rule_proof(bad, prelude):
     return x
 
 
+def rec_only_defeq(bad, prelude, part):
+    """The exported recursor must be the derived one, not just equal to it by definition. The bad
+    test wraps the type of Bool.rec, or its first rule, in an unused `let`."""
+    x = Export()
+    prop, type_ = x.sort(0), x.sort(x.lnum(1))
+
+    def patch(rec):
+        if bad and "inductive" in rec:
+            (r,) = rec["inductive"]["recs"]
+            owner, key = (r, "type") if part == "type" else (r["rules"][0], "rhs")
+            let = {"name": x.name("x"), "type": type_, "value": prop, "body": owner[key], "nondep": False}
+            owner[key] = x._expr(("letE", *let.values()), {"letE": let})
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    return x
+
+
 # -- the Bool, Char.ofNat and String.ofList primitives -------------------------------------
 # The C++ kernel (leanchecker) checks none of these, and accepts the bad tests below (see
 # OFFICIAL_ACCEPTS); Lean4Lean, which this checker ports, rejects them (Primitive.lean). Each
@@ -875,7 +892,9 @@ TESTS = {
     "const-levels": lambda bad, prelude: const_levels(bad),
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
+    "rec-rule-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "rule"),
     "rec-rule-proof": rec_rule_proof,
+    "rec-type-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "type"),
     **{name: primitive_test(name) for name in PRIMITIVE_DOCS},
     "bool-shape": bool_shape,
     "primitive-inductive-name": primitive_inductive_name,
