@@ -105,8 +105,8 @@ struct Kernel(Movable):
     var safety: UInt8
     var eager_reduce: Bool
     # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
-    # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and optional attempts
-    # (`agree_before_evaluating`), whose steps in vain add up in `wasted_steps`.
+    # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and each `attempt`
+    # (tc.mojo); the steps of those that fail add up in `wasted_steps`.
     var steps: Int
     var step_limit: Int
     var wasted_steps: Int

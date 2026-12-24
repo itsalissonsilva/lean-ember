@@ -714,6 +714,18 @@ def nat_op_stuck(bad, prelude):
     return x
 
 
+def taken_branch(bad, prelude):
+    """`pick true 1 2` and `pick true 1 3` take the same branch, 1; `pick true 0 2` takes another."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",))
+    v, bool_ = x.bvar, x.const(x.name("Bool"))
+    rec = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(x.name("x"), bool_, nat))
+    pick = define("pick", [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2)))
+    next(r["def"] for r in reversed(x.rows) if "def" in r)["hints"] = {"regular": 1}  # else its calls are only unfolded
+    true = x.const(x.name("Bool", "true"))
+    claim("bad" if bad else "good", x.app(pick, true, x.nat(0 if bad else 1), x.nat(2)), x.app(pick, true, x.nat(1), x.nat(3)))
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -730,6 +742,7 @@ TESTS = {
     "cases-on-missing-lambda": cases_on_missing_lambda,
     "cases-on-extra-lambda": cases_on_extra_lambda,
     "nat-op-stuck": nat_op_stuck,
+    "taken-branch": taken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
 }
 
