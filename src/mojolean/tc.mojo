@@ -1317,7 +1317,7 @@ def attempt[
             k.steps = k.step_limit  # an operation too large to start is charged all at once
     k.step_limit = limit
     k.attempting = nested
-    if not agree:
+    if not agree and not nested:  # an outer attempt counts these steps itself
         k.wasted_steps[kind] += k.steps - start
     return agree
 
@@ -1426,7 +1426,8 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         if levels_equiv_list(k, lt, ls):
             if is_def_eq_args(k, tn, sn):
                 return (RS_TRUE, tn, sn)
-        k.failure.put(_failure_key(tn, sn), 1)
+        if not k.attempting:  # an attempt skips rules that may still settle this pair
+            k.failure.put(_failure_key(tn, sn), 1)
     return _cont(k, _delta(k, tn), _delta(k, sn))
 
 

@@ -783,21 +783,88 @@ def nat_op_nested_match(bad, prelude):
     return x
 
 
+def _pairs(x, nat):
+    """The type `(Nat → Nat) × Nat`, and helpers for its pairs and for `s.1 arg`."""
+    prod = x.name("Prod")
+    fn = x.pi(x.name("x"), nat, nat)
+
+    def pair(f, n):
+        return x.app(x.const(x.name("Prod", "mk"), 0, 0), fn, nat, f, n)
+
+    def first(struct, arg):
+        proj = x._expr(("proj", prod, struct), {"proj": {"typeName": prod, "idx": 0, "struct": struct}})
+        return x.app(proj, arg)
+
+    return x.app(x.const(prod, 0, 0), fn, nat), pair, first
+
+
 def applied_projection(bad, prelude):
     """`p.1 0 = r.1 0` for an axiom `p : (Nat → Nat) × Nat`, where `r` is a definition equal to `p`
     in the good test, and to another axiom `q` in the bad one."""
     x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
-    prod = x.name("Prod")
-    pair = x.app(x.const(prod, 0, 0), x.pi(x.name("x"), nat, nat), nat)
+    pairs, _, first = _pairs(x, nat)
     for axiom in ("p", "q"):
-        x.axiom(x.name(axiom), pair)
-    r = define("r", [], pair, x.const(x.name("q" if bad else "p")))
+        x.axiom(x.name(axiom), pairs)
+    r = define("r", [], pairs, x.const(x.name("q" if bad else "p")))
+    claim("bad" if bad else "good", first(x.const(x.name("p")), x.nat(0)), first(r, x.nat(0)))
+    return x
 
-    def first(struct):
-        proj = x._expr(("proj", prod, struct), {"proj": {"typeName": prod, "idx": 0, "struct": struct}})
-        return x.app(proj, x.nat(0))
 
-    claim("bad" if bad else "good", first(x.const(x.name("p"))), first(r))
+def applied_projection_retry(bad, prelude):
+    """`s.1 (pick true (pick' true slow 1) 5) = s.1 (pick true slow 6)`, where `s` is `(g, 0)` for an
+    axiom `g`. Comparing the arguments of the projections as they are fails. That must not prevent
+    comparing the branches taken later: `slow` is a loop of 10^7 steps. In the bad test `slow` is
+    3 and the other side takes 6."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Prod",))
+    pairs, pair, first = _pairs(x, nat)
+    v, bool_, one = x.bvar, x.const(x.name("Bool")), x.lnum(1)
+    true, false = x.const(x.name("Bool", "true")), x.const(x.name("Bool", "false"))
+    x.axiom(x.name("g"), x.pi(x.name("x"), nat, nat))
+    rec = x.app(x.const(x.name("Bool", "rec"), one), x.lam(x.name("x"), bool_, nat))
+    picks = []
+    for name in ("pick", "pick'"):
+        picks.append(define(name, [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2))))
+        _set_height(x, 1)
+    rec = x.app(x.const(x.name("Nat", "rec"), one), fun(1, nat))
+    slow = define("slow", [], nat, x.app(rec, x.nat(3), fun(2, v(0)), x.nat(3 if bad else 10**7)))
+    _set_height(x, 1)
+    s = define("s", [], pairs, pair(x.const(x.name("g")), x.nat(0)))
+    _set_height(x, 1)
+    left = x.app(picks[0], true, x.app(picks[1], true, slow, x.nat(1)), x.nat(5))
+    right = x.app(picks[0], false if bad else true, slow, x.nat(6))
+    claim("bad" if bad else "good", first(s, left), first(s, right))
+    return x
+
+
+def applied_projection_nat_ops(bad, prelude):
+    """A proof with 10 claims `i + (100 - i) = c` and 40 claims `s.1 (i + 1) = s.1 c`, where `c` is
+    100 behind 200 definitions and `s.1` ignores its argument. Its statement is
+    `3 ^ n % 1000007 = right`, which must be settled without evaluating the power for `n = 6000000`.
+    In the bad test `n` is 3 and `right` has another modulus."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",), ("Nat", "add"), ("Nat", "pow"), ("Nat", "mod"))
+    pairs, pair, first = _pairs(x, nat)
+    add, power, mod = (x.const(x.name("Nat", op)) for op in ("add", "pow", "mod"))
+    eq, refl = x.app(x.const(x.name("Eq"), x.lnum(1)), nat), x.app(x.const(x.name("Eq", "refl"), x.lnum(1)), nat)
+    c = x.nat(100)
+    for i in range(200):
+        c = define(f"c{i}", [], nat, c)
+        _set_height(x, i + 1)
+    claims = [(x.app(add, x.nat(i), x.nat(100 - i)), c) for i in range(10)]
+    for i in range(40):
+        s = define(f"s{i}", [], pairs, pair(fun(1, x.nat(9)), x.nat(i)))
+        _set_height(x, 1)
+        claims.append((first(s, x.app(add, x.nat(i), x.nat(1))), first(s, c)))
+    left = x.app(power, x.nat(3), x.nat(3 if bad else 6000000))
+    dividend = define("dividend", [], nat, left)
+    _set_height(x, 1)
+    right = define("right", [], nat, x.app(mod, dividend, x.nat(5 if bad else 1000007)))
+    _set_height(x, 2)
+    left = x.app(mod, left, x.nat(1000007))
+    proof = x.app(refl, right)
+    for lhs, rhs in reversed(claims):
+        let = {"name": x.name("h"), "type": x.app(eq, lhs, rhs), "value": x.app(refl, rhs), "body": proof, "nondep": False}
+        proof = x._expr(("letE", *let.values()), {"letE": let})
+    x.thm(x.name("bad" if bad else "good"), x.app(eq, left, right), proof)
     return x
 
 
@@ -818,6 +885,8 @@ TESTS = {
     "cases-on-extra-lambda": cases_on_extra_lambda,
     "nat-op-nested-match": nat_op_nested_match,
     "applied-projection": applied_projection,
+    "applied-projection-nat-ops": applied_projection_nat_ops,
+    "applied-projection-retry": applied_projection_retry,
     "nat-op-stuck": nat_op_stuck,
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,
