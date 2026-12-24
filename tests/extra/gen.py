@@ -701,6 +701,18 @@ def unit_like_cache(bad):
     return x
 
 
+def nat_op_stuck(bad, prelude):
+    """`c - (n + 1)` is `Nat.pred (c - n)` in one unfolding. With `c` an axiom neither evaluates, and
+    for `n = 10^9` unfolding `c - n` all the way does not end. The bad test swaps `pred` for `succ`, with `n = 3`: every checker unfolds it all."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Nat", "sub"), ("Nat", "pred"))
+    x.axiom(x.name("c"), nat)
+    sub = lambda n: x.app(x.const(x.name("Nat", "sub")), x.const(x.name("c")), x.nat(n))
+    step = x.const(x.name("Nat", "succ" if bad else "pred"))
+    n = 3 if bad else 10**9
+    claim("bad" if bad else "good", sub(n + 1), x.app(step, sub(n)))
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -716,6 +728,7 @@ TESTS = {
     "cases-on-arguments": cases_on_arguments,
     "cases-on-missing-lambda": cases_on_missing_lambda,
     "cases-on-extra-lambda": cases_on_extra_lambda,
+    "nat-op-stuck": nat_op_stuck,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
 }
 

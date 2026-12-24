@@ -21,8 +21,8 @@ MUTANTS = [
          new="        if depth < k.exprs.app_nargs(rhs) or"),
     dict(id="nat-op-operands-ignored", file="tc.mojo",
          why="two calls to the same native Nat operation are equal whatever their operands",
-         old="        if is_def_eq_args(k, tn, sn):\n            return (RS_TRUE, tn, sn)\n        k.failure",
-         new="        if True:\n            return (RS_TRUE, tn, sn)\n        k.failure"),
+         old="            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn) and is_def_eq_args(k, tn, sn)",
+         new="            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn)"),
     # -- definitional equality --
     dict(id="unit-like-cache-kept", file="kernel.mojo",
          why="which types are unit-like is remembered across declarations, where their ids are reused",

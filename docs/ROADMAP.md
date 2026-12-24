@@ -29,7 +29,7 @@ Performance changes are measured against the previous build on the same exports.
 - [ ] Measure the remaining Pestka and Gruszka rules on the Arena `perf/` tests, including proof arguments.
 - [x] Take the branch of a `casesOn` directly, without building its recursor (≈15% on `init`).
 - [x] Remember which types are unit-like within a declaration (nested structures took exponential time).
-- [x] Unfold the other side before evaluating a native Nat operation.
+- [x] Before evaluating a native Nat operation, try for a few steps to unfold the other side to the same call.
 - [x] Check dependent applications in groups and borrow argument spans during substitution.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.

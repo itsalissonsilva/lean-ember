@@ -82,6 +82,7 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
+comptime NAT_OP_STEPS: Int = 256  # see `agree_before_evaluating`
 
 
 def reject(msg: String) raises:
@@ -1369,36 +1370,50 @@ def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
     return k.exprs.k(f) == E_CONST and is_nat_bin_op(k, k.exprs.ga(f)) and k.native_nat_op(k.exprs.ga(f))
 
 
-def unfold_before_nat_op(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
-    """Put off evaluating a native Nat operation, whose operands may be slow to evaluate. Two
-    calls to the same operation are equal if their operands are (if not, that decides nothing);
-    otherwise unfold the other side one step. RS_UNKNOWN: nothing left to try before evaluating."""
-    var nothing = (RS_UNKNOWN, tn, sn)
-    var top = _is_native_nat_op_app(k, tn)
-    var sop = _is_native_nat_op_app(k, sn)
-    if top and sop:
-        if k.exprs.app_fn(tn) != k.exprs.app_fn(sn) or k.failure.contains(_failure_key(tn, sn)):
-            return nothing
-        if is_def_eq_args(k, tn, sn):
-            return (RS_TRUE, tn, sn)
-        k.failure.put(_failure_key(tn, sn), 1)
-        return nothing
-    if not top and not sop:
-        return nothing
-    var op = tn if top else sn
-    if k.exprs.k(k.exprs.gb(op)) == E_NAT and k.exprs.k(k.exprs.gb(k.exprs.ga(op))) == E_NAT:
-        return nothing  # evaluated at once
-    var other = sn if top else tn
-    var r = _delta(k, other) if delta_index(k, other) >= 0 else try_unfold_proj_app(k, other)
-    if r == NONE:
-        return nothing
-    return _cont(k, tn, r) if top else _cont(k, r, sn)
+def agree_unevaluated(mut k: Kernel, var tn: UInt32, var sn: UInt32) raises -> Bool:
+    """Whether unfolding the side that is not a native Nat operation leads to a call to the same
+    operation with equal operands."""
+    while True:
+        var top = _is_native_nat_op_app(k, tn)
+        var sop = _is_native_nat_op_app(k, sn)
+        if top and sop:
+            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn) and is_def_eq_args(k, tn, sn)
+        if top == sop:
+            return False
+        var other = sn if top else tn
+        other = _delta(k, other) if delta_index(k, other) >= 0 else try_unfold_proj_app(k, other)
+        if other == NONE:
+            return False
+        if top:
+            sn = other
+        else:
+            tn = other
+
+
+def agree_before_evaluating(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Try `agree_unevaluated` for a bounded number of steps, since evaluating a native Nat
+    operation may be slow. False decides nothing: the caller goes on as if it had not tried."""
+    var limit = k.step_limit
+    var eager = k.eager_reduce
+    k.step_limit = min(limit, k.steps + NAT_OP_STEPS)
+    var agree = False
+    try:
+        agree = agree_unevaluated(k, tn, sn)
+    except err:
+        k.eager_reduce = eager
+        if k.steps > k.step_limit:
+            if k.step_limit == limit:
+                raise err^
+            k.steps = k.step_limit  # an operation too large to start is charged all at once
+    k.step_limit = limit
+    return agree
 
 
 def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var tn = tn0
     var sn = sn0
     var fuel = LAZY_DELTA_FUEL
+    var tried = False
     while True:
         if fuel == 0:
             decline("lazy delta reduction fuel exhausted")
@@ -1407,14 +1422,10 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         if r != LUNDEF:
             return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
         var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
-        if closed:
-            var c = unfold_before_nat_op(k, tn, sn)
-            if c[0] == RS_CONTINUE:
-                tn = c[1]
-                sn = c[2]
-                continue
-            if c[0] != RS_UNKNOWN:
-                return c
+        if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
+            tried = True
+            if agree_before_evaluating(k, tn, sn):
+                return (RS_TRUE, tn, sn)
         if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)
             if tn2 != NONE:
