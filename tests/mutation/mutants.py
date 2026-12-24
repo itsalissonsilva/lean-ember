@@ -6,6 +6,23 @@ whose `old` text no longer matches fails the selftest, so the list cannot go sta
 """
 
 MUTANTS = [
+    # -- recursors --
+    dict(id="rec-type-defeq", file="inductive.mojo",
+         why="the type of an exported recursor only has to be definitionally equal to the derived one",
+         old="    if not _same_term(k, recs[found].type, ours.type):",
+         new="    if not is_def_eq(k, recs[found].type, ours.type):"),
+    dict(id="rec-rule-defeq", file="inductive.mojo",
+         why="the rules of an exported recursor only have to be definitionally equal to the derived ones",
+         old="        if not _same_term(k, recs[found].rule_rhs[i], ours.rule_rhs[i]):",
+         new="        if not is_def_eq(k, recs[found].rule_rhs[i], ours.rule_rhs[i]):"),
+    dict(id="rec-ignore-levels", file="inductive.mojo",
+         why="the universe levels of an exported recursor are not compared",
+         old="not levels_equiv_list(k, k.const_levels(a), k.const_levels(b)):",
+         new="False:"),
+    dict(id="rec-levels-by-id", file="inductive.mojo",
+         why="an exported recursor must have the same universe levels, not just equivalent ones",
+         old="not levels_equiv_list(k, k.const_levels(a), k.const_levels(b)):",
+         new="True:"),
     # -- reduction --
     dict(id="cases-on-any-arguments", file="loader.mojo",
          why="a definition that passes other arguments than the fields to a branch is taken for casesOn",

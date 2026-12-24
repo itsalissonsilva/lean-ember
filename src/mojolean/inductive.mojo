@@ -5,11 +5,11 @@ Apache-2.0). The checker derives recursors for mutual and nested inductive types
 compares them with the export.
 """
 
-from mojolean.store import NONE, E_BVAR, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
+from mojolean.store import NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
 from mojolean.env import ConstInfo, C_AXIOM, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
 from mojolean.kernel import Kernel
 from mojolean.hashmap import U32Map, U64Map, EMPTY32
-from mojolean.tc import reject, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level
+from mojolean.tc import reject, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level, levels_equiv_list
 
 
 struct IndSpec(Copyable, Movable):
@@ -1151,8 +1151,46 @@ def _contains(xs: List[UInt32], x: UInt32) -> Bool:
     return False
 
 
+def _same_term(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    """Are the terms the same, up to binder names, annotations, metadata and equivalent universe
+    levels? Lean compares levels exactly, but which ones it simplifies when it derives a recursor
+    depends on whether two levels are the same object in memory, so the ids cannot tell."""
+    var todo: List[UInt32] = [x, y]
+    var seen = U64Map()
+    while len(todo) > 0:
+        var b = todo.pop()
+        var a = todo.pop()
+        if a == b:
+            continue
+        var kind = k.exprs.k(a)
+        if k.exprs.k(b) != kind:
+            return False
+        var key = (UInt64(a) << 32) | UInt64(b)
+        if seen.contains(key):
+            continue
+        seen.put(key, 0)
+        if kind == E_SORT:
+            if not k.levels.is_equiv(k.exprs.ga(a), k.exprs.ga(b)):
+                return False
+        elif kind == E_CONST:
+            if k.exprs.ga(a) != k.exprs.ga(b) or not levels_equiv_list(k, k.const_levels(a), k.const_levels(b)):
+                return False
+        elif kind == E_APP or kind == E_LAM or kind == E_PI or kind == E_LET:
+            todo += [k.exprs.ga(a), k.exprs.ga(b), k.exprs.gb(a), k.exprs.gb(b)]
+            if kind == E_LET:
+                todo += [k.exprs.gc(a), k.exprs.gc(b)]
+        elif kind == E_PROJ:
+            if k.exprs.ga(a) != k.exprs.ga(b) or k.exprs.gb(a) != k.exprs.gb(b):
+                return False
+            todo += [k.exprs.gc(a), k.exprs.gc(b)]
+        else:
+            return False
+    return True
+
+
 def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
-    """The exported recursor must agree with the derived one."""
+    """The exported recursor must be the derived one, as in Lean's `checkPostponedRecursors`: a type
+    or rule that is only definitionally equal is rejected."""
     var found = -1
     for i in range(len(recs)):
         if recs[i].name == ours.name:
@@ -1174,12 +1212,12 @@ def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
         reject("recursor metadata disagrees with the derived recursor")
     if len(recs[found].rule_ctor) != len(ours.rule_ctor):
         reject("recursor rules disagree")
-    if not is_def_eq(k, recs[found].type, ours.type):
+    if not _same_term(k, recs[found].type, ours.type):
         reject("recursor type disagrees with the derived recursor")
     for i in range(len(ours.rule_ctor)):
         if recs[found].rule_ctor[i] != ours.rule_ctor[i] or recs[found].rule_nfields[i] != ours.rule_nfields[i]:
             reject("recursor rules disagree")
-        if not is_def_eq(k, recs[found].rule_rhs[i], ours.rule_rhs[i]):
+        if not _same_term(k, recs[found].rule_rhs[i], ours.rule_rhs[i]):
             reject("recursor rule disagrees with the derived rule")
 
 
