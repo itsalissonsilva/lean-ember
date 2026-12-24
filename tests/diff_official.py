@@ -16,10 +16,10 @@ if one of them does not accept an unchanged declaration; --keep saves those file
 ours or a "deep recursion" of the official checker on a mutant is only counted. LEANCHECKER must
 be of the Lean version of the export.
 
-These need no fix:
-- We check the primitives of primitives.mojo and compare universe levels completely; the official
-  kernel does not.
-- leanchecker may not find String.ofList when only a string literal needs it.
+These failures are expected:
+- We check the primitives of primitives.mojo and nat_primitives.mojo, and compare universe levels
+  completely; the official kernel does not.
+- leanchecker may not find String.ofList when only a string literal needs it. --full can help.
 - A declaration that has to unfold a theorem is only accepted with --full.
 """
 import argparse
@@ -306,7 +306,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--timeout", type=float, default=20.0)
-    ap.add_argument("--full", action="store_true", help="keep the proofs of the theorems it depends on")
+    ap.add_argument("--full", action="store_true", help="keep the proofs of the theorems it depends on (takes more memory)")
     ap.add_argument("--keep", type=Path, help="directory for the files with a disagreement")
     ap.add_argument("-v", action="store_true", help="print every verdict")
     args = ap.parse_args()
@@ -349,7 +349,7 @@ def main():
             bad = (ours, official) != ("accept", "accept")
         else:
             bad = (ours not in (official, "decline") and official != "deep recursion"
-                   or official not in ("accept", "reject", "deep recursion") or ours == "timeout")
+                   or official not in ("accept", "reject", "deep recursion") or ours not in ("accept", "reject", "decline"))
         if bad:
             failures += 1
             if args.keep:
