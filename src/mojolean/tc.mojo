@@ -19,6 +19,9 @@ from mojolean.store import (
     E_NAT,
     E_STR,
     E_PROJ,
+    L_SUCC,
+    L_MAX,
+    L_IMAX,
 )
 from mojolean.env import (
     C_DEFN,
@@ -304,11 +307,14 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.k(ftype) == E_PI:
             ftype = k.exprs.gb(ftype)
         else:
-            ftype = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
-            ftype = ensure_pi(k, ftype, e)
+            var inst = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
+            charge_instantiation(k, ftype)
+            ftype = ensure_pi(k, inst, e)
             ftype = k.exprs.gb(ftype)
             j = i
-    return k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    var type = k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    charge_instantiation(k, ftype)
+    return type
 
 
 def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
@@ -422,7 +428,9 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         r = whnf(k, r)
         if k.exprs.k(r) != E_PI:
             reject("invalid projection")
-        r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
+        var body = k.exprs.gb(r)
+        r = k.exprs.instantiate1(body, args[i])
+        charge_instantiation(k, body)
     # As in Lean4Lean's inferProj, inspect skipped field domains only when
     # the remaining constructor type has loose bound variables.
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(get_sort_level(k, type))
@@ -436,6 +444,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
             if maybe_prop and not is_prop(k, dom):
                 reject("invalid projection: dependent data field of a proposition")
             r = k.exprs.instantiate1(body, k.exprs.proj(sname, UInt32(i), struct_e))
+            charge_instantiation(k, body)
         else:
             r = body
     r = whnf(k, r)
@@ -519,11 +528,18 @@ def nat_lit_ext(mut k: Kernel, e: UInt32) -> UInt32:
     return NONE
 
 
-def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
+def nat_lit_pred(mut k: Kernel, v: BigNat) raises -> UInt32:
+    """The literal `v - 1`, for `v > 0`. In an `attempt` its size counts as steps."""
+    if k.attempting:
+        k.charge(v.bit_length() // 64)
+    return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+
+
+def nat_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     var v = k.nat_val(e)
     if v.is_zero():
         return k.e_nat_zero
-    return k.exprs.app(k.e_nat_succ, k.mk_nat(nat_sub(v, BigNat.from_u64(1))))
+    return k.exprs.app(k.e_nat_succ, nat_lit_pred(k, v))
 
 
 def string_ctor_name(k: Kernel) -> UInt32:
@@ -762,7 +778,16 @@ def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_
     return reduce_proj_core(k, sname, idx, c)
 
 
-def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
+def charge_instantiation(mut k: Kernel, body: UInt32) raises:
+    """In an `attempt`, count the terms that an instantiation of `body` has just visited, which
+    may all exist already, or those created since the last step if they are more."""
+    if k.attempting and k.exprs.has_loose(body):
+        var size = k.exprs.size()
+        k.charge(max(k.exprs.inst_map.count, size - k.counted_size) // 16)
+        k.counted_size = size
+
+
+def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
     """Consume the leading lambdas and reapply any remaining arguments."""
     var m = 0
     var body = f
@@ -770,6 +795,7 @@ def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
         body = k.exprs.gb(body)
         m += 1
     var inst = k.exprs.instantiate_rev_span(body, Span(args)[:m])
+    charge_instantiation(k, body)
     return k.exprs.mk_app_range(inst, args, m, len(args))
 
 
@@ -803,7 +829,9 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
             var args = k.exprs.app_args(e)
             r = whnf_core(k, k.exprs.mk_apps(f, args), cheap_proj)
     elif kind == E_LET:
-        r = whnf_core(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), cheap_proj)
+        var body = k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e))
+        charge_instantiation(k, k.exprs.gc(e))
+        r = whnf_core(k, body, cheap_proj)
     else:
         var m = reduce_proj(k, k.exprs.ga(e), Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
         if m != NONE:
@@ -1130,7 +1158,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if tk == E_PI and sk == E_PI:
         return _lb(is_def_eq_binding(k, t, s, E_PI))
     if tk == E_SORT and sk == E_SORT:
-        return _lb(k.levels.is_equiv(k.exprs.ga(t), k.exprs.ga(s)))
+        return _lb(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))
     if (tk == E_NAT and sk == E_NAT) or (tk == E_STR and sk == E_STR):
         return _lb(t == s)
     return LUNDEF
@@ -1147,11 +1175,45 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
+def _levels_equiv_in_attempt(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    """`LevelStore.is_equiv`, counting 16 visited levels as a step. It walks both levels as trees:
+    once to normalize them, and in `leq` for two cases per parameter on the right of an `imax`,
+    which it visits twice."""
+    var todo: List[UInt32] = [x, y]
+    var visits = 0
+    while len(todo) > 0 and visits <= 16 * ATTEMPT_STEPS:
+        var l = todo.pop()
+        visits += 1
+        var kind = k.levels.kind[Int(l)]
+        if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.ga(l))
+        if kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+        if kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+    if len(todo) > 0:
+        k.charge(ATTEMPT_STEPS + 1)
+    k.charge(visits // 16)
+    if k.levels.normalize(x) == k.levels.normalize(y):
+        return True
+    var split = List[UInt32]()
+    k.levels._collect_imax_params(x, False, split)
+    k.levels._collect_imax_params(y, False, split)
+    k.charge((visits << min(len(split), 16)) // 16)
+    return k.levels.is_equiv(x, y)
+
+
+def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    if k.attempting and x != y:
+        return _levels_equiv_in_attempt(k, x, y)
+    return k.levels.is_equiv(x, y)
+
+
 def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) raises -> Bool:
     if len(a) != len(b):
         return False
     for i in range(len(a)):
-        if not k.levels.is_equiv(a[i], b[i]):
+        if not levels_equiv(k, a[i], b[i]):
             return False
     return True
 
@@ -1300,12 +1362,15 @@ def attempt[
     kind: Int, f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
 ](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     """Run `f`, which may find that two terms agree without some costly work, for a bounded number
-    of steps. False decides nothing: the caller goes on as if it had not tried. After enough
-    steps in vain, the declaration stops trying attempts of that `kind`. Within another attempt
-    only Nat operations are tried: the rest would use up its steps."""
+    of steps; the terms it creates count too. False decides nothing: the caller goes on as if it
+    had not tried. After enough steps in vain, the declaration stops trying attempts of that
+    `kind`. Within another attempt only Nat operations are tried: the rest would use up its
+    steps."""
     if k.wasted_steps[kind] >= WASTED_STEPS or (k.attempting and kind != A_NAT_OP):
         return False
     var nested = k.attempting
+    if not nested:
+        k.counted_size = k.exprs.size()
     k.attempting = True
     var limit = k.step_limit
     var eager = k.eager_reduce
@@ -1443,12 +1508,12 @@ def is_nat_zero(k: Kernel, t: UInt32) -> Bool:
     return k.exprs.k(t) == E_NAT and k.nat_is_zero(k.exprs.ga(t))
 
 
-def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
+def nat_succ_of(mut k: Kernel, t: UInt32) raises -> UInt32:
     if k.exprs.k(t) == E_NAT:
         var v = k.nat_val(t)
         if v.is_zero():
             return NONE
-        return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+        return nat_lit_pred(k, v)
     if k.exprs.k(t) == E_APP and k.exprs.ga(t) == k.e_nat_succ:
         return k.exprs.gb(t)
     return NONE
