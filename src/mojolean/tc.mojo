@@ -1362,6 +1362,39 @@ def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return _lb(is_def_eq_core(k, tp, sp))
 
 
+def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
+    if not k.nat_validated or k.exprs.k(e) != E_APP or k.exprs.app_nargs(e) != 2:
+        return False
+    var f = k.exprs.app_fn(e)
+    return k.exprs.k(f) == E_CONST and is_nat_bin_op(k, k.exprs.ga(f)) and k.native_nat_op(k.exprs.ga(f))
+
+
+def unfold_before_nat_op(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
+    """Put off evaluating a native Nat operation, whose operands may be slow to evaluate. Two
+    calls to the same operation are equal if their operands are (if not, that decides nothing);
+    otherwise unfold the other side one step. RS_UNKNOWN: nothing left to try before evaluating."""
+    var nothing = (RS_UNKNOWN, tn, sn)
+    var top = _is_native_nat_op_app(k, tn)
+    var sop = _is_native_nat_op_app(k, sn)
+    if top and sop:
+        if k.exprs.app_fn(tn) != k.exprs.app_fn(sn) or k.failure.contains(_failure_key(tn, sn)):
+            return nothing
+        if is_def_eq_args(k, tn, sn):
+            return (RS_TRUE, tn, sn)
+        k.failure.put(_failure_key(tn, sn), 1)
+        return nothing
+    if not top and not sop:
+        return nothing
+    var op = tn if top else sn
+    if k.exprs.k(k.exprs.gb(op)) == E_NAT and k.exprs.k(k.exprs.gb(k.exprs.ga(op))) == E_NAT:
+        return nothing  # evaluated at once
+    var other = sn if top else tn
+    var r = _delta(k, other) if delta_index(k, other) >= 0 else try_unfold_proj_app(k, other)
+    if r == NONE:
+        return nothing
+    return _cont(k, tn, r) if top else _cont(k, r, sn)
+
+
 def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var tn = tn0
     var sn = sn0
@@ -1373,7 +1406,16 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         var r = is_def_eq_offset(k, tn, sn)
         if r != LUNDEF:
             return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
-        if (not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)) or k.eager_reduce:
+        var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
+        if closed:
+            var c = unfold_before_nat_op(k, tn, sn)
+            if c[0] == RS_CONTINUE:
+                tn = c[1]
+                sn = c[2]
+                continue
+            if c[0] != RS_UNKNOWN:
+                return c
+        if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)
             if tn2 != NONE:
                 return (RS_TRUE if is_def_eq_core(k, tn2, sn) else RS_FALSE, tn2, sn)
