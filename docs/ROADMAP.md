@@ -31,6 +31,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Remember which types are unit-like within a declaration (nested structures took exponential time).
 - [x] Before evaluating a native Nat operation, try for a few steps to unfold the other side to the same call.
 - [x] Compare the branches that conditionals take before their other arguments.
+- [x] Compare the structures and arguments of two applications of the same projection before reducing it.
 - [x] Check dependent applications in groups and borrow argument spans during substitution.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
