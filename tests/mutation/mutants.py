@@ -27,6 +27,10 @@ MUTANTS = [
          why="two calls to the same function are equal if both take a branch, whichever it is",
          old="    return branch != tn and branch == take_branch(k, sn)",
          new="    return branch != tn and take_branch(k, sn) != sn"),
+    dict(id="untaken-branch-accepted", file="tc.mojo",
+         why="a match is equal to any of its branches, taken or not",
+         old="    return take_branch(k, tn) == sn",
+         new="    return True"),
     # -- definitional equality --
     dict(id="unit-like-cache-kept", file="kernel.mojo",
          why="which types are unit-like is remembered across declarations, where their ids are reused",

@@ -809,34 +809,20 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
     return i >= 0 and k.env.consts[i].unfold_first
 
 
-def matched_parameter(k: Kernel, value: UInt32) -> Int:
-    """The parameter that a definition matches on first, or -1. Its body applies the recursor of a
-    non-recursive type, or an earlier definition of this kind, to that parameter."""
-    if k.exprs.has_loose(value):  # ill-typed, but its check may still be queued
-        return -1
+def is_match(k: Kernel, value: UInt32) -> Bool:
+    """Whether the body of a definition applies the recursor of a non-recursive type, or an
+    earlier definition of this kind, as `cond` and `dite` do."""
     var body = value
-    var arity = 0
     while k.exprs.k(body) == E_LAM:
         body = k.exprs.gb(body)
-        arity += 1
     var f = k.exprs.app_fn(body)
-    var i = k.env.find(k.exprs.ga(f)) if k.exprs.k(f) == E_CONST else -1
+    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == E_CONST else -1
     if i < 0:
-        return -1
-    ref c = k.env.consts[i]
-    var at = c.matches_on
-    if c.kind == C_REC:
-        var ind = k.env.find(c.induct)
-        if ind < 0 or k.env.consts[ind].is_rec:
-            return -1
-        at = c.num_params + c.num_motives + c.num_minors + c.num_indices
-    var after = k.exprs.app_nargs(body) - 1 - at
-    if at < 0 or after < 0:
-        return -1
-    for _ in range(after):
-        body = k.exprs.ga(body)
-    var major = k.exprs.gb(body)
-    return arity - 1 - Int(k.exprs.ga(major)) if k.exprs.k(major) == E_BVAR else -1
+        return False
+    if k.env.consts[i].kind != C_REC:
+        return k.env.consts[i].is_match
+    var ind = k.env.find(k.env.consts[i].induct)
+    return ind >= 0 and not k.env.consts[ind].is_rec
 
 
 def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
@@ -1266,7 +1252,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var idx = k.env.size()
         if safety == SAFE:
             ci.unfold_first = discards_argument(k, value)
-            ci.matches_on = matched_parameter(k, value)
+            ci.is_match = is_match(k, value)
             find_cases_on(k, value, ci)
             _defer(k, ld, ci^, T_DEF, string_prim)
             # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its

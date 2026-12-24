@@ -73,7 +73,8 @@ a nested call without caching open terms across scopes.
 Unfolding a definition whose body starts with a lambda consumes the supplied
 arguments directly. For example, when `f x := g (h x)` and `g` ignores its argument,
 the checker unfolds `f` and `g` before attempting to compare the arguments of two
-calls to `f`. If both calls match on a constructor, it first compares the branches they take.
+calls to `f`. If `f` is a match, such as `cond`, it first looks for the branch each call takes, within a
+step limit (`attempt`).
 This changes which reduction it tries first. It still checks the type of each argument and
 compares the resulting terms.
 

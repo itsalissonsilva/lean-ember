@@ -714,15 +714,45 @@ def nat_op_stuck(bad, prelude):
     return x
 
 
+def _set_height(x, height):
+    """Set the definitional height of the last definition, which decides what to unfold first."""
+    next(r["def"] for r in reversed(x.rows) if "def" in r)["hints"] = {"regular": height}
+
+
 def taken_branch(bad, prelude):
     """`pick true 1 2` and `pick true 1 3` take the same branch, 1; `pick true 0 2` takes another."""
     x, nat, define, claim, fun = _cases_env(prelude, ("Bool",))
     v, bool_ = x.bvar, x.const(x.name("Bool"))
     rec = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(x.name("x"), bool_, nat))
     pick = define("pick", [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2)))
-    next(r["def"] for r in reversed(x.rows) if "def" in r)["hints"] = {"regular": 1}  # else its calls are only unfolded
+    _set_height(x, 1)  # else its calls are only unfolded
     true = x.const(x.name("Bool", "true"))
     claim("bad" if bad else "good", x.app(pick, true, x.nat(0 if bad else 1), x.nat(2)), x.app(pick, true, x.nat(1), x.nat(3)))
+    return x
+
+
+def untaken_branch(bad, prelude):
+    """`choose false (fun _ => alias) slow = alias`: the branch with the other side is not taken. It
+    holds by unfolding `alias` to `slow`, a loop of 10^9 steps that must not be evaluated. In the
+    bad test `slow` is a loop of 3 steps, and `alias` another number."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",))
+    v, b, one, bool_ = x.bvar, x.name("x"), x.lnum(1), x.const(x.name("Bool"))
+    to_nat = x.pi(b, nat, nat)
+    rec = x.app(x.const(x.name("Nat", "rec"), one), fun(1, nat))
+    loop = define("loop", [nat], nat, x.app(rec, x.nat(3), fun(2, v(0)), v(0)))
+    _set_height(x, 1)
+    ident = define("ident", [nat], nat, v(0))
+    _set_height(x, 1)
+    ident2 = define("ident2", [nat], nat, x.app(ident, v(0)))
+    _set_height(x, 2)
+    slow = define("slow", [], nat, x.app(loop, x.nat(3 if bad else 10**9)))
+    _set_height(x, 2)
+    alias = define("alias", [], nat, x.app(ident2, x.nat(4) if bad else slow))
+    _set_height(x, 3)
+    rec = x.app(x.const(x.name("Bool", "rec"), one), x.lam(b, bool_, nat))
+    choose = define("choose", [bool_, to_nat, nat], nat, x.app(rec, v(0), x.app(v(1), x.nat(0)), v(2)))
+    _set_height(x, 1)
+    claim("bad" if bad else "good", x.app(choose, x.const(x.name("Bool", "false")), fun(1, alias), slow), alias)
     return x
 
 
@@ -743,6 +773,7 @@ TESTS = {
     "cases-on-extra-lambda": cases_on_extra_lambda,
     "nat-op-stuck": nat_op_stuck,
     "taken-branch": taken_branch,
+    "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
 }
 

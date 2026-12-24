@@ -82,9 +82,12 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
-# steps of one `attempt`, and of failed ones in a declaration
+# steps of one `attempt`, and of the failed ones of a kind in a declaration
 comptime ATTEMPT_STEPS: Int = 256
 comptime WASTED_STEPS: Int = 4096
+# kinds of `attempt`, each with its own count of failed steps
+comptime A_NAT_OP: Int = 0
+comptime A_BRANCH: Int = 1
 
 
 def reject(msg: String) raises:
@@ -1279,24 +1282,20 @@ def _cont(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UI
 
 
 def has_argument(k: Kernel, var app: UInt32, target: UInt32) -> Bool:
-    """Whether `target` is an argument of `app`, or the body of one that is a lambda (a branch)."""
     while k.exprs.k(app) == E_APP:
-        var a = k.exprs.gb(app)
-        while k.exprs.k(a) == E_LAM and a != target:
-            a = k.exprs.gb(a)
-        if a == target:
+        if k.exprs.gb(app) == target:
             return True
         app = k.exprs.ga(app)
     return False
 
 
 def attempt[
-    f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
+    kind: Int, f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
 ](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     """Run `f`, which may find that two terms agree without some costly work, for a bounded number
     of steps. False decides nothing: the caller goes on as if it had not tried. After enough
-    steps in vain, the declaration stops trying."""
-    if k.wasted_steps >= WASTED_STEPS:
+    steps in vain, the declaration stops trying attempts of that `kind`."""
+    if k.wasted_steps[kind] >= WASTED_STEPS:
         return False
     var limit = k.step_limit
     var eager = k.eager_reduce
@@ -1313,32 +1312,57 @@ def attempt[
             k.steps = k.step_limit  # an operation too large to start is charged all at once
     k.step_limit = limit
     if not agree:
-        k.wasted_steps += k.steps - start
+        k.wasted_steps[kind] += k.steps - start
     return agree
 
 
 def take_branch(mut k: Kernel, e0: UInt32) raises -> UInt32:
-    """Unfold `e0` while it matches on a constructor, or on a call that leads to one this way."""
+    """Unfold `e0` while it is a match (`is_match`). Only for `attempt`: large branches count as
+    more steps."""
     var e = e0
     while True:
         var i = delta_index(k, e)
-        if i < 0 or k.env.consts[i].matches_on < 0:
+        if i < 0 or not k.env.consts[i].is_match:
             return e
-        var after = k.exprs.app_nargs(e) - 1 - k.env.consts[i].matches_on
-        if after < 0:
-            return e
-        var major = e
-        for _ in range(after):
-            major = k.exprs.ga(major)
-        major = k.exprs.gb(major)
-        if not is_constructor_app(k, major) and not is_constructor_app(k, take_branch(k, major)):
-            return e
+        var size = k.exprs.size()
         e = _delta(k, e)
+        k.charge((k.exprs.size() - size) // 16)
+
+
+def _may_be_decided(k: Kernel, var e: UInt32, depth: Int = 4) -> Bool:
+    """Whether `e` is a match that may be worth unfolding: with local variables, only if an
+    argument is a constant constructor (`true`), or a match of this kind."""
+    var i = delta_index(k, e)
+    if depth == 0 or i < 0 or not k.env.consts[i].is_match:
+        return False
+    if not k.exprs.has_fvar(e):
+        return True
+    while k.exprs.k(e) == E_APP:
+        var a = k.exprs.gb(e)
+        if (k.exprs.k(a) == E_CONST and is_constructor_app(k, a)) or _may_be_decided(k, a, depth - 1):
+            return True
+        e = k.exprs.ga(e)
+    return False
 
 
 def take_same_branch(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
     var branch = take_branch(k, tn)
     return branch != tn and branch == take_branch(k, sn)
+
+
+def branch_is(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    return take_branch(k, tn) == sn
+
+
+def may_take(k: Kernel, app: UInt32, target: UInt32) -> Bool:
+    """Whether `app` is a match with a branch `fun _ => target`."""
+    var e = app
+    while k.exprs.k(e) == E_APP:
+        var a = k.exprs.gb(e)
+        if k.exprs.k(a) == E_LAM and k.exprs.gb(a) == target:
+            return _may_be_decided(k, app)
+        e = k.exprs.ga(e)
+    return False
 
 
 def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
@@ -1360,6 +1384,10 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
     var ht = k.env.consts[dt].hint_height
     var hsk = k.env.consts[ds].hint_kind
     var hs = k.env.consts[ds].hint_height
+    if may_take(k, tn, sn) and attempt[A_BRANCH, branch_is](k, tn, sn):
+        return (RS_TRUE, tn, sn)
+    if may_take(k, sn, tn) and attempt[A_BRANCH, branch_is](k, sn, tn):
+        return (RS_TRUE, tn, sn)
     # Reducing an enclosing application can expose the other side unchanged,
     # for example when the selected branch of a conditional is the target.
     if hint_lt(htk, ht, hsk, hs):
@@ -1381,7 +1409,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         and not k.failure.contains(_failure_key(tn, sn))
     ):
         # Calls whose matches are decided may agree without comparing the arguments they discard.
-        if k.env.consts[dt].matches_on >= 0 and attempt[take_same_branch](k, tn, sn):
+        if _may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
             return (RS_TRUE, tn, sn)
         var lt = k.const_levels(k.exprs.app_fn(tn))
         var ls = k.const_levels(k.exprs.app_fn(sn))
@@ -1467,7 +1495,7 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
         if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
             tried = True
-            if attempt[agree_unevaluated](k, tn, sn):
+            if attempt[A_NAT_OP, agree_unevaluated](k, tn, sn):
                 return (RS_TRUE, tn, sn)
         if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)

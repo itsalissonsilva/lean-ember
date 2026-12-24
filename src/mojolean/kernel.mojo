@@ -109,7 +109,7 @@ struct Kernel(Movable):
     # (tc.mojo); the steps of those that fail add up in `wasted_steps`.
     var steps: Int
     var step_limit: Int
-    var wasted_steps: Int
+    var wasted_steps: Array[Int, 2]
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -199,7 +199,7 @@ struct Kernel(Movable):
         self.eager_reduce = False
         self.steps = 0
         self.step_limit = NO_LIMIT
-        self.wasted_steps = 0
+        self.wasted_steps = Array[Int, 2](fill=0)
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -401,7 +401,7 @@ struct Kernel(Movable):
         self.infer_i.clear()
         self.infer_c.clear()
         self.stable_limit = 0
-        self.wasted_steps = 0
+        self.wasted_steps = Array[Int, 2](fill=0)
         self.whnf_core_c.clear()
         self.whnf_c.clear()
         self.unfold_c.clear()
