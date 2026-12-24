@@ -9,7 +9,7 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE, E_LAM, E_APP, E_CONST
+from mojolean.store import NONE, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -55,6 +55,7 @@ comptime T_OPAQUE: UInt8 = 4
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
 # `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
 comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+comptime MATCH_SIZE_LIMIT: Int = 4096
 
 # Queued declarations are checked once this many are waiting, while their expressions are
 # still in cache; `-D TASK_BATCH=N` changes it (CI also runs with every check at the end).
@@ -809,6 +810,105 @@ def discards_argument(k: Kernel, value: UInt32) -> Bool:
     return i >= 0 and k.env.consts[i].unfold_first
 
 
+def match_size(k: Kernel, value: UInt32) -> Int:
+    """The size of a definition that is a match, else 0. The body of a match applies the recursor
+    of a non-recursive type, or an earlier match, as `cond` and `dite` do. The size counts the
+    terms that unfolding instantiates, up to a limit."""
+    var body = value
+    while k.exprs.k(body) == E_LAM:
+        body = k.exprs.gb(body)
+    var f = k.exprs.app_fn(body)
+    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == E_CONST else -1
+    if i < 0:
+        return 0
+    if k.env.consts[i].kind == C_REC:
+        var ind = k.env.find(k.env.consts[i].induct)
+        if ind < 0 or k.env.consts[ind].is_rec:
+            return 0
+    elif k.env.consts[i].match_size == 0:
+        return 0
+    var todo: List[UInt32] = [body]
+    var size = 1
+    while len(todo) > 0 and size < MATCH_SIZE_LIMIT:
+        var e = todo.pop()
+        if not k.exprs.has_loose(e):
+            continue
+        size += 1
+        var kind = k.exprs.k(e)
+        if kind == E_BVAR:
+            continue
+        if kind != E_PROJ:
+            todo.append(k.exprs.ga(e))
+            todo.append(k.exprs.gb(e))
+        if kind == E_LET or kind == E_PROJ:
+            todo.append(k.exprs.gc(e))
+    return size
+
+
+def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
+    """Recognize `casesOn` by its value, not its name: a recursor applied to parameters of the
+    definition, where each minor premise takes exactly the constructor's fields and the induction
+    hypotheses and passes exactly the fields, in order, to a parameter. The type is never a
+    proposition: with the Lean 4.38 rules, a recursor does not evaluate a proof."""
+    if k.exprs.has_loose(value):  # ill-typed, but its check may still be queued
+        return
+    var body = value
+    var arity = 0
+    while k.exprs.k(body) == E_LAM:
+        body = k.exprs.gb(body)
+        arity += 1
+    var f = k.exprs.app_fn(body)
+    if arity == 0 or k.exprs.k(f) != E_CONST:
+        return
+    var r = k.env.find(k.exprs.ga(f))
+    if r < 0:
+        return
+    ref c = k.env.consts[r]
+    if c.kind != C_REC or c.k or c.num_motives != 1 or len(c.rule_ctor) != c.num_minors:
+        return
+    var ind = k.env.find(c.induct)
+    if ind < 0:
+        return
+    var sort = k.env.consts[ind].type
+    while k.exprs.k(sort) == E_PI:
+        sort = k.exprs.gb(sort)
+    if k.exprs.k(sort) != E_SORT or not k.levels.is_not_zero(k.exprs.ga(sort)):
+        return
+    var args = k.exprs.app_args(body)
+    if len(args) != c.num_params + 1 + c.num_minors + c.num_indices + 1:
+        return
+    var major = args[len(args) - 1]
+    if k.exprs.k(major) != E_BVAR:
+        return
+    var minors = List[Int](capacity=c.num_minors)
+    for j in range(c.num_minors):
+        var m = args[c.num_params + 1 + j]
+        var depth = 0
+        while k.exprs.k(m) == E_LAM:
+            m = k.exprs.gb(m)
+            depth += 1
+        var nf = c.rule_nfields[j]
+        # The body of the recursor's rule applies the minor premise to the fields and hypotheses.
+        var rhs = c.rule_rhs[j]
+        while k.exprs.k(rhs) == E_LAM:
+            rhs = k.exprs.gb(rhs)
+        if depth != k.exprs.app_nargs(rhs) or k.exprs.app_nargs(m) != nf:
+            return
+        # the last field first: field `q` is bound variable `depth - 1 - q`
+        for i in range(depth - nf, depth):
+            var a = k.exprs.gb(m)
+            if k.exprs.k(a) != E_BVAR or Int(k.exprs.ga(a)) != i:
+                return
+            m = k.exprs.ga(m)
+        if k.exprs.k(m) != E_BVAR or Int(k.exprs.ga(m)) < depth:
+            return
+        minors.append(arity - 1 - (Int(k.exprs.ga(m)) - depth))
+    ci.cases_rec = r
+    ci.cases_arity = arity
+    ci.cases_major = arity - 1 - Int(k.exprs.ga(major))
+    ci.cases_minors = minors^
+
+
 def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string_prim: Bool = False):
     """Add a declaration to the environment now and queue its check."""
     var safety = ci.safety
@@ -1172,6 +1272,8 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var idx = k.env.size()
         if safety == SAFE:
             ci.unfold_first = discards_argument(k, value)
+            ci.match_size = match_size(k, value)
+            find_cases_on(k, value, ci)
             _defer(k, ld, ci^, T_DEF, string_prim)
             # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
             # own check fails, that failure comes first anyway.

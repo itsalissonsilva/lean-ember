@@ -28,12 +28,17 @@ META = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"},
                  "format": {"version": "3.1.0"},
                  "lean": {"githash": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9", "version": "4.36.0"}}}
 
+# For tests of code that only runs with the Lean 4.38 rules.
+META_438 = {"meta": {"exporter": {"name": "lean4export", "version": "3.2.0"},
+                     "format": {"version": "3.2.0"},
+                     "lean": {"githash": "4b0b4e960f459d46bcc702df65fcda065cba602f", "version": "4.38.0-rc1"}}}
+
 
 class Export:
     """Writes an export with dense, hash-consed name, level and expression tables."""
 
-    def __init__(self):
-        self.rows = [META]
+    def __init__(self, meta=META):
+        self.rows = [meta]
         self.names = {(): 0}
         self.levels = {("zero",): 0}
         self.exprs = {}
@@ -560,6 +565,311 @@ def quot_not_quotient(bad):
     return x
 
 
+def _cases_env(prelude, *roots):
+    """An export with Nat, Eq and `roots`, and helpers for definitions that apply a recursor:
+    `define(name, binders, result, value)` and `claim(name, lhs, rhs)`, a theorem by `rfl`."""
+    x = Export()
+    x.import_closure(prelude, [("Nat",), ("Eq",), *roots])
+    nat = x.const(x.name("Nat"))
+    one = x.lnum(1)
+    b = x.name("x")
+
+    def define(name, binders, result, value):
+        for dom in reversed(binders):
+            result, value = x.pi(b, dom, result), x.lam(b, dom, value)
+        x.defn(x.name(name), result, value)
+        return x.const(x.name(name))
+
+    def claim(name, lhs, rhs):
+        x.thm(x.name(name), x.app(x.const(x.name("Eq"), one), nat, lhs, rhs),
+              x.app(x.const(x.name("Eq", "refl"), one), nat, rhs))
+
+    def fun(n, body, dom=nat):
+        for _ in range(n):
+            body = x.lam(b, dom, body)
+        return body
+
+    return x, nat, define, claim, fun
+
+
+def cases_on_hypothesis(bad, prelude):
+    """`f t z s := Nat.rec z (fun n ih => s ih) t` has the shape of `casesOn`, but passes on the
+    induction hypothesis: `f 3 7 id` is 7. Taken for `casesOn` it would be `id 2`."""
+    x, nat, define, claim, fun = _cases_env(prelude)
+    v = x.bvar
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, nat))
+    f = define("f", [nat, nat, x.pi(x.name("x"), nat, nat)], nat,
+               x.app(rec, v(1), fun(2, x.app(v(2), v(0))), v(2)))
+    claim("bad" if bad else "good", x.app(f, x.nat(3), x.nat(7), fun(1, v(0))), x.nat(2 if bad else 7))
+    return x
+
+
+def cases_on_arguments(bad, prelude):
+    """`f p m := Prod.rec (fun a b => m b a) p` has the shape of `casesOn`, but swaps the fields:
+    `f (1, 2) (fun a b => a)` is 2, not 1. Both tests also use two definitions that only choose a
+    branch, one with the order of `casesOn` and one with the major premise last."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
+    v = x.bvar
+    fn = x.pi(x.name("x"), nat, nat)
+    fn2 = x.pi(x.name("x"), nat, fn)
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, fn))
+    first = define("majorFirst", [nat, fn, fn2], fn, x.app(rec, v(1), fun(1, x.lam(x.name("x"), fn, x.app(v(2), v(1)))), v(2)))
+    last = define("majorLast", [fn, fn2, nat], fn, x.app(rec, v(2), fun(1, x.lam(x.name("x"), fn, x.app(v(3), v(1)))), v(0)))
+    zero, succ = fun(1, v(0)), fun(2, v(1))
+    claim("firstSucc", x.app(first, x.nat(3), zero, succ, x.nat(5)), x.nat(2))
+    claim("firstZero", x.app(first, x.nat(0), zero, succ, x.nat(5)), x.nat(5))
+    claim("lastSucc", x.app(last, zero, succ, x.nat(3), x.nat(5)), x.nat(2))
+    pair = x.app(x.const(x.name("Prod"), 0, 0), nat, nat)
+    f = define("f", [pair, fn2], nat,
+               x.app(x.const(x.name("Prod", "rec"), x.lnum(1), 0, 0), nat, nat, x.lam(x.name("x"), pair, nat),
+                     fun(2, x.app(v(2), v(0), v(1))), v(1)))
+    p = x.app(x.const(x.name("Prod", "mk"), 0, 0), nat, nat, x.nat(1), x.nat(2))
+    claim("bad" if bad else "good", x.app(f, p, fun(2, v(1))), x.nat(1 if bad else 2))
+    return x
+
+
+def cases_on_missing_lambda(bad, prelude):
+    """`f t z s := Nat.rec z (fun n => s n) t` still passes the induction hypothesis to `s n`:
+    `f 1 z (fun _ ih => ih)` is `z`. Taken for `casesOn` it would be `fun ih => ih` for every `z`,
+    and `f 1 1 s = f 1 0 s` would prove `1 = 0`."""
+    x, nat, define, claim, fun = _cases_env(prelude)
+    b, v = x.name("x"), x.bvar
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, nat))
+    f = define("f", [nat, nat, x.pi(b, nat, x.pi(b, nat, nat))], nat,
+               x.app(rec, v(1), fun(1, x.app(v(1), v(0))), v(2)))
+    s = fun(2, v(0))
+    claim("bad" if bad else "good", x.app(f, x.nat(1), x.nat(1), s), x.app(f, x.nat(1), x.nat(0), s) if bad else x.nat(1))
+    return x
+
+
+def cases_on_extra_lambda(bad, prelude):
+    """`f t z s := Nat.rec z (fun n ih y => s n) t` drops its next argument: for `s := fun _ m => m`,
+    `f 1 z s (fun _ => 0) 1` is 1. Taken for `casesOn` it would be `(fun _ => 0) 1`."""
+    x, nat, define, claim, fun = _cases_env(prelude)
+    b, v = x.name("x"), x.bvar
+    fn = x.pi(b, nat, nat)
+    fn2 = x.pi(b, fn, fn)
+    rec = x.app(x.const(x.name("Nat", "rec"), x.lnum(1)), fun(1, fn2))
+    minor = fun(1, x.lam(b, fn2, x.lam(b, fn, x.app(v(3), v(2)))))
+    f = define("f", [nat, fn2, x.pi(b, nat, fn)], fn2, x.app(rec, v(1), minor, v(2)))
+    zero = fun(1, x.nat(0))
+    lhs = x.app(f, x.nat(1), fun(1, zero, fn), fun(2, v(0)), zero, x.nat(1))
+    claim("bad" if bad else "good", lhs, x.nat(0 if bad else 1))
+    return x
+
+
+def unit_like_cache(bad):
+    """Whether a type is unit-like is only remembered within a declaration: `Empty A` is, for a
+    local `A` whose expression id the next theorem reuses, so its `Other A` gets the id of
+    `Empty A`. `Other A` has no fields either in the good test, and one of type `A` in the bad one."""
+    x = Export(META_438)
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    motive_level = x.name("u")
+
+    def structure(name, field):
+        ind, mk, rec = x.name(name), x.name(name, "mk"), x.name(name, "rec")
+        I, c, n = x.const(ind), x.const(mk), int(field)
+        args = [v(0)] if field else []
+        bind = lambda binder, dom, body: binder(b, dom, body) if field else body
+        ctor = x.pi(b, type_, bind(x.pi, v(0), x.app(I, v(n))))
+        motive = x.pi(b, x.app(I, v(0)), x.sort(x.lparam(motive_level)))
+        minor = bind(x.pi, v(1), x.app(v(n), x.app(c, v(1 + n), *args)))
+        rec_type = x.pi(b, type_, x.pi(b, motive, x.pi(b, minor, x.pi(b, x.app(I, v(2)), x.app(v(2), v(0))))))
+        rule = x.lam(b, type_, x.lam(b, motive, x.lam(b, minor, bind(x.lam, v(2), x.app(v(n), *args)))))
+        shared = {"isUnsafe": False, "numParams": 1}
+        x.rows.append({"inductive": {
+            "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [], "name": mk, "numFields": n, "type": ctor}],
+            "recs": [{**shared, "all": [ind], "k": False, "levelParams": [motive_level], "name": rec, "numIndices": 0,
+                      "numMinors": 1, "numMotives": 1, "rules": [{"ctor": mk, "nfields": n, "rhs": rule}],
+                      "type": rec_type}],
+            "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": True, "hasLargeElim": True,
+                       "hasProjections": True, "isImpredicative": False, "isK": False, "isRec": False,
+                       "isReflexive": False, "levelParams": [], "name": ind, "numIndices": 0, "numNested": 0,
+                       "type": x.pi(b, type_, type_)}]}})
+        return I
+
+    def all_equal(name, I):
+        """∀ (A : Type) (a b : I A) (P : I A → Prop), P a → P b, proved by `fun A a b P h => h`."""
+        stmt, proof = x.app(v(1), v(2)), v(0)
+        for dom in (x.app(v(0), v(2)), x.pi(b, x.app(I, v(2)), x.sort(0)), x.app(I, v(1)), x.app(I, v(0)), type_):
+            stmt, proof = x.pi(b, dom, stmt), x.lam(b, dom, proof)
+        x.thm(x.name(name), stmt, proof)
+
+    empty, other = structure("Empty", False), structure("Other", bad)
+    all_equal("first", empty)
+    all_equal("bad" if bad else "good", other)
+    return x
+
+
+def nat_op_stuck(bad, prelude):
+    """`c - (n + 1)` is `Nat.pred (c - n)` in one unfolding. With `c` an axiom neither evaluates, and
+    for `n = 10^9` unfolding `c - n` all the way does not end. The bad test swaps `pred` for
+    `succ`, with `n = 3`: every checker unfolds it all."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Nat", "sub"), ("Nat", "pred"))
+    x.axiom(x.name("c"), nat)
+    sub = lambda n: x.app(x.const(x.name("Nat", "sub")), x.const(x.name("c")), x.nat(n))
+    step = x.const(x.name("Nat", "succ" if bad else "pred"))
+    n = 3 if bad else 10**9
+    claim("bad" if bad else "good", sub(n + 1), x.app(step, sub(n)))
+    return x
+
+
+def _set_height(x, height):
+    """Set the definitional height of the last definition, which decides what to unfold first."""
+    next(r["def"] for r in reversed(x.rows) if "def" in r)["hints"] = {"regular": height}
+
+
+def taken_branch(bad, prelude):
+    """`pick true 1 2` and `pick true 1 3` take the same branch, 1; `pick true 0 2` takes another."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",))
+    v, bool_ = x.bvar, x.const(x.name("Bool"))
+    rec = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(x.name("x"), bool_, nat))
+    pick = define("pick", [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2)))
+    _set_height(x, 1)  # else its calls are only unfolded
+    true = x.const(x.name("Bool", "true"))
+    claim("bad" if bad else "good", x.app(pick, true, x.nat(0 if bad else 1), x.nat(2)), x.app(pick, true, x.nat(1), x.nat(3)))
+    return x
+
+
+def untaken_branch(bad, prelude):
+    """`choose false (fun _ => alias) slow = alias`: the branch with the other side is not taken. It
+    holds by unfolding `alias` to `slow`, a loop of 10^9 steps that must not be evaluated. In the
+    bad test `slow` is a loop of 3 steps, and `alias` another number."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",))
+    v, b, one, bool_ = x.bvar, x.name("x"), x.lnum(1), x.const(x.name("Bool"))
+    to_nat = x.pi(b, nat, nat)
+    rec = x.app(x.const(x.name("Nat", "rec"), one), fun(1, nat))
+    loop = define("loop", [nat], nat, x.app(rec, x.nat(3), fun(2, v(0)), v(0)))
+    _set_height(x, 1)
+    ident = define("ident", [nat], nat, v(0))
+    _set_height(x, 1)
+    ident2 = define("ident2", [nat], nat, x.app(ident, v(0)))
+    _set_height(x, 2)
+    slow = define("slow", [], nat, x.app(loop, x.nat(3 if bad else 10**9)))
+    _set_height(x, 2)
+    alias = define("alias", [], nat, x.app(ident2, x.nat(4) if bad else slow))
+    _set_height(x, 3)
+    rec = x.app(x.const(x.name("Bool", "rec"), one), x.lam(b, bool_, nat))
+    choose = define("choose", [bool_, to_nat, nat], nat, x.app(rec, v(0), x.app(v(1), x.nat(0)), v(2)))
+    _set_height(x, 1)
+    claim("bad" if bad else "good", x.app(choose, x.const(x.name("Bool", "false")), fun(1, alias), slow), alias)
+    return x
+
+
+def nat_op_nested_match(bad, prelude):
+    """`3 ^ n % a = dividend % b`, where `dividend` is `3 ^ n` and `a` and `b` are ten nested matches
+    around `g 5` and `g (ident 5)`, for an axiom `g`. For `n = 6000000` the operands must be
+    compared before evaluating the power, whatever is tried on the matches. The bad test has `g 6`
+    in place of `g 5`, and `n = 3`."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Nat", "pow"), ("Nat", "mod"))
+    v, bool_, true = x.bvar, x.const(x.name("Bool")), x.const(x.name("Bool", "true"))
+    x.axiom(x.name("g"), x.pi(x.name("x"), nat, nat))
+    g = x.const(x.name("g"))
+    rec = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(x.name("x"), bool_, nat))
+    pick = define("pick", [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2)))
+    _set_height(x, 3)
+    ident = define("ident", [nat], nat, v(0))
+    _set_height(x, 1)
+    a, b = x.app(g, x.nat(6 if bad else 5)), x.app(g, x.app(ident, x.nat(5)))
+    for _ in range(10):
+        a, b = x.app(pick, true, a, x.nat(1)), x.app(pick, true, b, x.nat(1))
+    power = x.app(x.const(x.name("Nat", "pow")), x.nat(3), x.nat(3 if bad else 6000000))
+    mod = x.const(x.name("Nat", "mod"))
+    dividend = define("dividend", [], nat, power)
+    _set_height(x, 1)
+    right = define("right", [], nat, x.app(mod, dividend, b))
+    _set_height(x, 2)
+    claim("bad" if bad else "good", x.app(mod, power, a), right)
+    return x
+
+
+def _pairs(x, nat):
+    """The type `(Nat → Nat) × Nat`, and helpers for its pairs and for `s.1 arg`."""
+    prod = x.name("Prod")
+    fn = x.pi(x.name("x"), nat, nat)
+
+    def pair(f, n):
+        return x.app(x.const(x.name("Prod", "mk"), 0, 0), fn, nat, f, n)
+
+    def first(struct, arg):
+        proj = x._expr(("proj", prod, struct), {"proj": {"typeName": prod, "idx": 0, "struct": struct}})
+        return x.app(proj, arg)
+
+    return x.app(x.const(prod, 0, 0), fn, nat), pair, first
+
+
+def applied_projection(bad, prelude):
+    """`p.1 0 = r.1 0` for an axiom `p : (Nat → Nat) × Nat`, where `r` is a definition equal to `p`
+    in the good test, and to another axiom `q` in the bad one."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
+    pairs, _, first = _pairs(x, nat)
+    for axiom in ("p", "q"):
+        x.axiom(x.name(axiom), pairs)
+    r = define("r", [], pairs, x.const(x.name("q" if bad else "p")))
+    claim("bad" if bad else "good", first(x.const(x.name("p")), x.nat(0)), first(r, x.nat(0)))
+    return x
+
+
+def applied_projection_retry(bad, prelude):
+    """`s.1 (pick true (pick' true slow 1) 5) = s.1 (pick true slow 6)`, where `s` is `(g, 0)` for an
+    axiom `g`. Comparing the arguments of the projections as they are fails. That must not prevent
+    comparing the branches taken later: reducing `slow` evaluates `3 ^ 16000000`. In the
+    bad test the exponent is 3 and the other side takes 6."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Bool",), ("Prod",), ("Nat", "pow"), ("Nat", "mod"))
+    pairs, pair, first = _pairs(x, nat)
+    v, bool_, one = x.bvar, x.const(x.name("Bool")), x.lnum(1)
+    true, false = x.const(x.name("Bool", "true")), x.const(x.name("Bool", "false"))
+    x.axiom(x.name("g"), x.pi(x.name("x"), nat, nat))
+    rec = x.app(x.const(x.name("Bool", "rec"), one), x.lam(x.name("x"), bool_, nat))
+    picks = []
+    for name in ("pick", "pick'"):
+        picks.append(define(name, [bool_, nat, nat], nat, x.app(rec, v(0), v(1), v(2))))
+        _set_height(x, 1)
+    rec = x.app(x.const(x.name("Nat", "rec"), one), fun(1, nat))
+    power = x.app(x.const(x.name("Nat", "pow")), x.nat(3), x.nat(3 if bad else 16000000))
+    major = x.app(x.const(x.name("Nat", "mod")), power, x.nat(1000007))
+    slow = define("slow", [], nat, x.app(rec, x.nat(3), fun(2, x.nat(4)), major))
+    _set_height(x, 1)
+    s = define("s", [], pairs, pair(x.const(x.name("g")), x.nat(0)))
+    _set_height(x, 1)
+    left = x.app(picks[0], true, x.app(picks[1], true, slow, x.nat(1)), x.nat(5))
+    right = x.app(picks[0], false if bad else true, slow, x.nat(6))
+    claim("bad" if bad else "good", first(s, left), first(s, right))
+    return x
+
+
+def applied_projection_nat_ops(bad, prelude):
+    """A proof with 10 claims `i + (100 - i) = c` and 40 claims `s.1 (i + 1) = s.1 c`, where `c` is
+    100 behind 200 definitions and `s.1` ignores its argument. Its statement is
+    `3 ^ n % 1000007 = right`, which must be settled without evaluating the power for `n = 6000000`.
+    In the bad test `n` is 3 and `right` has another modulus."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",), ("Nat", "add"), ("Nat", "pow"), ("Nat", "mod"))
+    pairs, pair, first = _pairs(x, nat)
+    add, power, mod = (x.const(x.name("Nat", op)) for op in ("add", "pow", "mod"))
+    eq, refl = x.app(x.const(x.name("Eq"), x.lnum(1)), nat), x.app(x.const(x.name("Eq", "refl"), x.lnum(1)), nat)
+    c = x.nat(100)
+    for i in range(200):
+        c = define(f"c{i}", [], nat, c)
+        _set_height(x, i + 1)
+    claims = [(x.app(add, x.nat(i), x.nat(100 - i)), c) for i in range(10)]
+    for i in range(40):
+        s = define(f"s{i}", [], pairs, pair(fun(1, x.nat(9)), x.nat(i)))
+        _set_height(x, 1)
+        claims.append((first(s, x.app(add, x.nat(i), x.nat(1))), first(s, c)))
+    left = x.app(power, x.nat(3), x.nat(3 if bad else 6000000))
+    dividend = define("dividend", [], nat, left)
+    _set_height(x, 1)
+    right = define("right", [], nat, x.app(mod, dividend, x.nat(5 if bad else 1000007)))
+    _set_height(x, 2)
+    left = x.app(mod, left, x.nat(1000007))
+    proof = x.app(refl, right)
+    for lhs, rhs in reversed(claims):
+        let = {"name": x.name("h"), "type": x.app(eq, lhs, rhs), "value": x.app(refl, rhs), "body": proof, "nondep": False}
+        proof = x._expr(("letE", *let.values()), {"letE": let})
+    x.thm(x.name("bad" if bad else "good"), x.app(eq, left, right), proof)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -571,6 +881,18 @@ TESTS = {
     "primitive-inductive-name": primitive_inductive_name,
     "primitive-ctor-name": primitive_ctor_name,
     "quot-not-quotient": lambda bad, prelude: quot_not_quotient(bad),
+    "cases-on-hypothesis": cases_on_hypothesis,
+    "cases-on-arguments": cases_on_arguments,
+    "cases-on-missing-lambda": cases_on_missing_lambda,
+    "cases-on-extra-lambda": cases_on_extra_lambda,
+    "nat-op-nested-match": nat_op_nested_match,
+    "applied-projection": applied_projection,
+    "applied-projection-nat-ops": applied_projection_nat_ops,
+    "applied-projection-retry": applied_projection_retry,
+    "nat-op-stuck": nat_op_stuck,
+    "taken-branch": taken_branch,
+    "untaken-branch": untaken_branch,
+    "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).

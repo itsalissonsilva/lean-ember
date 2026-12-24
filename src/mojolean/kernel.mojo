@@ -79,7 +79,7 @@ comptime N_COUNTERS = 6 + D_COUNT
 comptime CLOSED_SLOTS = 1 << 16
 
 
-comptime SOFT_LIMIT = "SOFT: step limit of the reader reached"
+comptime SOFT_LIMIT = "SOFT: step limit reached"
 
 
 struct Kernel(Movable):
@@ -105,9 +105,13 @@ struct Kernel(Movable):
     var safety: UInt8
     var eager_reduce: Bool
     # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
-    # SOFT_LIMIT: the reader bounds inductive checks with it (loader.mojo)
+    # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and each `attempt`
+    # (tc.mojo); the steps of those that fail add up in `wasted_steps`.
     var steps: Int
     var step_limit: Int
+    var wasted_steps: Array[Int, 3]
+    var attempting: Bool
+    var counted_size: Int  # of `exprs`, at the last step of an attempt
     var infer_i: U32Scratch
     var infer_c: U32Scratch
     # Only safe definition headers and bodies can share checked, closed types.
@@ -120,6 +124,7 @@ struct Kernel(Movable):
     var unfold_c: U32Scratch
     var eqv: U32Scratch
     var failure: U64Scratch
+    var unit_like_c: U32Scratch
     var lp_map: GenMap
     # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
@@ -196,6 +201,9 @@ struct Kernel(Movable):
         self.eager_reduce = False
         self.steps = 0
         self.step_limit = NO_LIMIT
+        self.wasted_steps = Array[Int, 3](fill=0)
+        self.attempting = False
+        self.counted_size = 0
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
@@ -206,6 +214,7 @@ struct Kernel(Movable):
         self.unfold_c = U32Scratch()
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
+        self.unit_like_c = U32Scratch()
         self.lp_map = GenMap()
         self.n_whnf = 0
         self.n_whnf_core = 0
@@ -292,6 +301,9 @@ struct Kernel(Movable):
     @always_inline
     def tick(mut self) raises:
         self.steps += 1
+        if self.attempting:  # a step may instantiate a large body: 16 new terms are one more
+            self.steps += (self.exprs.size() - self.counted_size) // 16
+            self.counted_size = self.exprs.size()
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 
@@ -386,6 +398,7 @@ struct Kernel(Movable):
         self.unfold_c = U32Scratch()
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
+        self.unit_like_c = U32Scratch()
         self.lp_map = GenMap()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):
@@ -395,11 +408,15 @@ struct Kernel(Movable):
         self.infer_i.clear()
         self.infer_c.clear()
         self.stable_limit = 0
+        self.wasted_steps = Array[Int, 3](fill=0)
+        self.attempting = False
+        self.counted_size = 0
         self.whnf_core_c.clear()
         self.whnf_c.clear()
         self.unfold_c.clear()
         self.eqv.clear()
         self.failure.clear()
+        self.unit_like_c.clear()
 
     # ------------------------------------------------------------------
     # term construction helpers

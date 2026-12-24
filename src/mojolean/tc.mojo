@@ -19,6 +19,9 @@ from mojolean.store import (
     E_NAT,
     E_STR,
     E_PROJ,
+    L_SUCC,
+    L_MAX,
+    L_IMAX,
 )
 from mojolean.env import (
     C_DEFN,
@@ -82,6 +85,13 @@ comptime RS_FALSE: Int = 3
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
+# steps of one `attempt`, and of the failed ones of a kind in a declaration
+comptime ATTEMPT_STEPS: Int = 256
+comptime WASTED_STEPS: Int = 4096
+# kinds of `attempt`, each with its own count of failed steps
+comptime A_NAT_OP: Int = 0
+comptime A_BRANCH: Int = 1
+comptime A_PROJ: Int = 2
 
 
 def reject(msg: String) raises:
@@ -297,11 +307,14 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.k(ftype) == E_PI:
             ftype = k.exprs.gb(ftype)
         else:
-            ftype = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
-            ftype = ensure_pi(k, ftype, e)
+            var inst = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
+            charge_instantiation(k, ftype)
+            ftype = ensure_pi(k, inst, e)
             ftype = k.exprs.gb(ftype)
             j = i
-    return k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    var type = k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    charge_instantiation(k, ftype)
+    return type
 
 
 def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
@@ -415,7 +428,9 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         r = whnf(k, r)
         if k.exprs.k(r) != E_PI:
             reject("invalid projection")
-        r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
+        var body = k.exprs.gb(r)
+        r = k.exprs.instantiate1(body, args[i])
+        charge_instantiation(k, body)
     # As in Lean4Lean's inferProj, inspect skipped field domains only when
     # the remaining constructor type has loose bound variables.
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(get_sort_level(k, type))
@@ -429,6 +444,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
             if maybe_prop and not is_prop(k, dom):
                 reject("invalid projection: dependent data field of a proposition")
             r = k.exprs.instantiate1(body, k.exprs.proj(sname, UInt32(i), struct_e))
+            charge_instantiation(k, body)
         else:
             r = body
     r = whnf(k, r)
@@ -512,11 +528,18 @@ def nat_lit_ext(mut k: Kernel, e: UInt32) -> UInt32:
     return NONE
 
 
-def nat_lit_to_ctor(mut k: Kernel, e: UInt32) -> UInt32:
+def nat_lit_pred(mut k: Kernel, v: BigNat) raises -> UInt32:
+    """The literal `v - 1`, for `v > 0`. In an `attempt` its size counts as steps."""
+    if k.attempting:
+        k.charge(v.bit_length() // 64)
+    return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+
+
+def nat_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     var v = k.nat_val(e)
     if v.is_zero():
         return k.e_nat_zero
-    return k.exprs.app(k.e_nat_succ, k.mk_nat(nat_sub(v, BigNat.from_u64(1))))
+    return k.exprs.app(k.e_nat_succ, nat_lit_pred(k, v))
 
 
 def string_ctor_name(k: Kernel) -> UInt32:
@@ -755,7 +778,16 @@ def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_
     return reduce_proj_core(k, sname, idx, c)
 
 
-def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
+def charge_instantiation(mut k: Kernel, body: UInt32) raises:
+    """In an `attempt`, count the terms that an instantiation of `body` has just visited, which
+    may all exist already, or those created since the last step if they are more."""
+    if k.attempting and k.exprs.has_loose(body):
+        var size = k.exprs.size()
+        k.charge(max(k.exprs.inst_map.count, size - k.counted_size) // 16)
+        k.counted_size = size
+
+
+def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
     """Consume the leading lambdas and reapply any remaining arguments."""
     var m = 0
     var body = f
@@ -763,6 +795,7 @@ def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) -> UInt32:
         body = k.exprs.gb(body)
         m += 1
     var inst = k.exprs.instantiate_rev_span(body, Span(args)[:m])
+    charge_instantiation(k, body)
     return k.exprs.mk_app_range(inst, args, m, len(args))
 
 
@@ -796,7 +829,9 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
             var args = k.exprs.app_args(e)
             r = whnf_core(k, k.exprs.mk_apps(f, args), cheap_proj)
     elif kind == E_LET:
-        r = whnf_core(k, k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e)), cheap_proj)
+        var body = k.exprs.instantiate1(k.exprs.gc(e), k.exprs.gb(e))
+        charge_instantiation(k, k.exprs.gc(e))
+        r = whnf_core(k, body, cheap_proj)
     else:
         var m = reduce_proj(k, k.exprs.ga(e), Int(k.exprs.gb(e)), k.exprs.gc(e), cheap_proj)
         if m != NONE:
@@ -838,8 +873,49 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
     return r
 
 
-def unfold_definition(mut k: Kernel, e: UInt32) -> UInt32:
+def reduce_cases_on(mut k: Kernel, e: UInt32) raises -> UInt32:
+    """The branch a `casesOn` application takes when its major premise is a constructor or a Nat
+    literal, else NONE. The same term as unfolding `casesOn` and reducing its recursor, without
+    building the recursor's minor premises and induction hypotheses."""
+    var i = delta_index(k, e)
+    if i < 0 or k.env.consts[i].cases_rec < 0:
+        return NONE
+    var arity = k.env.consts[i].cases_arity
+    var n = k.exprs.app_nargs(e)
+    if n < arity:
+        return NONE
+    var args = k.exprs.app_args(e)
+    var major = whnf(k, args[k.env.consts[i].cases_major])
+    if k.exprs.k(major) == E_NAT:
+        if not k.nat_validated:
+            return NONE
+        major = nat_lit_to_ctor(k, major)
+    var c = k.exprs.app_fn(major)
+    if k.exprs.k(c) != E_CONST:
+        return NONE
+    ref rec = k.env.consts[k.env.consts[i].cases_rec]
+    for j in range(len(rec.rule_ctor)):
+        if rec.rule_ctor[j] != k.exprs.ga(c):
+            continue
+        var nf = rec.rule_nfields[j]
+        var fields = k.exprs.app_args(major)
+        if len(fields) < nf:
+            return NONE
+        var minor = args[k.env.consts[i].cases_minors[j]]
+        var rest = List[UInt32](capacity=nf + n - arity)
+        for q in range(len(fields) - nf, len(fields)):
+            rest.append(fields[q])
+        for q in range(arity, n):
+            rest.append(args[q])
+        return apply_lambda(k, minor, rest)
+    return NONE
+
+
+def unfold_definition(mut k: Kernel, e: UInt32) raises -> UInt32:
     if k.exprs.k(e) == E_APP:
+        var branch = reduce_cases_on(k, e)
+        if branch != NONE:
+            return branch
         var f0 = k.exprs.app_fn(e)
         var f = unfold_definition_core(k, f0)
         if f == NONE:
@@ -895,7 +971,7 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
         return NONE
     var x = k.nat_val(la)
     var y = k.nat_val(lb)
-    # One step can do arbitrary work on large literals: under the reader's step bound, the
+    # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
         k.charge(_nat_op_cost(k, op, x, y))
@@ -1082,7 +1158,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if tk == E_PI and sk == E_PI:
         return _lb(is_def_eq_binding(k, t, s, E_PI))
     if tk == E_SORT and sk == E_SORT:
-        return _lb(k.levels.is_equiv(k.exprs.ga(t), k.exprs.ga(s)))
+        return _lb(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))
     if (tk == E_NAT and sk == E_NAT) or (tk == E_STR and sk == E_STR):
         return _lb(t == s)
     return LUNDEF
@@ -1099,11 +1175,45 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
+def _levels_equiv_in_attempt(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    """`LevelStore.is_equiv`, counting 16 visited levels as a step. It walks both levels as trees:
+    once to normalize them, and in `leq` for two cases per parameter on the right of an `imax`,
+    which it visits twice."""
+    var todo: List[UInt32] = [x, y]
+    var visits = 0
+    while len(todo) > 0 and visits <= 16 * ATTEMPT_STEPS:
+        var l = todo.pop()
+        visits += 1
+        var kind = k.levels.kind[Int(l)]
+        if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.ga(l))
+        if kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+        if kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+    if len(todo) > 0:
+        k.charge(ATTEMPT_STEPS + 1)
+    k.charge(visits // 16)
+    if k.levels.normalize(x) == k.levels.normalize(y):
+        return True
+    var split = List[UInt32]()
+    k.levels._collect_imax_params(x, False, split)
+    k.levels._collect_imax_params(y, False, split)
+    k.charge((visits << min(len(split), 16)) // 16)
+    return k.levels.is_equiv(x, y)
+
+
+def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    if k.attempting and x != y:
+        return _levels_equiv_in_attempt(k, x, y)
+    return k.levels.is_equiv(x, y)
+
+
 def levels_equiv_list(mut k: Kernel, a: List[UInt32], b: List[UInt32]) raises -> Bool:
     if len(a) != len(b):
         return False
     for i in range(len(a)):
-        if not k.levels.is_equiv(a[i], b[i]):
+        if not levels_equiv(k, a[i], b[i]):
             return False
     return True
 
@@ -1194,6 +1304,12 @@ def is_def_eq_proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return _lb(is_def_eq(k, ttype, infer(k, s, True)))
 
 
+# what failed for a pair in `failure`: comparing the arguments, or also the branches taken, which
+# an attempt does not try
+comptime F_ARGS: UInt32 = 1
+comptime F_ALL: UInt32 = 2
+
+
 def _failure_key(t: UInt32, s: UInt32) -> UInt64:
     if t <= s:
         return (UInt64(t) << 32) | UInt64(s)
@@ -1242,6 +1358,94 @@ def has_argument(k: Kernel, var app: UInt32, target: UInt32) -> Bool:
     return False
 
 
+def attempt[
+    kind: Int, f: def(mut k: Kernel, tn: UInt32, sn: UInt32) thin raises -> Bool
+](mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Run `f`, which may find that two terms agree without some costly work, for a bounded number
+    of steps; the terms it creates count too. False decides nothing: the caller goes on as if it
+    had not tried. After enough steps in vain, the declaration stops trying attempts of that
+    `kind`. Within another attempt only Nat operations are tried: the rest would use up its
+    steps."""
+    if k.wasted_steps[kind] >= WASTED_STEPS or (k.attempting and kind != A_NAT_OP):
+        return False
+    var nested = k.attempting
+    if not nested:
+        k.counted_size = k.exprs.size()
+    k.attempting = True
+    var limit = k.step_limit
+    var eager = k.eager_reduce
+    var start = k.steps
+    k.step_limit = min(limit, start + ATTEMPT_STEPS)
+    var agree = False
+    try:
+        agree = f(k, tn, sn)
+    except err:
+        k.eager_reduce = eager
+        if k.steps > k.step_limit:
+            if k.step_limit == limit:
+                k.attempting = nested
+                raise err^
+            k.steps = k.step_limit  # an operation too large to start is charged all at once
+    k.step_limit = limit
+    k.attempting = nested
+    if not agree and not nested:  # an outer attempt counts these steps itself
+        k.wasted_steps[kind] += k.steps - start
+    return agree
+
+
+def take_branch(mut k: Kernel, e0: UInt32) raises -> UInt32:
+    """Unfold `e0` while it is a match. Only for `attempt`: a large match counts as more steps."""
+    var e = e0
+    while True:
+        var i = delta_index(k, e)
+        if i < 0 or k.env.consts[i].match_size == 0:
+            return e
+        k.charge(k.env.consts[i].match_size // 16)
+        e = _delta(k, e)
+
+
+def _may_be_decided(k: Kernel, var e: UInt32, mut visits: Int) -> Bool:
+    """Whether `e` is a match that may be worth unfolding: with local variables, only if an
+    argument is a constant constructor (`true`), or a match of this kind."""
+    var i = delta_index(k, e)
+    if i < 0 or k.env.consts[i].match_size == 0:
+        return False
+    if not k.exprs.has_fvar(e):
+        return True
+    while k.exprs.k(e) == E_APP and visits > 0:
+        visits -= 1
+        var a = k.exprs.gb(e)
+        if (k.exprs.k(a) == E_CONST and is_constructor_app(k, a)) or _may_be_decided(k, a, visits):
+            return True
+        e = k.exprs.ga(e)
+    return False
+
+
+def may_be_decided(k: Kernel, e: UInt32) -> Bool:
+    var visits = 64
+    return _may_be_decided(k, e, visits)
+
+
+def take_same_branch(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    var branch = take_branch(k, tn)
+    return branch != tn and branch == take_branch(k, sn)
+
+
+def branch_is(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    return take_branch(k, tn) == sn
+
+
+def may_take(k: Kernel, app: UInt32, target: UInt32) -> Bool:
+    """Whether `app` is a match with a branch `fun _ => target`."""
+    var e = app
+    while k.exprs.k(e) == E_APP:
+        var a = k.exprs.gb(e)
+        if k.exprs.k(a) == E_LAM and k.exprs.gb(a) == target:
+            return may_be_decided(k, app)
+        e = k.exprs.ga(e)
+    return False
+
+
 def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var dt = delta_index(k, tn)
     var ds = delta_index(k, sn)
@@ -1261,6 +1465,10 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
     var ht = k.env.consts[dt].hint_height
     var hsk = k.env.consts[ds].hint_kind
     var hs = k.env.consts[ds].hint_height
+    if may_take(k, tn, sn) and attempt[A_BRANCH, branch_is](k, tn, sn):
+        return (RS_TRUE, tn, sn)
+    if may_take(k, sn, tn) and attempt[A_BRANCH, branch_is](k, sn, tn):
+        return (RS_TRUE, tn, sn)
     # Reducing an enclosing application can expose the other side unchanged,
     # for example when the selected branch of a conditional is the target.
     if hint_lt(htk, ht, hsk, hs):
@@ -1271,6 +1479,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         if has_argument(k, sn, tn):
             return _cont(k, tn, _delta(k, sn))
         return _cont(k, _delta(k, tn), sn)
+    var failed = k.failure.get(_failure_key(tn, sn))
     if (
         k.exprs.k(tn) == E_APP
         and k.exprs.k(sn) == E_APP
@@ -1279,14 +1488,17 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         # A constant function may discard a costly argument. The hint only
         # changes the order of reduction. Both unfolded results must agree.
         and not k.env.consts[dt].unfold_first
-        and not k.failure.contains(_failure_key(tn, sn))
+        and failed != F_ALL
     ):
+        # Calls whose matches are decided may agree without comparing the arguments they discard.
+        if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
+            return (RS_TRUE, tn, sn)
         var lt = k.const_levels(k.exprs.app_fn(tn))
         var ls = k.const_levels(k.exprs.app_fn(sn))
-        if levels_equiv_list(k, lt, ls):
+        if failed != F_ARGS and levels_equiv_list(k, lt, ls):
             if is_def_eq_args(k, tn, sn):
                 return (RS_TRUE, tn, sn)
-        k.failure.put(_failure_key(tn, sn), 1)
+        k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
     return _cont(k, _delta(k, tn), _delta(k, sn))
 
 
@@ -1296,12 +1508,12 @@ def is_nat_zero(k: Kernel, t: UInt32) -> Bool:
     return k.exprs.k(t) == E_NAT and k.nat_is_zero(k.exprs.ga(t))
 
 
-def nat_succ_of(mut k: Kernel, t: UInt32) -> UInt32:
+def nat_succ_of(mut k: Kernel, t: UInt32) raises -> UInt32:
     if k.exprs.k(t) == E_NAT:
         var v = k.nat_val(t)
         if v.is_zero():
             return NONE
-        return k.mk_nat(nat_sub(v, BigNat.from_u64(1)))
+        return nat_lit_pred(k, v)
     if k.exprs.k(t) == E_APP and k.exprs.ga(t) == k.e_nat_succ:
         return k.exprs.gb(t)
     return NONE
@@ -1321,10 +1533,40 @@ def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return _lb(is_def_eq_core(k, tp, sp))
 
 
+def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
+    if not k.nat_validated or k.exprs.k(e) != E_APP or k.exprs.app_nargs(e) != 2:
+        return False
+    var f = k.exprs.app_fn(e)
+    return k.exprs.k(f) == E_CONST and is_nat_bin_op(k, k.exprs.ga(f)) and k.native_nat_op(k.exprs.ga(f))
+
+
+def agree_unevaluated(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Bool:
+    """Whether unfolding the side that is not a native Nat operation leads to a call to the same
+    operation with equal operands. Evaluating it may be slow."""
+    var tn = tn0
+    var sn = sn0
+    while True:
+        var top = _is_native_nat_op_app(k, tn)
+        var sop = _is_native_nat_op_app(k, sn)
+        if top and sop:
+            return k.exprs.app_fn(tn) == k.exprs.app_fn(sn) and is_def_eq_args(k, tn, sn)
+        if top == sop:
+            return False
+        var other = sn if top else tn
+        other = _delta(k, other) if delta_index(k, other) >= 0 else try_unfold_proj_app(k, other)
+        if other == NONE:
+            return False
+        if top:
+            sn = other
+        else:
+            tn = other
+
+
 def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
     var tn = tn0
     var sn = sn0
     var fuel = LAZY_DELTA_FUEL
+    var tried = False
     while True:
         if fuel == 0:
             decline("lazy delta reduction fuel exhausted")
@@ -1332,7 +1574,12 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
         var r = is_def_eq_offset(k, tn, sn)
         if r != LUNDEF:
             return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
-        if (not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)) or k.eager_reduce:
+        var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
+        if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
+            tried = True
+            if attempt[A_NAT_OP, agree_unevaluated](k, tn, sn):
+                return (RS_TRUE, tn, sn)
+        if closed or k.eager_reduce:
             var tn2 = reduce_nat(k, tn)
             if tn2 != NONE:
                 return (RS_TRUE if is_def_eq_core(k, tn2, sn) else RS_FALSE, tn2, sn)
@@ -1387,7 +1634,18 @@ def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return try_string_lit_expansion_core(k, s, t)
 
 
-def _is_unit_like(mut k: Kernel, var type: UInt32) raises -> Bool:
+def _is_unit_like(mut k: Kernel, type: UInt32) raises -> Bool:
+    """Whether all values of `type` are equal. Remembered per declaration: nested structures ask
+    about the same field type once for each path that leads to it."""
+    var hit = k.unit_like_c.get(type)
+    if hit != EMPTY32:
+        return hit == 1
+    var r = _is_unit_like_core(k, type)
+    k.unit_like_c.put(type, UInt32(1) if r else UInt32(0))
+    return r
+
+
+def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
     type = whnf(k, type)
     while k.exprs.k(type) == E_PI:
         var x = k.mk_local(k.exprs.ga(type))
@@ -1434,6 +1692,27 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     if ci < 0 or k.env.consts[ci].num_fields != 0:
         return False
     return is_def_eq_core(k, ttype, infer(k, s, True))
+
+
+def _same_projection(k: Kernel, t: UInt32, s: UInt32) -> Bool:
+    var f = k.exprs.app_fn(t)
+    var g = k.exprs.app_fn(s)
+    return (
+        k.exprs.k(f) == E_PROJ
+        and k.exprs.k(g) == E_PROJ
+        and k.exprs.ga(f) == k.exprs.ga(g)
+        and k.exprs.gb(f) == k.exprs.gb(g)
+        and k.exprs.app_nargs(t) == k.exprs.app_nargs(s)
+    )
+
+
+def agree_unprojected(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Whether `s.i a` and `t.i b`, the same projection, have equal structures and arguments."""
+    var f = k.exprs.app_fn(tn)
+    var g = k.exprs.app_fn(sn)
+    if not is_def_eq_args(k, tn, sn):
+        return False
+    return lazy_delta_proj_reduction(k, k.exprs.gc(f), k.exprs.gc(g), k.exprs.ga(f), Int(k.exprs.gb(f)))
 
 
 def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
@@ -1486,6 +1765,9 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), k.exprs.ga(tn), Int(k.exprs.gb(tn))):
                 k.settled(D_PROJ)
                 return True
+    if tk == E_APP and sk == E_APP and _same_projection(k, tn, sn) and attempt[A_PROJ, agree_unprojected](k, tn, sn):
+        k.settled(D_PROJ)
+        return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:
