@@ -268,22 +268,27 @@ struct LevelStore(Movable):
             return l1
         if self.kind[Int(l2)] == L_MAX and (self.ga(l2) == l1 or self.gb(l2) == l1):
             return l2
+        if self.kind[Int(l1)] == L_MAX and (self.ga(l1) == l2 or self.gb(l1) == l2):
+            return l1
         if self.base(l1) == self.base(l2):
             return l1 if self.offset(l1) > self.offset(l2) else l2
         return self.max_raw(l1, l2)
 
     def imax_simp(mut self, l1: UInt32, l2: UInt32) -> UInt32:
+        """`imax` with the C++ kernel's local simplifications."""
         if self.is_not_zero(l2):
             return self.max_simp(l1, l2)
         if l2 == 0:
             return l2
-        if l1 == 0:
+        if self.is_explicit(l1) and self.offset(l1) <= 1:
             return l2
         if l1 == l2:
             return l1
         return self.imax_raw(l1, l2)
 
     def instantiate(mut self, l: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
+        """`l` with `vals` for `params`. Derived recursors are compared with the exported ones by id,
+        so this simplifies exactly where the C++ kernel does: not if the arguments do not change."""
         if not self.hasp[Int(l)]:
             return l
         var k = self.kind[Int(l)]
@@ -297,6 +302,8 @@ struct LevelStore(Movable):
             return self.succ(self.instantiate(self.ga(l), params, vals))
         var x = self.instantiate(self.ga(l), params, vals)
         var y = self.instantiate(self.gb(l), params, vals)
+        if x == self.ga(l) and y == self.gb(l):
+            return l
         if k == L_MAX:
             return self.max_simp(x, y)
         return self.imax_simp(x, y)

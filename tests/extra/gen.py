@@ -422,6 +422,77 @@ def rec_only_defeq(bad, prelude, part):
     return x
 
 
+def rec_levels(bad, rule):
+    """The derived recursor has the universe levels that Lean's `instantiate` gives. With
+    `axiom C.{w} : Type w`, the test declares
+
+        inductive Box.{a, b, c} (α : Type c) : Type (max f c) | mk : C.{f} → α → Box α
+        inductive N.{a, b} : Type s                           | mk : Box.{l, b, s} N → N
+
+    where s = max 1 (max a b). N.rec has a minor premise for Box.mk, with C at the level `f` for
+    a := l. Lean simplifies it (`max (max a b) b` and `imax 1 b`), unless its arguments do not
+    change (`max a a`). The bad test has an equal level that is not the one Lean gives."""
+    x = Export()
+    C, Box, mk, N, nmk = x.name("C"), x.name("Box"), x.name("Box", "mk"), x.name("N"), x.name("N", "mk")
+    na, nb, nc, nu, v = (x.name(n) for n in ("a", "b", "c", "u", "x"))
+    a, b, c, u, one = x.lparam(na), x.lparam(nb), x.lparam(nc), x.lparam(nu), x.lnum(1)
+
+    def lmax(l1, l2, kind="max"):
+        return x._level((kind, l1, l2), {kind: [l1, l2]})
+
+    ab = lmax(a, b)
+    f, l, right, wrong = {"max": lambda: (ab, ab, ab, lmax(ab, b)),
+                          "imax": lambda: (lmax(a, b, "imax"), one, b, lmax(one, b, "imax")),
+                          "same": lambda: (lmax(a, a), a, lmax(a, a), a)}[rule]()
+    s = lmax(one, ab)
+
+    def pis(doms, body, make=x.pi):
+        for d in reversed(doms):
+            body = make(v, d, body)
+        return body
+
+    def inductive(name, lps, type_, params, nested, ctor, ctor_type, fields, recs):
+        shared = {"isUnsafe": False, "levelParams": lps}
+        x.rows.append({"inductive": {
+            "ctors": [{**shared, "cidx": 0, "induct": name, "name": ctor, "numFields": fields, "numParams": params,
+                       "type": ctor_type}],
+            "recs": [{"all": [name], "isUnsafe": False, "k": False, "levelParams": [nu] + lps, "name": rec,
+                      "numIndices": 0, "numMinors": 1 + nested, "numMotives": 1 + nested, "numParams": params,
+                      "rules": [{"ctor": rule_ctor, "nfields": n, "rhs": rhs}], "type": t}
+                     for rec, t, rule_ctor, n, rhs in recs],
+            "types": [{**shared, "all": [name], "ctors": [ctor], "isRec": nested > 0, "isReflexive": False,
+                       "name": name, "numIndices": 0, "numNested": nested, "numParams": params, "type": type_}]}})
+
+    def var(*indices):
+        return [x.bvar(i) for i in indices]
+
+    w = x.name("w")
+    x.axiom(C, x.sort(x.lsucc(x.lparam(w))), [w])
+    sort_u, lps = x.sort(u), [na, nb, nc]
+    box, mk_, c_f = x.const(Box, a, b, c), x.const(mk, a, b, c), x.const(C, f)
+    alpha = x.sort(x.lsucc(c))
+    minor = pis([c_f, x.bvar(2)], x.app(x.bvar(2), x.app(mk_, *var(3, 1, 0))))
+    head = [alpha, x.pi(v, x.app(box, x.bvar(0)), sort_u), minor]
+    inductive(Box, lps, x.pi(v, alpha, x.sort(x.lsucc(lmax(f, c)))), 1, 0, mk,
+              pis([alpha, c_f, x.bvar(1)], x.app(box, x.bvar(2))), 2,
+              [(x.name("Box", "rec"), pis(head + [x.app(box, x.bvar(2))], x.app(*var(2, 0))), mk, 2,
+                pis(head + [c_f, x.bvar(3)], x.app(*var(2, 1, 0)), x.lam))])
+
+    n, nmk_ = x.const(N, a, b), x.const(nmk, a, b)
+    box_n, box_mk = x.app(x.const(Box, l, b, s), n), x.app(x.const(mk, l, b, s), n)
+    c_l = x.const(C, wrong if bad else right)
+    rec, rec_1 = x.name("N", "rec"), x.name("N", "rec_1")
+    head = [x.pi(v, n, sort_u), x.pi(v, box_n, sort_u),
+            pis([box_n, x.app(*var(1, 0))], x.app(x.bvar(3), x.app(nmk_, x.bvar(1)))),
+            pis([c_l, n, x.app(*var(4, 0))], x.app(x.bvar(4), x.app(box_mk, *var(2, 1))))]
+    inductive(N, [na, nb], x.sort(x.lsucc(s)), 0, 1, nmk, x.pi(v, box_n, n), 1,
+              [(rec, pis(head + [n], x.app(*var(4, 0))), nmk, 1,
+                pis(head + [box_n], x.app(*var(2, 0), x.app(x.const(rec_1, u, a, b), *var(4, 3, 2, 1, 0))), x.lam)),
+               (rec_1, pis(head + [box_n], x.app(*var(3, 0))), mk, 2,
+                pis(head + [c_l, n], x.app(*var(2, 1, 0), x.app(x.const(rec, u, a, b), *var(5, 4, 3, 2, 0))), x.lam))])
+    return x
+
+
 # -- the Bool, Char.ofNat and String.ofList primitives -------------------------------------
 # The C++ kernel (leanchecker) checks none of these, and accepts the bad tests below (see
 # OFFICIAL_ACCEPTS); Lean4Lean, which this checker ports, rejects them (Primitive.lean). Each
@@ -892,6 +963,9 @@ TESTS = {
     "const-levels": lambda bad, prelude: const_levels(bad),
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
+    "rec-level-imax": lambda bad, prelude: rec_levels(bad, "imax"),
+    "rec-level-max": lambda bad, prelude: rec_levels(bad, "max"),
+    "rec-level-same": lambda bad, prelude: rec_levels(bad, "same"),
     "rec-rule-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "rule"),
     "rec-rule-proof": rec_rule_proof,
     "rec-type-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "type"),

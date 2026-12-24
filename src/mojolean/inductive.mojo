@@ -1154,7 +1154,7 @@ def _contains(xs: List[UInt32], x: UInt32) -> Bool:
 def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
     """The exported recursor must be the derived one, as in Lean's `checkPostponedRecursors`: a type
     or rule that is only definitionally equal is rejected. Terms are hash-consed, so equal ids are
-    equal terms up to binder names and annotations."""
+    equal terms up to binder names, annotations and metadata."""
     var found = -1
     for i in range(len(recs)):
         if recs[i].name == ours.name:

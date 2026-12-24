@@ -7,6 +7,18 @@ whose `old` text no longer matches fails the selftest, so the list cannot go sta
 
 MUTANTS = [
     # -- recursors --
+    dict(id="level-max-left", file="store.mojo",
+         why="max (max a b) b is not simplified",
+         old="        if self.kind[Int(l1)] == L_MAX and (self.ga(l1) == l2 or self.gb(l1) == l2):",
+         new="        if False:"),
+    dict(id="level-imax-one", file="store.mojo",
+         why="imax 1 u is not simplified",
+         old="        if self.is_explicit(l1) and self.offset(l1) <= 1:",
+         new="        if l1 == 0:"),
+    dict(id="level-instantiate-same", file="store.mojo",
+         why="instantiating a level simplifies it even if its arguments do not change",
+         old="        if x == self.ga(l) and y == self.gb(l):",
+         new="        if False:"),
     dict(id="rec-type-defeq", file="inductive.mojo",
          why="the type of an exported recursor only has to be definitionally equal to the derived one",
          old="    if recs[found].type != ours.type:",
