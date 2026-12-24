@@ -19,6 +19,9 @@ from mojolean.store import (
     E_NAT,
     E_STR,
     E_PROJ,
+    L_SUCC,
+    L_MAX,
+    L_IMAX,
 )
 from mojolean.env import (
     C_DEFN,
@@ -304,11 +307,14 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
         if k.exprs.k(ftype) == E_PI:
             ftype = k.exprs.gb(ftype)
         else:
-            ftype = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
-            ftype = ensure_pi(k, ftype, e)
+            var inst = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
+            charge_instantiation(k, ftype)
+            ftype = ensure_pi(k, inst, e)
             ftype = k.exprs.gb(ftype)
             j = i
-    return k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    var type = k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
+    charge_instantiation(k, ftype)
+    return type
 
 
 def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
@@ -422,7 +428,9 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         r = whnf(k, r)
         if k.exprs.k(r) != E_PI:
             reject("invalid projection")
-        r = k.exprs.instantiate1(k.exprs.gb(r), args[i])
+        var body = k.exprs.gb(r)
+        r = k.exprs.instantiate1(body, args[i])
+        charge_instantiation(k, body)
     # As in Lean4Lean's inferProj, inspect skipped field domains only when
     # the remaining constructor type has loose bound variables.
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(get_sort_level(k, type))
@@ -436,6 +444,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
             if maybe_prop and not is_prop(k, dom):
                 reject("invalid projection: dependent data field of a proposition")
             r = k.exprs.instantiate1(body, k.exprs.proj(sname, UInt32(i), struct_e))
+            charge_instantiation(k, body)
         else:
             r = body
     r = whnf(k, r)
@@ -770,10 +779,12 @@ def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_
 
 
 def charge_instantiation(mut k: Kernel, body: UInt32) raises:
-    """In an `attempt`, count the terms of `body` just visited by an instantiation, new or not."""
+    """In an `attempt`, count the terms that an instantiation of `body` has just visited, which
+    may all exist already, or those created since the last step if they are more."""
     if k.attempting and k.exprs.has_loose(body):
-        k.charge(k.exprs.inst_map.count // 16)
-        k.counted_size = k.exprs.size()
+        var size = k.exprs.size()
+        k.charge(max(k.exprs.inst_map.count, size - k.counted_size) // 16)
+        k.counted_size = size
 
 
 def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
@@ -1164,13 +1175,32 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
+def _level_comparison_cost(k: Kernel, x: UInt32, y: UInt32) -> Int:
+    """The levels that `LevelStore.leq` visits, in steps of 16. It walks both levels as trees, the
+    right side of an `imax` twice, for two cases per parameter there."""
+    var todo: List[UInt32] = [x, y]
+    var visits = 0
+    while len(todo) > 0:
+        var l = todo.pop()
+        visits += 1
+        if visits > 16 * ATTEMPT_STEPS:
+            return visits
+        var kind = k.levels.kind[Int(l)]
+        if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.ga(l))
+        if kind == L_MAX or kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+        if kind == L_IMAX:
+            todo.append(k.levels.gb(l))
+    var split = List[UInt32]()
+    k.levels._collect_imax_params(x, False, split)
+    k.levels._collect_imax_params(y, False, split)
+    return (visits << min(len(split), 16)) // 16
+
+
 def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
     if k.attempting and x != y and k.levels.normalize(x) != k.levels.normalize(y):
-        # `LevelStore.leq` tries two cases per parameter under an `imax`
-        var split = List[UInt32]()
-        k.levels._collect_imax_params(x, False, split)
-        k.levels._collect_imax_params(y, False, split)
-        k.charge(1 << min(len(split), 16))
+        k.charge(_level_comparison_cost(k, x, y))
     return k.levels.is_equiv(x, y)
 
 
