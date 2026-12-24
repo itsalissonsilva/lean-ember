@@ -814,6 +814,8 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     definition, where each minor premise takes exactly the constructor's fields and the induction
     hypotheses and passes exactly the fields, in order, to a parameter. The type is never a
     proposition: with the Lean 4.38 rules, a recursor does not evaluate a proof."""
+    if k.exprs.has_loose(value):  # ill-typed, but its check may still be queued
+        return
     var body = value
     var arity = 0
     while k.exprs.k(body) == E_LAM:
