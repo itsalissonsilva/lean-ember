@@ -6,6 +6,11 @@ whose `old` text no longer matches fails the selftest, so the list cannot go sta
 """
 
 MUTANTS = [
+    # -- reduction --
+    dict(id="cases-on-any-arguments", file="loader.mojo",
+         why="a definition that passes other arguments than the fields to a branch is taken for casesOn",
+         old="            if k.exprs.k(a) != E_BVAR or Int(k.exprs.ga(a)) != i:\n                return",
+         new="            if False:\n                return"),
     # -- definitional equality --
     dict(id="proof-irrel-any-type", file="tc.mojo",
          why="proof irrelevance applied to terms whose type is not a proposition",
