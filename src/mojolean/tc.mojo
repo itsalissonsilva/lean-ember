@@ -88,6 +88,7 @@ comptime WASTED_STEPS: Int = 4096
 # kinds of `attempt`, each with its own count of failed steps
 comptime A_NAT_OP: Int = 0
 comptime A_BRANCH: Int = 1
+comptime A_PROJ: Int = 2
 
 
 def reject(msg: String) raises:
@@ -1621,6 +1622,27 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     return is_def_eq_core(k, ttype, infer(k, s, True))
 
 
+def _same_projection(k: Kernel, t: UInt32, s: UInt32) -> Bool:
+    var f = k.exprs.app_fn(t)
+    var g = k.exprs.app_fn(s)
+    return (
+        k.exprs.k(f) == E_PROJ
+        and k.exprs.k(g) == E_PROJ
+        and k.exprs.ga(f) == k.exprs.ga(g)
+        and k.exprs.gb(f) == k.exprs.gb(g)
+        and k.exprs.app_nargs(t) == k.exprs.app_nargs(s)
+    )
+
+
+def agree_unprojected(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
+    """Whether `s.i a` and `t.i b`, the same projection, have equal structures and arguments."""
+    var f = k.exprs.app_fn(tn)
+    var g = k.exprs.app_fn(sn)
+    if not is_def_eq_args(k, tn, sn):
+        return False
+    return lazy_delta_proj_reduction(k, k.exprs.gc(f), k.exprs.gc(g), k.exprs.ga(f), Int(k.exprs.gb(f)))
+
+
 def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     k.count_defeq()
     k.tick()
@@ -1671,6 +1693,9 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), k.exprs.ga(tn), Int(k.exprs.gb(tn))):
                 k.settled(D_PROJ)
                 return True
+    if tk == E_APP and sk == E_APP and _same_projection(k, tn, sn) and attempt[A_PROJ, agree_unprojected](k, tn, sn):
+        k.settled(D_PROJ)
+        return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:

@@ -783,6 +783,24 @@ def nat_op_nested_match(bad, prelude):
     return x
 
 
+def applied_projection(bad, prelude):
+    """`p.1 0 = r.1 0` for an axiom `p : (Nat → Nat) × Nat`, where `r` is a definition equal to `p`
+    in the good test, and to another axiom `q` in the bad one."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
+    prod = x.name("Prod")
+    pair = x.app(x.const(prod, 0, 0), x.pi(x.name("x"), nat, nat), nat)
+    for axiom in ("p", "q"):
+        x.axiom(x.name(axiom), pair)
+    r = define("r", [], pair, x.const(x.name("q" if bad else "p")))
+
+    def first(struct):
+        proj = x._expr(("proj", prod, struct), {"proj": {"typeName": prod, "idx": 0, "struct": struct}})
+        return x.app(proj, x.nat(0))
+
+    claim("bad" if bad else "good", first(x.const(x.name("p"))), first(r))
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -799,6 +817,7 @@ TESTS = {
     "cases-on-missing-lambda": cases_on_missing_lambda,
     "cases-on-extra-lambda": cases_on_extra_lambda,
     "nat-op-nested-match": nat_op_nested_match,
+    "applied-projection": applied_projection,
     "nat-op-stuck": nat_op_stuck,
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,
