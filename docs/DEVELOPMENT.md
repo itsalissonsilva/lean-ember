@@ -28,8 +28,9 @@ with a nonzero status when the checker accepts a bad test.
 unexercised. Each bad input has a good twin that differs at the point under test,
 with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
 and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
-accepted by the official C++ kernel. The other extra tests agree with the official
-`leanchecker --from-export` verdicts. The generator records the exceptions in
+accepted by the official C++ kernel. The official `leanchecker --from-export` also accepts
+the two bad `loose-*-value` tests, since it skips unsafe and partial declarations. It agrees
+with the other extra tests. The generator records the exceptions in
 `OFFICIAL_ACCEPTS`.
 
 ```sh
@@ -69,7 +70,9 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 
 `tests/unit/test_engine.py` requires the same output from all three, and `both` must catch
 a build whose fast engine accepts everything (`-D FAST_BUG`). With `-D FAST_WHY`, the checker
-prints each declaration the fast engine leaves, and why.
+prints each declaration the fast engine leaves, and why. CI also runs the suite and the extra
+tests with `--engine both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
+small evaluation cache (`-D EVAL_BITS`).
 
 ## Worker processes
 
