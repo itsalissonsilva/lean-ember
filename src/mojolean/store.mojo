@@ -6,6 +6,7 @@ Expressions are kept as a structure of arrays (kind, a, b, c columns) together w
 two cached attributes: the loose bound-variable range and a flag byte.
 """
 
+from std.sys import get_defined_int
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
@@ -644,7 +645,7 @@ def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
     return h
 
 
-comptime LARGE_TABLE = 1 << 25
+comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
 """Slots (256 MB) from which the expression table grows when 7/8 full, not half full. Its probes are
 longer, but doubling it would take 256 MB or more."""
 
