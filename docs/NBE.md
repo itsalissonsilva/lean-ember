@@ -3,9 +3,9 @@
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
 Status: restarted as a separate engine that can only accept
-([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)). `fast.mojo` is
-its entry point, selected with `--engine` (see [Development](DEVELOPMENT.md#fast-engine));
-it accepts nothing yet.
+([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)), in `fast.mojo`
+and `values.mojo`, selected with `--engine` (see [Development](DEVELOPMENT.md#fast-engine)).
+It checks declarations on values, which it drops after each one.
 
 The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see

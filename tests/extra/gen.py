@@ -1016,6 +1016,88 @@ def applied_projection_nat_ops(bad, prelude):
     return x
 
 
+def _axioms(n_types="ABC"):
+    """An export with types A, B, ... and an element a, b, ... of each."""
+    x = Export()
+    for t in n_types:
+        x.axiom(x.name(t), x.sort(x.lnum(1)))
+    for t in n_types:
+        x.axiom(x.name(t.lower()), x.const(x.name(t)))
+    return x
+
+
+def pi_domains(bad):
+    """Two Pi types are equal only if their domains are: `f : A → C` is not a `B → C`."""
+    x = _axioms()
+    A, B, C = (x.const(x.name(t)) for t in "ABC")
+    x.axiom(x.name("f"), x.pi(x.name("x"), A, C))
+    x.defn(x.name("bad" if bad else "good"), x.pi(x.name("x"), B if bad else A, C), x.const(x.name("f")))
+    return x
+
+
+def sort_level_params(bad):
+    """A sort may only mention the declaration's own universe parameters."""
+    x = Export()
+    u = x.name("u")
+    x.axiom(x.name("bad" if bad else "good"), x.sort(x.lparam(u)), () if bad else (u,))
+    return x
+
+
+def const_level_params(bad):
+    """The same for the universe arguments of a constant."""
+    x = Export()
+    u, K = x.name("u"), x.name("K")
+    x.axiom(K, x.sort(x.lnum(1)), (u,))
+    x.axiom(x.name("bad" if bad else "good"), x.const(K, x.lparam(u)), () if bad else (u,))
+    return x
+
+
+def applied_lambda_body(bad):
+    """The body of an applied lambda is checked: `(fun _ : A => f b) a`, where `f : A → C`."""
+    x = _axioms()
+    A, C = x.const(x.name("A")), x.const(x.name("C"))
+    a, f = x.const(x.name("a")), x.name("f")
+    x.axiom(f, x.pi(x.name("x"), A, C))
+    body = x.app(x.const(f), x.const(x.name("b")) if bad else a)
+    x.defn(x.name("bad" if bad else "good"), C, x.app(x.lam(x.name("x"), A, body), a))
+    return x
+
+
+def let_value(bad):
+    """The value of a `let` must have its type: `let y : A := b; c`, where `b : B`."""
+    x = _axioms()
+    y, A, v = x.name("y"), x.const(x.name("A")), x.const(x.name("b" if bad else "a"))
+    c = x.const(x.name("c"))
+    let = x._expr(("letE", y, A, v, c), {"letE": {"name": y, "type": A, "value": v, "body": c, "nondep": False}})
+    x.defn(x.name("bad" if bad else "good"), x.const(x.name("C")), let)
+    return x
+
+
+def nat_succ_args(bad, prelude):
+    """`Nat.succ n = Nat.succ m` does not hold by `rfl`."""
+    x = Export()
+    x.import_closure(prelude, [("Nat",), ("Eq",)])
+    nat, one = x.const(x.name("Nat")), x.lnum(1)
+    n, m, succ = x.name("n"), x.name("m"), x.const(x.name("Nat", "succ"))
+    lhs, rhs = x.app(succ, x.bvar(1)), x.app(succ, x.bvar(0 if bad else 1))
+    eq = x.app(x.const(x.name("Eq"), one), nat, lhs, rhs)
+    refl = x.app(x.const(x.name("Eq", "refl"), one), nat, lhs)
+    x.thm(x.name("bad" if bad else "good"), x.pi(n, nat, x.pi(m, nat, eq)), x.lam(n, nat, x.lam(m, nat, refl)))
+    return x
+
+
+def proj_other_structure(bad, prelude):
+    """A projection of PProd does not apply to a Prod, though both have the same fields."""
+    x = _axioms("AB")
+    x.import_closure(prelude, [("Prod",), ("PProd",)])
+    A, B, p = x.const(x.name("A")), x.const(x.name("B")), x.name("p")
+    x.axiom(p, x.app(x.const(x.name("Prod"), 0, 0), A, B))
+    s = x.name("PProd" if bad else "Prod")
+    first = x._expr(("proj", s, 0, p), {"proj": {"typeName": s, "idx": 0, "struct": x.const(p)}})
+    x.defn(x.name("bad" if bad else "good"), A, first)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -1045,6 +1127,13 @@ TESTS = {
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
+    "pi-domains": lambda bad, prelude: pi_domains(bad),
+    "sort-level-params": lambda bad, prelude: sort_level_params(bad),
+    "const-level-params": lambda bad, prelude: const_level_params(bad),
+    "applied-lambda-body": lambda bad, prelude: applied_lambda_body(bad),
+    "let-value": lambda bad, prelude: let_value(bad),
+    "nat-succ-args": nat_succ_args,
+    "proj-other-structure": proj_other_structure,
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).

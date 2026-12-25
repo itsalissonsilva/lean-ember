@@ -11,7 +11,8 @@ Mutants:
     src/mojolean is replaced, one at a time, by `pass`. Each must start its own line; the
     run fails if the source has a rejection in any other form, so none is missed silently;
   * the hand-written mutants in tests/mutation/mutants.py, which weaken rules that are
-    not a single rejection (definitional equality, reduction, universe levels).
+    not a single rejection (definitional equality, reduction, universe levels). Those of the
+    fast engine run with `--engine fast`.
 
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
 tests listed in tests/mutation/quick-good.txt and the good tests in tests/extra. The tests in
@@ -52,6 +53,7 @@ sys.path.insert(0, str(HERE))
 from mutants import MUTANTS  # noqa: E402
 
 PKG = "mojolean"
+FAST_FILES = ("fast.mojo", "values.mojo")  # their mutants run with `--engine fast`
 REJECT_START = re.compile(r'^(?P<indent>[ \t]*)(?:reject\(|raise Error\("REJECT:)', re.M)
 DEF_LINE = re.compile(r"^[ \t]*def (\w+)", re.M)
 
@@ -205,11 +207,11 @@ def build(work: Path, files: dict, mojo: str) -> tuple:
 CAUGHT = ("killed", "breaks-good")
 
 
-def run_test(exe: Path, test: Path, timeout: float):
+def run_test(exe: Path, test: Path, timeout: float, *options: str):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(["bash", "-c", 'ulimit -c 0; ulimit -s unlimited 2>/dev/null; exec "$0" "$1"',
-                            str(exe), str(test)], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(["bash", "-c", 'ulimit -c 0; ulimit -s unlimited 2>/dev/null; exec "$0" "$@"',
+                            str(exe), *options, str(test)], capture_output=True, text=True, timeout=timeout)
         return p.returncode, summary_line(p.stdout + p.stderr), time.perf_counter() - t0
     except subprocess.TimeoutExpired:
         return "timeout", "timeout", time.perf_counter() - t0
@@ -264,11 +266,12 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
         res["status"] = "control"
     else:
         stop = not args.all_killers
+        options = ("--engine", "fast") if mutant["file"] in FAST_FILES else ()
         for kind, tests in (("bad", bad), ("good", good)):
             if kind == "good" and res["killers"] and stop:
                 break
             for name, path in tests:
-                code, msg, secs = run_test(exe, path, args.timeout)
+                code, msg, secs = run_test(exe, path, args.timeout, *options)
                 res[kind][name] = [code, msg]
                 res["secs_by_test"][name] = round(secs, 3)
                 if (code == 0) if kind == "bad" else (code not in (0, "timeout")):

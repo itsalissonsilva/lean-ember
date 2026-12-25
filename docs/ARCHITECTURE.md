@@ -27,7 +27,8 @@ declarations before it. The first failure rejects the file.
 | `env.mojo` | `ConstInfo`, `Env` |
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
-| `fast.mojo` | The fast engine, which accepts a declaration or leaves it to `tc.mojo` (`--engine`) |
+| `values.mojo` | Interned values and environments of the fast engine |
+| `fast.mojo` | The fast engine: the rules of `tc.mojo` on values. It accepts a declaration or leaves it to `tc.mojo` (`--engine`) |
 | `stats.mojo` | `STATS`: whether the work counters are compiled in (`-D STATS`) |
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
