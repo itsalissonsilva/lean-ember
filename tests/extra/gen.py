@@ -452,7 +452,7 @@ def rec_sort(bad, prelude):
     return x
 
 
-def rec_levels(bad, prelude):
+def rec_levels(bad, prelude, missing=False):
     """The universe levels of an exported recursor are compared up to equivalence, because Lean
     simplifies some of them. With `axiom C.{w} : Type w`, the test declares
 
@@ -460,7 +460,8 @@ def rec_levels(bad, prelude):
         inductive N.{a, b} : Type s                                   | mk : Box.{max a b, b, s} N → N
 
     where s = max 1 (max a b). N.rec has a minor premise for Box.mk, where C has the level
-    `max (max a b) b`, and Lean exports `max a b`. The bad test has `a` there."""
+    `max (max a b) b`, and Lean exports `max a b`. The bad test has `a` there. With `missing`, the
+    bad test has `Box N`, without levels, in place of `Box.{max a b, b, s} N`."""
     x = Export()
     C, Box, mk, N, nmk = x.name("C"), x.name("Box"), x.name("Box", "mk"), x.name("N"), x.name("N", "mk")
     na, nb, nc, nu, v = (x.name(n) for n in ("a", "b", "c", "u", "x"))
@@ -505,8 +506,8 @@ def rec_levels(bad, prelude):
                 pis(head + [c_f, x.bvar(3)], x.app(*var(2, 1, 0)), x.lam))])
 
     n, nmk_ = x.const(N, a, b), x.const(nmk, a, b)
-    box_n, box_mk = x.app(x.const(Box, ab, b, s), n), x.app(x.const(mk, ab, b, s), n)
-    c_l = x.const(C, a if bad else ab)
+    box_n, box_mk = x.app(x.const(Box, *() if bad and missing else (ab, b, s)), n), x.app(x.const(mk, ab, b, s), n)
+    c_l = x.const(C, a if bad and not missing else ab)
     rec, rec_1 = x.name("N", "rec"), x.name("N", "rec_1")
     head = [x.pi(v, n, sort_u), x.pi(v, box_n, sort_u),
             pis([box_n, x.app(*var(1, 0))], x.app(x.bvar(3), x.app(nmk_, x.bvar(1)))),
@@ -1061,6 +1062,7 @@ TESTS = {
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,
     "rec-levels": rec_levels,
+    "missing-level-nested": lambda bad, prelude: rec_levels(bad, prelude, missing=True),
     "quot-axioms": quot_axioms,
     "rec-rule-defeq": lambda bad, prelude: rec_only_defeq(bad, prelude, "rule"),
     "rec-rule-proof": rec_rule_proof,
