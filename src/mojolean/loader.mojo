@@ -133,29 +133,39 @@ struct ExportIndices(Movable):
             self.dense.append(0)
         self.sparse = IntMap[DType.uint64]()
 
-    def set(mut self, i: Int, v: UInt32, what: String) raises:
-        if i < 0:
-            reject("negative " + what + " index #" + String(i))
-        var n = len(self.dense)
-        if i == n and self.sparse.count == 0:
+    @always_inline
+    def set(mut self, i: Int, v: UInt32, what: StaticString) raises:
+        if i == len(self.dense) and self.sparse.count == 0:
             self.dense.append(v)
-            return
+        else:
+            self._set_sparse(i, v, what)
+
+    @no_inline
+    def _set_sparse(mut self, i: Int, v: UInt32, what: StaticString) raises:
+        if i < 0:
+            reject(String("negative ", what, " index #", i))
+        var n = len(self.dense)
         var key = UInt64(i)
         if i < n or self.sparse.get(key) != NONE:
-            reject("duplicate " + what + " index #" + String(i))
+            reject(String("duplicate ", what, " index #", i))
         if i == n:
             self.dense.append(v)
         else:
             self.sparse.put(key, v)
 
-    def get(self, i: Int, what: String) raises -> UInt32:
+    @always_inline
+    def get(self, i: Int, what: StaticString) raises -> UInt32:
+        if 0 <= i < len(self.dense):
+            return self.dense.unsafe_get(i)
+        return self._get_sparse(i, what)
+
+    @no_inline
+    def _get_sparse(self, i: Int, what: StaticString) raises -> UInt32:
         if i >= 0:
-            if i < len(self.dense):
-                return self.dense[i]
             var found = self.sparse.get(UInt64(i))
             if found != NONE:
                 return found
-        raise Error("REJECT: reference to undefined " + what + " #" + String(i))
+        raise Error("REJECT: reference to undefined ", what, " #", i)
 
 
 struct Loader(Movable):
@@ -201,9 +211,9 @@ struct Loader(Movable):
         self.started = 0
 
 
-def _expr_index(i: Int, what: String, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
+def _expr_index(i: Int, what: StaticString, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
     if i < 0 or i > maximum:
-        raise Error("REJECT: " + what + " index exceeds the supported range")
+        raise Error("REJECT: ", what, " index exceeds the supported range")
     return UInt32(i)
 
 
@@ -253,6 +263,8 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     return (r1, r2, r3, r4)
 
 
+# Not inlined: most records are applications, and `fast_record` has a large stack frame.
+@no_inline
 def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
     """Match leanexport's usual application layout before scanning individual keys."""
     if not j.c_match('{"app":{"arg":'):
