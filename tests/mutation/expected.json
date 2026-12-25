@@ -251,10 +251,6 @@
   "status": "masked",
   "why": "structure eta without checking that both sides have the same type"
  },
- "lambda-domain-unchecked": {
-  "status": "masked",
-  "why": "lambda binder domains are not checked to be types"
- },
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"

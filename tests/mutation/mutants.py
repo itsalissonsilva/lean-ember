@@ -185,9 +185,12 @@ MUTANTS = [
          old="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n",
          new="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n        return True\n"),
     # -- the fast engine --
-    # Not here, since no test can tell: eta, structure eta and proof irrelevance without comparing
-    # the types, which is always done elsewhere too, reducing recursors into Prop, whose
-    # results are proofs, and Nat literals without the type Nat, whose name is reserved.
+    # Dropping these rules accepts nothing false, so they have no mutant:
+    # - comparing the types in eta, structure eta, proof irrelevance and unit-like types;
+    # - not reducing a recursor into Prop (rules of Lean 4.38): it has no rules;
+    # - the type Nat for a literal: the name is reserved;
+    # - the domain of a lambda or `let` being a type, once it is known to be well typed: its
+    #   variable gets a value of it, or it is compared with a type.
     dict(id="fast-safety-unsafe", file="fast.mojo",
          why="a safe declaration may use an unsafe one",
          old="    if c.safety == UNSAFE and k.safety != UNSAFE:",
@@ -288,4 +291,28 @@ MUTANTS = [
          why="Nat.succ x is equal to any successor",
          old="    return LTRUE if is_def_eq(k, tp, sp) else LFALSE",
          new="    return LTRUE"),
+    dict(id="fast-no-projections", file="fast.mojo",
+         why="a type without projections can be projected (rules of Lean 4.38)",
+         old="    if k.lean_438_rules and not k.env.consts[i].has_projections:",
+         new="    if False:"),
+    dict(id="fast-string-primitives", file="fast.mojo",
+         why="String literals do not need their primitives",
+         old="        if not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):",
+         new="        if False:"),
+    dict(id="fast-lambda-domain-unchecked", file="fast.mojo",
+         why="the domain of a lambda is not checked",
+         old="        _ = check_sort(k, k.exprs.ga(e), env)\n        var d",
+         new="        var d"),
+    dict(id="fast-lambda-domain-expected-unchecked", file="fast.mojo",
+         why="the domain of a lambda checked against a type is not checked",
+         old="            _ = check_sort(k, k.exprs.ga(e), env)\n",
+         new=""),
+    dict(id="fast-let-domain-unchecked", file="fast.mojo",
+         why="the type of a let is not checked",
+         old="    _ = check_sort(k, k.exprs.ga(e), env)\n    check_has_type",
+         new="    check_has_type"),
+    dict(id="fast-pi-domain-unchecked", file="fast.mojo",
+         why="the domain of a Pi is not checked",
+         old="        var u = check_sort(k, k.exprs.ga(e), env)\n        var d = eval(k, k.exprs.ga(e), env)\n",
+         new="        var d = eval(k, k.exprs.ga(e), env)\n        var u = sort_of(k, d)\n"),
 ]
