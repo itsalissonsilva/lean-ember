@@ -245,6 +245,7 @@ struct Json(Movable):
         return n
 
     # -- cursor API: direct decoding without building nodes (fast path) --
+    # Inlined, since a call copies every field of this struct in and out.
 
     @always_inline
     def cur_begin(mut self, start: Int, end: Int):

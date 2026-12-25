@@ -117,6 +117,8 @@ struct ScratchMap[dt: DType](Movable):
     slot instead, and the per-declaration caches, cleared before every declaration, grow to
     up to about a million slots. Unlike IntMap, every key is allowed, and the table never
     shrinks: it keeps the largest size it reached.
+
+    The hot methods are inlined because a call copies the fields of a struct this small in and out.
     """
 
     var keys: List[Scalar[Self.dt]]
