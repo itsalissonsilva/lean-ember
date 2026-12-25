@@ -14,8 +14,8 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives and
-accepts them. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives, and
+leanchecker skips unsafe and partial declarations. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -847,6 +847,44 @@ def unit_like_cache(bad):
     return x
 
 
+def missing_level(bad, field):
+    """`unsafe def T : Type := S`, where `S.{u}` needs a universe argument, is checked at the end of the
+    file, so `g` unfolds it first: to project `x : T`, or to compare two of them if `S` has no field."""
+    x = Export(META_438)
+    b, v, u, w = x.name("x"), x.bvar, x.name("v"), x.name("u")
+    ind, mk, rec, lu, n = x.name("S"), x.name("S", "mk"), x.name("S", "rec"), x.lparam(u), int(field)
+    I, args = x.const(ind, lu), [v(0)] if field else []
+    bind = lambda binder, body: binder(b, x.sort(lu), body) if field else body
+    motive = x.pi(b, I, x.sort(x.lparam(w)))
+    minor = bind(x.pi, x.app(v(n), x.app(x.const(mk, lu), *args)))
+    shared = {"isUnsafe": False, "numParams": 0}
+    x.rows.append({"inductive": {
+        "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [u], "name": mk, "numFields": n,
+                   "type": bind(x.pi, I)}],
+        "recs": [{**shared, "all": [ind], "k": False, "levelParams": [w, u], "name": rec, "numIndices": 0,
+                  "numMinors": 1, "numMotives": 1,
+                  "rules": [{"ctor": mk, "nfields": n,
+                             "rhs": x.lam(b, motive, x.lam(b, minor, bind(x.lam, x.app(v(n), *args))))}],
+                  "type": x.pi(b, motive, x.pi(b, minor, x.pi(b, I, x.app(v(2), v(0)))))}],
+        "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": True, "hasLargeElim": True,
+                   "hasProjections": True, "isImpredicative": False, "isK": False, "isRec": False,
+                   "isReflexive": False, "levelParams": [u], "name": ind, "numIndices": 0, "numNested": 0,
+                   "type": x.sort(x.lsucc(lu))}]}})
+    x.defn(x.name("T"), x.sort(x.lnum(1)), x.const(ind) if bad else x.const(ind, 0))
+    x.rows[-1]["def"]["safety"] = "unsafe"
+    T, prop = x.const(x.name("T")), x.sort(0)
+    if field:
+        struct = {"typeName": ind, "idx": 0, "struct": v(0)}
+        stmt, proof = x.pi(b, T, prop), x.lam(b, T, x._expr(("proj", *struct.values()), {"proj": struct}))
+    else:
+        stmt, proof = x.app(v(1), v(2)), v(0)
+        for dom in (x.app(v(0), v(2)), x.pi(b, T, prop), T, T):
+            stmt, proof = x.pi(b, dom, stmt), x.lam(b, dom, proof)
+    x.rows.append({"opaque": {"all": [], "isUnsafe": True, "levelParams": [], "name": x.name("g"),
+                              "type": stmt, "value": proof}})
+    return x
+
+
 def nat_op_stuck(bad, prelude):
     """`c - (n + 1)` is `Nat.pred (c - n)` in one unfolding. With `c` an axiom neither evaluates, and
     for `n = 10^9` unfolding `c - n` all the way does not end. The bad test swaps `pred` for
@@ -1045,10 +1083,13 @@ TESTS = {
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
+    "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
+    "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
 }
 
-# Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).
-OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name"}
+# Bad tests that leanchecker accepts (see above).
+OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+                    "missing-level-projection", "missing-level-unit-like"}
 
 
 def check_official(leanchecker):
