@@ -50,10 +50,25 @@ python3 tests/diff_official.py ~/mojo-lean-data/init.ndjson --official LEANCHECK
 
 The work counters are compiled in only with `-D STATS`, so the default build pays nothing
 for them. With `scripts/build.sh -D STATS`, `build/mojolean FILE.ndjson --stats` prints
-two extra lines after the verdict: totals for `infer`, `whnf`, `whnf_core`, `is_def_eq`
-and interning, then which branch of `is_def_eq_core` answered each call. The counts are
-per call: `retry_whnf_core` hands off to a nested call, which is counted again, so the
-branches add up to the `defeq` total.
+two extra lines after the verdict: totals for `infer`, `whnf`, `whnf_core`, `is_def_eq`,
+interning and the declarations the fast engine accepted and left; then which branch of
+`is_def_eq_core` answered each call. The counts are per call: `retry_whnf_core` hands off
+to a nested call, which is counted again, so the branches add up to the `defeq` total.
+
+## Fast engine
+
+`--engine` selects what checks definitions, theorems, opaques and axioms
+([plan](https://github.com/itsalissonsilva/lean-ember/issues/76)). `Char.ofNat`,
+`String.ofList` and the values of unsafe and partial definitions always go to `tc.mojo`.
+
+| Value | Meaning |
+| --- | --- |
+| `base` (default) | `tc.mojo` |
+| `fast` | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
+| `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
+
+`tests/unit/test_engine.py` requires the same output from all three, and `both` must catch
+a build whose fast engine accepts everything (`-D FAST_BUG`).
 
 ## Worker processes
 

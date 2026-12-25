@@ -72,7 +72,7 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
-comptime N_COUNTERS = 6 + D_COUNT
+comptime N_COUNTERS = 8 + D_COUNT
 """The number of work counters in `Kernel.counters`."""
 
 
@@ -131,6 +131,8 @@ struct Kernel(Movable):
     var n_whnf_core: Int
     var n_defeq: Int
     var n_infer: Int
+    var n_fast: Int  # declarations the fast engine accepted (fast.mojo)
+    var n_fast_left: Int  # and those it left to the checker
     var defeq_by: Array[Int, D_COUNT]
 
     # well-known names
@@ -220,6 +222,8 @@ struct Kernel(Movable):
         self.n_whnf_core = 0
         self.n_defeq = 0
         self.n_infer = 0
+        self.n_fast = 0
+        self.n_fast_left = 0
         self.defeq_by = Array[Int, D_COUNT](fill=0)
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
@@ -332,6 +336,14 @@ struct Kernel(Movable):
             self.n_defeq += 1
 
     @always_inline
+    def count_fast(mut self, accepted: Bool):
+        comptime if STATS:
+            if accepted:
+                self.n_fast += 1
+            else:
+                self.n_fast_left += 1
+
+    @always_inline
     def settled(mut self, branch: Int):
         """Count the `is_def_eq`/`is_def_eq_core` branch that answered a call."""
         comptime if STATS:
@@ -346,6 +358,8 @@ struct Kernel(Movable):
         c.append(self.n_infer)
         c.append(self.n_closed_hits)
         c.append(self.exprs.n_intern)
+        c.append(self.n_fast)
+        c.append(self.n_fast_left)
         for i in range(D_COUNT):
             c.append(self.defeq_by[i])
         return c^
@@ -358,8 +372,10 @@ struct Kernel(Movable):
         self.n_infer += c[3] - base[3]
         self.n_closed_hits += c[4] - base[4]
         self.exprs.n_intern += c[5] - base[5]
+        self.n_fast += c[6] - base[6]
+        self.n_fast_left += c[7] - base[7]
         for i in range(D_COUNT):
-            self.defeq_by[i] += c[6 + i] - base[6 + i]
+            self.defeq_by[i] += c[8 + i] - base[8 + i]
 
     # ------------------------------------------------------------------
     # per-declaration state
