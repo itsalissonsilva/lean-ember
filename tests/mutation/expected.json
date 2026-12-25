@@ -119,9 +119,17 @@
   "status": "survived",
   "why": "inductive.mojo check_positivity: removes reject(\"non valid occurrence of the datatypes being declared\")"
  },
- "drop-reject:loader:get:reference-to-undefined": {
+ "drop-reject:loader:_get_sparse:reference-to-undefined": {
   "status": "survived",
-  "why": "loader.mojo get: removes raise Error(\"REJECT: reference to undefined \" + what + \" #\" + String(i))"
+  "why": "loader.mojo _get_sparse: removes raise Error(\"REJECT: reference to undefined \", what, \" #\", i)"
+ },
+ "drop-reject:loader:_set_sparse:duplicate": {
+  "status": "survived",
+  "why": "loader.mojo _set_sparse: removes reject(String(\"duplicate \", what, \" index #\", i))"
+ },
+ "drop-reject:loader:_set_sparse:negative": {
+  "status": "survived",
+  "why": "loader.mojo _set_sparse: removes reject(String(\"negative \", what, \" index #\", i))"
  },
  "drop-reject:loader:check_header_names:invalid-declaration-for-nat-primitive": {
   "status": "survived",
