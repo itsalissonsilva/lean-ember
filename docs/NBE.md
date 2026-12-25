@@ -2,7 +2,12 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: paused. Phases 1a to 1c are implemented on the
+Status: restarted as a separate engine that can only accept
+([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)). `fast.mojo` is
+its entry point, selected with `--engine` (see [Development](DEVELOPMENT.md#fast-engine));
+it accepts nothing yet.
+
+The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
 [Progress](#progress).
 

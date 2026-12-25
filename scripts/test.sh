@@ -21,6 +21,10 @@ unit_tests() {
     python3 tests/unit/test_streaming.py build/mojolean --jobs 4
   fi
 
+  echo "== engines"
+  mojo build -O1 -D FAST_BUG -I src src/main.mojo -o build/mojolean-bug
+  python3 tests/unit/test_engine.py build/mojolean build/mojolean-bug
+
   echo "== bignat"
   mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
   python3 tests/unit/test_bignat.py build/bignat_cli 3000
