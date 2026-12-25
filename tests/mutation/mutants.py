@@ -187,10 +187,10 @@ MUTANTS = [
     # -- the fast engine --
     # Dropping these rules accepts nothing false, so they have no mutant:
     # - comparing the types in eta, structure eta, proof irrelevance and unit-like types;
-    # - not reducing recursors into Prop on data;
+    # - not reducing a recursor into Prop (rules of Lean 4.38): it has no rules;
     # - the type Nat for a literal: the name is reserved;
-    # - the type of a bound variable being a type, once it is known to be well typed: the variable
-    #   gets a value of that type, or the type is compared with one that is.
+    # - the domain of a lambda or `let` being a type, once it is known to be well typed: its
+    #   variable gets a value of it, or it is compared with a type.
     dict(id="fast-safety-unsafe", file="fast.mojo",
          why="a safe declaration may use an unsafe one",
          old="    if c.safety == UNSAFE and k.safety != UNSAFE:",
@@ -311,4 +311,8 @@ MUTANTS = [
          why="the type of a let is not checked",
          old="    _ = check_sort(k, k.exprs.ga(e), env)\n    check_has_type",
          new="    check_has_type"),
+    dict(id="fast-pi-domain-unchecked", file="fast.mojo",
+         why="the domain of a Pi is not checked",
+         old="        var u = check_sort(k, k.exprs.ga(e), env)\n        var d = eval(k, k.exprs.ga(e), env)\n",
+         new="        var d = eval(k, k.exprs.ga(e), env)\n        var u = sort_of(k, d)\n"),
 ]

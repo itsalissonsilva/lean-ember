@@ -5,7 +5,8 @@
 
 Each bad test targets a kernel rule that no Arena bad test exercised (see
 tests/mutation/expected.json), and has a good twin that differs only in the point under test
-(prop-structure-eta needs a different major premise in its twin; see there), so a rejection of
+(prop-structure-eta needs a different major premise in its twin, and proj-no-projections a type
+in another universe; see there), so a rejection of
 the bad test can only come from that rule. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
@@ -1128,6 +1129,12 @@ def let_domain(bad):
     return _domain_with_type_error(bad, use)
 
 
+def pi_domain(bad):
+    """The same for a Pi: `∀ x : T, A`."""
+    return _domain_with_type_error(
+        bad, lambda x, T, A, a: (x.sort(x.lnum(1)), x.pi(x.name("x"), T, A)))
+
+
 def proj_no_projections(bad):
     """With the rules of Lean 4.38, `I | mk (a : A)` has projections if `I : Type`, not if
     `I : Prop`."""
@@ -1195,6 +1202,7 @@ TESTS = {
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),
     "lambda-domain-expected": lambda bad, prelude: lambda_domain_expected(bad),
     "let-domain": lambda bad, prelude: let_domain(bad),
+    "pi-domain": lambda bad, prelude: pi_domain(bad),
     "proj-no-projections": lambda bad, prelude: proj_no_projections(bad),
 }
 
