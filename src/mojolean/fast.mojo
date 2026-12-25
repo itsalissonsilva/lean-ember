@@ -41,6 +41,9 @@ comptime FAST_WHY = is_defined["FAST_WHY"]()
 comptime MAX_STEPS = 1 << 21
 comptime MAX_DEPTH = 1000
 
+# The value of a variable that is not read: the first one of a session, a sort.
+comptime UNREAD: UInt32 = 0
+
 
 def fast_accepts(
     mut k: Kernel, lparams: List[UInt32], safety: UInt8, type: UInt32, value: UInt32, theorem: Bool
@@ -50,8 +53,10 @@ def fast_accepts(
     decides nothing."""
     comptime if FAST_BUG:
         return True
+    if k.exprs.has_loose(type) or (value != NONE and k.exprs.has_loose(value)):
+        return False
     k.reset(lparams.copy(), safety)
-    k.vals.begin()
+    k.vals.begin(lparams, safety, k.env.limit)
     var limit = k.step_limit
     k.step_limit = min(limit, k.steps + MAX_STEPS)
     var accepted = False
@@ -94,28 +99,28 @@ def scope(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     if k.exprs.has_loose(e):
         return env
     if k.exprs.has_lparam(e):
-        return k.vals.env_root[Int(env)]
+        return k.vals.env_root(env)
     return ENV_NONE
 
 
 def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
     """Level `l` with the universe arguments of `env`."""
-    var root = k.vals.env_root[Int(env)]
+    var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.levels.has_param(l):
         return l
     var key = pair(l, root)
     var hit = k.vals.level.get(key)
     if hit != EMPTY32:
         return hit
-    var vals = k.lls.get(k.vals.envs.b[Int(root)])
-    var r = k.levels.instantiate(l, k.env.consts[Int(k.vals.envs.a[Int(root)])].lparams, vals)
+    var vals = k.lls.get(k.vals.envs.at(root).b)
+    var r = k.levels.instantiate(l, k.env.consts[Int(k.vals.envs.at(root).a)].lparams, vals)
     k.vals.level.put(key, r)
     return r
 
 
 def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) -> UInt32:
     """`level_in` for a list of levels."""
-    var root = k.vals.env_root[Int(env)]
+    var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.lls.has_param(ll):
         return ll
     var key = pair(ll, root)
@@ -145,23 +150,16 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     var kind = k.exprs.k(e)
     if kind == E_BVAR:
         return k.vals.bound(env0, k.exprs.ga(e))
+    debug_assert(k.exprs.temp_mark() < 0 or Int(e) < k.exprs.temp_mark(), "a value holds a temporary expression")
     var env = scope(k, e, env0)
     if kind == E_LAM:
         return k.vals.closure(V_LAM, e, env)
     if kind == E_PI:
         return k.vals.closure(V_PI, e, env)
-    if kind == E_SORT:
-        return k.vals.sort(level_in(k, k.exprs.ga(e), env))
-    if kind == E_CONST:
-        return constant(k, k.exprs.ga(e), levels_in(k, k.exprs.gb(e), env))
-    if kind == E_NAT:
-        return k.vals.nat(k.exprs.ga(e))
-    if kind == E_STR:
-        return k.vals.str(k.exprs.ga(e))
     var key = pair(e, env)
-    var hit = k.vals.evals.get(key)
-    if hit != EMPTY32:
-        return hit
+    var slot = k.vals.eval_slot(key)
+    if k.vals.eval_keys.unsafe_get(slot) == key:
+        return k.vals.eval_vals.unsafe_get(slot)
     enter(k)
     var r: UInt32
     if kind == E_APP:
@@ -179,10 +177,19 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     elif kind == E_PROJ:
         var s = eval(k, k.exprs.gc(e), env)
         r = k.vals.proj(k.vals.field(k.exprs.ga(e), k.exprs.gb(e)), s)
+    elif kind == E_CONST:
+        r = constant(k, k.exprs.ga(e), levels_in(k, k.exprs.gb(e), env))
+    elif kind == E_SORT:
+        r = k.vals.sort(level_in(k, k.exprs.ga(e), env))
+    elif kind == E_NAT:
+        r = k.vals.nat(k.exprs.ga(e))
+    elif kind == E_STR:
+        r = k.vals.str(k.exprs.ga(e))
     else:
         raise Error("unexpected expression")
     k.vals.depth -= 1
-    k.vals.evals.put(key, r)
+    k.vals.eval_keys.unsafe_set(slot, key)
+    k.vals.eval_vals.unsafe_set(slot, r)
     return r
 
 
@@ -249,12 +256,17 @@ def head_const(k: Kernel, v: UInt32) -> Int:
 
 
 def args_of(k: Kernel, v: UInt32) -> List[UInt32]:
-    var args = List[UInt32]()
+    var n = 0
     var f = v
     while k.vals.k(f) == V_APP:
-        args.append(k.vals.gb(f))
+        n += 1
         f = k.vals.ga(f)
-    args.reverse()
+    var args = List[UInt32](length=n, fill=0)
+    f = v
+    while n > 0:
+        n -= 1
+        args.unsafe_set(n, k.vals.gb(f))
+        f = k.vals.ga(f)
     return args^
 
 
@@ -270,7 +282,7 @@ def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
         return k.vals.gb(v)
     if kind == V_LAM:
         return k.vals.closure(V_LAM_TYPE, k.vals.ga(v), k.vals.gb(v))
-    var hit = k.vals.type[Int(v)]
+    var hit = k.vals.cells.at(v).type
     if hit != EMPTY32:
         return hit
     enter(k)
@@ -312,7 +324,7 @@ def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
         var b = open(k, v, k.vals.local(k.vals.dep(v), d))
         r = k.vals.sort(k.levels.imax_simp(u, sort_of(k, b)))
     k.vals.depth -= 1
-    k.vals.type[Int(v)] = r
+    k.vals.cells.at(v).type = r
     return r
 
 
@@ -342,8 +354,8 @@ def whnf_pi(mut k: Kernel, t: UInt32) raises -> UInt32:
 
 def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> UInt32:
     """The type of a projection of `s : stype`, with every check of `infer_proj`."""
-    var sname = k.vals.fields.a[Int(field)]
-    var idx = Int(k.vals.fields.b[Int(field)])
+    var sname = k.vals.struct_name(field)
+    var idx = k.vals.field_index(field)
     var type = whnf(k, stype)
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].name != sname:
@@ -378,6 +390,28 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
 # ---------------------------------------------------------------------------
 
 
+@always_inline
+def in_every_declaration(k: Kernel, e: UInt32) -> Bool:
+    """Whether what `check` finds about `e` in a safe declaration holds in every later one."""
+    return not k.exprs.has_loose(e) and not k.exprs.has_lparam(e)
+
+
+def checked_type(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
+    """The type of `e` if it is known to be well typed in `env`, else EMPTY32."""
+    if in_every_declaration(k, e):
+        var t = k.vals.checked_closed.get(e)
+        if t != EMPTY32 or k.safety == SAFE:
+            return t
+    return k.vals.checked.get(pair(e, env))
+
+
+def remember_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32):
+    if k.safety == SAFE and in_every_declaration(k, e):
+        k.vals.checked_closed.put(e, type)
+    else:
+        k.vals.checked.put(pair(e, env), type)
+
+
 def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     """The type of `e`, after checking that it is well typed. `env0` gives each bound variable a
     variable of its type, or its definition if a `let` binds it."""
@@ -385,8 +419,7 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     if kind == E_BVAR:
         return value_type(k, k.vals.bound(env0, k.exprs.ga(e)))
     var env = scope(k, e, env0)
-    var key = pair(e, env)
-    var hit = k.vals.checked.get(key)
+    var hit = checked_type(k, e, env)
     if hit != EMPTY32:
         return hit
     enter(k)
@@ -398,13 +431,13 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     elif kind == E_LAM:
         _ = check_sort(k, k.exprs.ga(e), env)
         var d = eval(k, k.exprs.ga(e), env)
-        var x = k.vals.local(k.vals.env_depth[Int(env)], d)
+        var x = k.vals.local(k.vals.env_depth(env), d)
         _ = check(k, k.exprs.gb(e), k.vals.push(env, x))
         r = k.vals.closure(V_LAM_TYPE, e, env)
     elif kind == E_PI:
         var u = check_sort(k, k.exprs.ga(e), env)
         var d = eval(k, k.exprs.ga(e), env)
-        var x = k.vals.local(k.vals.env_depth[Int(env)], d)
+        var x = k.vals.local(k.vals.env_depth(env), d)
         r = k.vals.sort(k.levels.imax_simp(u, check_sort(k, k.exprs.gb(e), k.vals.push(env, x))))
     elif kind == E_LET:
         r = check(k, k.exprs.gc(e), check_let(k, e, env))
@@ -428,7 +461,7 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     else:
         raise Error("unexpected expression")
     k.vals.depth -= 1
-    k.vals.checked.put(key, r)
+    remember_type(k, e, env, r)
     return r
 
 
@@ -459,32 +492,44 @@ def check_let(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
 
 
 def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
-    var args = List[UInt32]()
+    var base = len(k.vals.pending)
     var f = e
     var t = EMPTY32
     while k.exprs.k(f) == E_APP and t == EMPTY32:
-        args.append(k.exprs.gb(f))
+        k.vals.pending.append(k.exprs.gb(f))
         f = k.exprs.ga(f)
-        t = k.vals.checked.get(pair(f, scope(k, f, env)))
+        t = checked_type(k, f, scope(k, f, env))
     if t == EMPTY32:
         t = check(k, f, env)
-    var i = len(args) - 1
-    while i >= 0:
+    while len(k.vals.pending) > base:
         t = whnf_pi(k, t)
         if k.vals.k(t) == V_LAM_TYPE:
-            check_arg(k, args[i], env, domain(k, t))
-            t = open(k, t, eval(k, args[i], env))
-            i -= 1
+            var x = k.vals.pending.pop()
+            check_arg(k, x, env, domain(k, t))
+            t = open(k, t, eval(k, x, env))
             continue
         var pi = k.vals.ga(t)
         var pi_env = k.vals.gb(t)
-        while i >= 0 and k.exprs.k(pi) == E_PI:
-            check_arg(k, args[i], env, eval(k, k.exprs.ga(pi), pi_env))
-            pi_env = k.vals.push(pi_env, eval(k, args[i], env))
+        while len(k.vals.pending) > base and k.exprs.k(pi) == E_PI:
+            var x = k.vals.pending.pop()
+            check_arg(k, x, env, eval(k, k.exprs.ga(pi), pi_env))
+            # a variable that is not read may have any value
+            pi_env = k.vals.push(pi_env, eval(k, x, env) if reads_variable(k, pi) else UNREAD)
             pi = k.exprs.gb(pi)
-            i -= 1
         t = eval(k, pi, pi_env)
     return t
+
+
+def reads_variable(mut k: Kernel, e: UInt32) -> Bool:
+    """Whether the body of the binder `e` reads its variable."""
+    var body = k.exprs.gb(e)
+    if not k.exprs.has_loose(body):
+        return False
+    var hit = k.vals.reads.get(e)
+    if hit == EMPTY32:
+        hit = UInt32(1) if k.exprs.has_loose_bvar(body, 0) else UInt32(0)
+        k.vals.reads.put(e, hit)
+    return hit == 1
 
 
 def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises:
@@ -503,7 +548,7 @@ def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
     the type that comparing its type with `type` would use, so its body is typed once."""
     var kind = k.exprs.k(e)
     var env = scope(k, e, env0)
-    if kind == E_LAM and k.vals.checked.get(pair(e, env)) == EMPTY32:
+    if kind == E_LAM and checked_type(k, e, env) == EMPTY32:
         var t = type if k.vals.is_pi(type) else whnf(k, type)
         if k.vals.is_pi(t):
             enter(k)
@@ -511,10 +556,10 @@ def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
             var d = eval(k, k.exprs.ga(e), env)
             if not is_def_eq(k, domain(k, t), d):
                 raise Error("type mismatch")
-            var x = k.vals.local(max(k.vals.env_depth[Int(env)], k.vals.dep(t)), d)
+            var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
             check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
             k.vals.depth -= 1
-            k.vals.checked.put(pair(e, env), k.vals.closure(V_LAM_TYPE, e, env))
+            remember_type(k, e, env, k.vals.closure(V_LAM_TYPE, e, env))
             return
     elif kind == E_LET:
         enter(k)
@@ -692,10 +737,10 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
     """The field of the constructor application `s`, or NONE."""
     var c = whnf(k, str_lit_to_ctor(k, s)) if k.vals.k(s) == V_STR else s
     var i = ctor_of(k, c)
-    if i < 0 or k.env.consts[i].induct != k.vals.fields.a[Int(field)]:
+    if i < 0 or k.env.consts[i].induct != k.vals.struct_name(field):
         return NONE
     var args = args_of(k, c)
-    var n = k.env.consts[i].num_params + Int(k.vals.fields.b[Int(field)])
+    var n = k.env.consts[i].num_params + k.vals.field_index(field)
     return args[n] if n < len(args) else NONE
 
 
@@ -705,7 +750,7 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
     var kind = k.vals.k(v)
     if kind != V_APP and kind != V_PROJ:
         return v
-    var hit = k.vals.core_cheap[Int(v)] if cheap else k.vals.core[Int(v)]
+    var hit = k.vals.cells.at(v).core_cheap if cheap else k.vals.cells.at(v).core
     if hit != EMPTY32:
         return hit
     enter(k)
@@ -735,9 +780,9 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
                 r = whnf_core(k, m, cheap)
     k.vals.depth -= 1
     if cheap:
-        k.vals.core_cheap[Int(v)] = r
+        k.vals.cells.at(v).core_cheap = r
     else:
-        k.vals.core[Int(v)] = r
+        k.vals.cells.at(v).core = r
     return r
 
 
@@ -823,14 +868,19 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     if y == NONE:
         return NONE
     var r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
-    return NONE if r == NONE else eval(k, r, ENV_NONE)
+    if r == NONE:
+        return NONE
+    # not `eval`: its cache outlives the declaration, and this expression does not
+    if k.exprs.k(r) == E_NAT:
+        return k.vals.nat(k.exprs.ga(r))
+    return constant(k, k.exprs.ga(r), k.exprs.gb(r))
 
 
 def whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
     var kind = k.vals.k(v)
     if kind != V_APP and kind != V_PROJ and kind != V_CONST:
         return v
-    var hit = k.vals.full[Int(v)]
+    var hit = k.vals.cells.at(v).full
     if hit != EMPTY32:
         return hit
     enter(k)
@@ -847,7 +897,7 @@ def whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
             break
         t = u
     k.vals.depth -= 1
-    k.vals.full[Int(v)] = t
+    k.vals.cells.at(v).full = t
     return t
 
 

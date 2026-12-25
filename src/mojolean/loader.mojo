@@ -1039,6 +1039,9 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
             comptime if FAILURE_DELAY_US > 0:
                 sleep_us(FAILURE_DELAY_US)
             var msg = String(err)
+            if len(msg.as_bytes()) > MSG_BYTES and msg.startswith(ENGINES_DISAGREE):
+                # what the fast engine accepts depends on the values this worker has
+                msg = String(ENGINES_DISAGREE, "(its error is too long to show)")
             var bytes = msg.as_bytes()
             if len(bytes) <= MSG_BYTES:
                 for j in range(len(bytes)):
@@ -1244,8 +1247,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
         if Int(f.sh.word(at + 1)[].load()) == fail:
             var m = Int(f.sh.word(at + 2)[].load())
             if m > MSG_BYTES:
-                # too long to pass back: the check is deterministic, so repeat it here (once the
-                # fast engine keeps values across declarations, its answer may differ)
+                # too long to pass back: the check is deterministic, so repeat it here
                 _check_in_process(k, ld, ld.next_task + 1)
                 raise Error("a declaration that failed in a worker process passed when checked again")
             var bytes = List[UInt8](capacity=m)

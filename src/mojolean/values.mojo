@@ -12,7 +12,7 @@ checking.
 | V_LOCAL | level: larger than that of any variable in its type | type |
 | V_CONST | index in the environment | universe arguments |
 | V_APP | function: a constant, variable, projection or application | argument |
-| V_PROJ | index in `fields` | structure |
+| V_PROJ | number of its field (`field`) | structure |
 | V_LAM, V_PI | lambda or Pi expression | environment |
 | V_LAM_TYPE | lambda expression `fun x : A => b` | environment |
 
@@ -22,21 +22,30 @@ An environment is a cell (value of bound variable 0, rest), and ends in a root: 
 universe parameters are instantiated and their values, or ENV_NONE for the declaration's own.
 """
 
-from mojolean.hashmap import U64Scratch, EMPTY32
+from std.sys import get_defined_int
+from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
 
-comptime V_SORT: UInt8 = 0
-comptime V_NAT: UInt8 = 1
-comptime V_STR: UInt8 = 2
-comptime V_LOCAL: UInt8 = 3
-comptime V_CONST: UInt8 = 4
-comptime V_APP: UInt8 = 5
-comptime V_PROJ: UInt8 = 6
-comptime V_LAM: UInt8 = 7
-comptime V_PI: UInt8 = 8
-comptime V_LAM_TYPE: UInt8 = 9
+comptime V_SORT: UInt32 = 0
+comptime V_NAT: UInt32 = 1
+comptime V_STR: UInt32 = 2
+comptime V_LOCAL: UInt32 = 3
+comptime V_CONST: UInt32 = 4
+comptime V_APP: UInt32 = 5
+comptime V_PROJ: UInt32 = 6
+comptime V_LAM: UInt32 = 7
+comptime V_PI: UInt32 = 8
+comptime V_LAM_TYPE: UInt32 = 9
 
-comptime ENV_CELL: UInt8 = 0
-comptime ENV_ROOT: UInt8 = 1
+# A session, the declarations between two `clear`s, ends when it has this many values.
+comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 22]()
+
+comptime EVAL_BITS = get_defined_int["EVAL_BITS", 20]()
+comptime EVAL_SLOTS = 1 << EVAL_BITS
+
+comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
+
+comptime ENV_CELL: UInt32 = 0
+comptime ENV_ROOT: UInt32 = 1
 comptime ENV_NONE: UInt32 = 0
 
 
@@ -45,163 +54,235 @@ def pair(a: UInt32, b: UInt32) -> UInt64:
     return (UInt64(a) << 32) | UInt64(b)
 
 
-struct Interner(Movable):
-    """Dense ids for (kind, a, b), emptied in O(1)."""
+trait Interned(TrivialRegisterPassable):
+    def same(self, other: Self) -> Bool:
+        """Whether both have the same `kind`, `a` and `b`, which decide the rest."""
+        ...
 
-    var kind: List[UInt8]
-    var a: List[UInt32]
-    var b: List[UInt32]
-    var slots: List[UInt64]  # generation and id; a slot of an older generation is free
-    var gen: UInt64
+    def tag(self) -> UInt32:
+        """A hash of those fields."""
+        ...
+
+
+@fieldwise_init
+struct Value(Interned):
+    var kind: UInt32
+    var a: UInt32
+    var b: UInt32
+    var depth: UInt32  # more than the level of any variable in it; 0 only if it has none
+    # memos, EMPTY32 if not computed: `whnf_core`, the same with `cheap`, `whnf` and `value_type`
+    var core: UInt32
+    var core_cheap: UInt32
+    var full: UInt32
+    var type: UInt32
+
+    @always_inline
+    def same(self, other: Self) -> Bool:
+        return self.a == other.a and self.b == other.b and self.kind == other.kind
+
+    @always_inline
+    def tag(self) -> UInt32:
+        return _tag(self.kind, self.a, self.b)
+
+
+@fieldwise_init
+struct Env(Interned):
+    var kind: UInt32
+    var a: UInt32
+    var b: UInt32
+    var depth: UInt32  # of its values
+    var root: UInt32
+
+    @always_inline
+    def same(self, other: Self) -> Bool:
+        return self.a == other.a and self.b == other.b and self.kind == other.kind
+
+    @always_inline
+    def tag(self) -> UInt32:
+        return _tag(self.kind, self.a, self.b)
+
+
+@always_inline
+def _tag(kind: UInt32, a: UInt32, b: UInt32) -> UInt32:
+    var h = (pair(a, b) ^ (UInt64(kind) << 60)) * 0x9E3779B97F4A7C15
+    return (h ^ (h >> 32)).cast[DType.uint32]()
+
+
+struct Interner[T: Interned](Movable):
+    """Dense ids for records."""
+
+    var rows: List[Self.T]
+    var slots: List[UInt64]  # the tag and id of a record, or EMPTY_SLOT
 
     def __init__(out self):
-        self.kind = List[UInt8]()
-        self.a = List[UInt32]()
-        self.b = List[UInt32]()
-        self.slots = List[UInt64](length=1024, fill=0)
-        self.gen = 1
+        self.rows = List[Self.T]()
+        self.slots = List[UInt64](length=1024, fill=EMPTY_SLOT)
 
     @always_inline
     def size(self) -> Int:
-        return len(self.kind)
+        return len(self.rows)
 
     @always_inline
-    def _slot(self, kind: UInt8, a: UInt32, b: UInt32) -> Int:
-        var h = (pair(a, b) ^ (UInt64(kind) << 60)) * 0x9E3779B97F4A7C15
-        return Int(h ^ (h >> 32)) & (len(self.slots) - 1)
+    def at(ref self, id: UInt32) -> ref[origin_of(self.rows.unsafe_get(0))] Self.T:
+        return self.rows.unsafe_get(Int(id))
 
-    def intern(mut self, kind: UInt8, a: UInt32, b: UInt32) -> UInt32:
-        """The id of (kind, a, b): `size()` before the call if it is new."""
-        var i = self._slot(kind, a, b)
+    @always_inline
+    def intern(mut self, row: Self.T) -> UInt32:
+        var tag = row.tag()
+        var mask = len(self.slots) - 1
+        var i = Int(tag) & mask
         while True:
             var s = self.slots.unsafe_get(i)
-            if (s >> 32) != self.gen:
+            if s == EMPTY_SLOT:
                 break
-            var id = Int(s & 0xFFFFFFFF)
-            if self.a.unsafe_get(id) == a and self.b.unsafe_get(id) == b and self.kind.unsafe_get(id) == kind:
-                return UInt32(id)
-            i = (i + 1) & (len(self.slots) - 1)
-        var id = len(self.kind)
-        self.slots.unsafe_set(i, (self.gen << 32) | UInt64(id))
-        self.kind.append(kind)
-        self.a.append(a)
-        self.b.append(b)
-        if id * 2 > len(self.slots):
-            self._grow()
-        return UInt32(id)
+            if (s >> 32).cast[DType.uint32]() == tag:
+                var id = s.cast[DType.uint32]()
+                if self.at(id).same(row):
+                    return id
+            i = (i + 1) & mask
+        return self._add(row, tag, i)
 
-    def _grow(mut self):
-        self.slots = List[UInt64](length=len(self.slots) * 2, fill=0)
-        for id in range(len(self.kind)):
-            var i = self._slot(self.kind[id], self.a[id], self.b[id])
-            while (self.slots.unsafe_get(i) >> 32) == self.gen:
-                i = (i + 1) & (len(self.slots) - 1)
-            self.slots.unsafe_set(i, (self.gen << 32) | UInt64(id))
+    @no_inline
+    def _add(mut self, row: Self.T, tag: UInt32, slot: Int) -> UInt32:
+        var id = UInt32(len(self.rows))
+        self.slots.unsafe_set(slot, pair(tag, id))
+        self.rows.append(row)
+        if len(self.rows) * 2 > len(self.slots):
+            var old = self.slots^
+            self.slots = List[UInt64](length=len(old) * 2, fill=EMPTY_SLOT)
+            var mask = len(self.slots) - 1
+            for j in range(len(old)):
+                if old[j] != EMPTY_SLOT:
+                    var i = Int(old[j] >> 32) & mask
+                    while self.slots.unsafe_get(i) != EMPTY_SLOT:
+                        i = (i + 1) & mask
+                    self.slots.unsafe_set(i, old[j])
+        return id
 
     def clear(mut self):
-        self.kind.clear()
-        self.a.clear()
-        self.b.clear()
-        self.gen += 1
+        self.rows.clear()
+        for i in range(len(self.slots)):
+            self.slots.unsafe_set(i, EMPTY_SLOT)
 
 
 struct ValueStore(Movable):
-    var cells: Interner
-    # more than the level of any variable in the value; 0 only if it has none
-    var depth_of: List[UInt32]
-    # memos, EMPTY32 if not computed: `whnf_core`, the same with `cheap`, `whnf` and `value_type`
-    var core: List[UInt32]
-    var core_cheap: List[UInt32]
-    var full: List[UInt32]
-    var type: List[UInt32]
-    var envs: Interner
-    var env_depth: List[UInt32]
-    var env_root: List[UInt32]
-    var fields: Interner  # projections: (0, structure name, field index)
+    var cells: Interner[Value]
+    var envs: Interner[Env]
+    var fields: List[UInt64]  # projections: structure name and field index
+    var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
-    var evals: U64Scratch  # (expression, environment) -> value
+    # (expression, environment) and value, in the slot of their hash. It may forget: evaluating
+    # again gives the same value.
+    var eval_keys: List[UInt64]
+    var eval_vals: List[UInt32]
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
-    var checked: U64Scratch  # (expression, environment) -> type, if it is well typed
+    var checked: U64Scratch  # (expression, environment) -> type, if well typed in this declaration
+    var checked_closed: U32Scratch  # the same for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
+    var reads: U32Scratch  # binder -> 1 if its body reads its variable, else 0
     var failure: U64Scratch  # pairs of applications whose arguments are not equal
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
+    var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
     var depth: Int  # of recursion
+    # the last declaration: what decides which terms are well typed, and the constants it could see
+    var lparams: List[UInt32]
+    var safety: UInt8
+    var limit: Int
     var eager: Bool  # as `Kernel.eager_reduce`
 
     def __init__(out self):
-        self.cells = Interner()
-        self.depth_of = List[UInt32]()
-        self.core = List[UInt32]()
-        self.core_cheap = List[UInt32]()
-        self.full = List[UInt32]()
-        self.type = List[UInt32]()
-        self.envs = Interner()
-        self.env_depth = List[UInt32]()
-        self.env_root = List[UInt32]()
-        self.fields = Interner()
-        self.evals = U64Scratch()
+        self.cells = Interner[Value]()
+        self.envs = Interner[Env]()
+        self.fields = List[UInt64]()
+        self.field_of = U64Scratch()
+        self.eval_keys = List[UInt64](length=1, fill=EMPTY_SLOT)
+        self.eval_vals = List[UInt32](length=1, fill=0)
         self.level = U64Scratch()
         self.levels = U64Scratch()
         self.checked = U64Scratch()
+        self.checked_closed = U32Scratch()
         self.equal = U64Scratch()
+        self.reads = U32Scratch()
         self.failure = U64Scratch()
         self.stack = List[UInt32]()
+        self.pending = List[UInt32]()
         self.depth = 0
         self.eager = False
+        self.lparams = List[UInt32]()
+        self.safety = 0
+        self.limit = 0
 
-    def begin(mut self):
-        """Drop every value, before a declaration."""
+    def begin(mut self, lparams: List[UInt32], safety: UInt8, limit: Int):
+        """Start a declaration that sees the constants before `limit`. Values and memos are kept:
+        they hold permanent expressions only, and what they say stays true when more constants are
+        visible. They are all dropped if fewer are, or past a size."""
+        self.stack.clear()
+        self.pending.clear()
+        self.depth = 0
+        self.eager = False
+        if limit < self.limit or self.envs.size() == 0 or self.cells.size() > MAX_VALUES:
+            self.clear()
+        if safety != self.safety or lparams != self.lparams:
+            self.checked.clear()
+            self.lparams = lparams.copy()
+            self.safety = safety
+        self.limit = limit
+
+    def clear(mut self):
+        """Drop every value."""
         self.cells.clear()
-        self.depth_of.clear()
-        self.core.clear()
-        self.core_cheap.clear()
-        self.full.clear()
-        self.type.clear()
         self.envs.clear()
-        self.env_depth.clear()
-        self.env_root.clear()
         self.fields.clear()
-        self.evals.clear()
+        self.field_of.clear()
+        self.eval_keys = List[UInt64](length=EVAL_SLOTS, fill=EMPTY_SLOT)
+        self.eval_vals.resize(EVAL_SLOTS, 0)
         self.level.clear()
         self.levels.clear()
         self.checked.clear()
+        self.checked_closed.clear()
         self.equal.clear()
+        self.reads.clear()
         self.failure.clear()
-        self.stack.clear()
-        self.depth = 0
-        self.eager = False
         _ = self.root(EMPTY32, 0)  # ENV_NONE
+        _ = self.sort(0)  # UNREAD, in fast.mojo
 
     @always_inline
-    def k(self, v: UInt32) -> UInt8:
-        return self.cells.kind.unsafe_get(Int(v))
+    def k(self, v: UInt32) -> UInt32:
+        return self.cells.at(v).kind
 
     @always_inline
     def ga(self, v: UInt32) -> UInt32:
-        return self.cells.a.unsafe_get(Int(v))
+        return self.cells.at(v).a
 
     @always_inline
     def gb(self, v: UInt32) -> UInt32:
-        return self.cells.b.unsafe_get(Int(v))
+        return self.cells.at(v).b
 
     @always_inline
     def dep(self, v: UInt32) -> UInt32:
-        return self.depth_of.unsafe_get(Int(v))
+        return self.cells.at(v).depth
 
     @always_inline
     def is_pi(self, v: UInt32) -> Bool:
         return self.k(v) == V_PI or self.k(v) == V_LAM_TYPE
 
-    def _value(mut self, kind: UInt8, a: UInt32, b: UInt32, depth: UInt32) -> UInt32:
-        var v = self.cells.intern(kind, a, b)
-        if Int(v) == len(self.depth_of):
-            self.depth_of.append(depth)
-            self.core.append(EMPTY32)
-            self.core_cheap.append(EMPTY32)
-            self.full.append(EMPTY32)
-            self.type.append(EMPTY32)
-        return v
+    @always_inline
+    def env_depth(self, env: UInt32) -> UInt32:
+        return self.envs.at(env).depth
+
+    @always_inline
+    def env_root(self, env: UInt32) -> UInt32:
+        return self.envs.at(env).root
+
+    @staticmethod
+    @always_inline
+    def eval_slot(key: UInt64) -> Int:
+        return Int((key * 0x9E3779B97F4A7C15) >> UInt64(64 - EVAL_BITS))
+
+    @always_inline
+    def _value(mut self, kind: UInt32, a: UInt32, b: UInt32, depth: UInt32) -> UInt32:
+        return self.cells.intern(Value(kind, a, b, depth, EMPTY32, EMPTY32, EMPTY32, EMPTY32))
 
     def sort(mut self, level: UInt32) -> UInt32:
         return self._value(V_SORT, level, 0, 0)
@@ -227,36 +308,45 @@ struct ValueStore(Movable):
         return self._value(V_PROJ, field, s, self.dep(s))
 
     def field(mut self, struct_name: UInt32, i: UInt32) -> UInt32:
-        return self.fields.intern(0, struct_name, i)
+        var key = pair(struct_name, i)
+        var n = self.field_of.get(key)
+        if n == EMPTY32:
+            n = UInt32(len(self.fields))
+            self.fields.append(key)
+            self.field_of.put(key, n)
+        return n
 
-    def closure(mut self, kind: UInt8, e: UInt32, env: UInt32) -> UInt32:
-        return self._value(kind, e, env, self.env_depth[Int(env)])
+    def struct_name(self, field: UInt32) -> UInt32:
+        return (self.fields[Int(field)] >> 32).cast[DType.uint32]()
 
-    def _env(mut self, kind: UInt8, a: UInt32, b: UInt32, depth: UInt32, root: UInt32) -> UInt32:
-        var env = self.envs.intern(kind, a, b)
-        if Int(env) == len(self.env_depth):
-            self.env_depth.append(depth)
-            self.env_root.append(env if kind == ENV_ROOT else root)
-        return env
+    def field_index(self, field: UInt32) -> Int:
+        return Int(self.fields[Int(field)] & 0xFFFFFFFF)
 
+    def closure(mut self, kind: UInt32, e: UInt32, env: UInt32) -> UInt32:
+        return self._value(kind, e, env, self.env_depth(env))
+
+    @always_inline
     def push(mut self, env: UInt32, v: UInt32) -> UInt32:
         """`env` with `v` as bound variable 0."""
-        return self._env(ENV_CELL, v, env, max(self.dep(v), self.env_depth[Int(env)]), self.env_root[Int(env)])
+        ref rest = self.envs.at(env)
+        return self.envs.intern(Env(ENV_CELL, v, env, max(self.dep(v), rest.depth), rest.root))
 
     def root(mut self, index: UInt32, levels: UInt32) -> UInt32:
         """The empty environment for the terms of constant `index` with universe arguments
         `levels`."""
         if levels == 0 and self.envs.size() > 0:
             return ENV_NONE
-        return self._env(ENV_ROOT, index, levels, 0, 0)
+        var env = self.envs.intern(Env(ENV_ROOT, index, levels, 0, 0))
+        self.envs.at(env).root = env
+        return env
 
+    @always_inline
     def bound(self, env: UInt32, i: UInt32) raises -> UInt32:
-        """The value of bound variable `i`."""
+        """The value of bound variable `i`. `env` must have a cell for each bound variable that is
+        loose in the term evaluated in it."""
         var at = env
         for _ in range(Int(i)):
-            if self.envs.kind[Int(at)] == ENV_ROOT:
-                break
-            at = self.envs.b[Int(at)]
-        if self.envs.kind[Int(at)] == ENV_ROOT:
-            raise Error("loose bound variable")
-        return self.envs.a[Int(at)]
+            debug_assert(self.envs.at(at).kind == ENV_CELL)
+            at = self.envs.at(at).b
+        debug_assert(self.envs.at(at).kind == ENV_CELL)
+        return self.envs.at(at).a

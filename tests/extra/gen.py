@@ -1099,6 +1099,53 @@ def proj_other_structure(bad, prelude):
     return x
 
 
+def session_nat_results(bad, prelude):
+    """A computed literal is forgotten with its declaration: `2 + 3 = 1 + 4` before `3 + 3 = 1 + 4`.
+    The export has no literal 5 or 6."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Nat", "add"))
+    add = lambda n, m: x.app(x.const(x.name("Nat", "add")), x.nat(n), x.nat(m))
+    claim("first", add(2, 3), add(1, 4))
+    claim("bad" if bad else "good", add(3 if bad else 2, 3), add(1, 4))
+    return x
+
+
+def session_level_params(bad):
+    """A term checked in a declaration with the parameter `u` is checked again in one without it."""
+    x = Export()
+    u = x.name("u")
+    x.axiom(x.name("first"), x.sort(x.lparam(u)), (u,))
+    x.axiom(x.name("bad" if bad else "good"), x.sort(x.lparam(u)), () if bad else (u,))
+    return x
+
+
+def session_unsafe(bad, params=False):
+    """A type checked for an unsafe declaration is checked again for a safe one: it may use an
+    unsafe constant. With `params`, the type has a universe parameter."""
+    x = Export()
+    A, lps = x.name("A"), (x.name("u"),) if params else ()
+    type_ = x.const(A, *map(x.lparam, lps))
+    for name, t, unsafe in ((A, x.sort(x.lnum(1)), bad), (x.name("first"), type_, True)):
+        x.axiom(name, t, lps)
+        x.rows[-1]["axiom"]["isUnsafe"] = unsafe
+    x.axiom(x.name("bad" if bad else "good"), type_, lps)
+    return x
+
+
+def dependent_argument(bad):
+    """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
+    `g : ∀ x, P x → C`."""
+    x = Export()
+    n, v, type_ = x.name, x.bvar(0), x.sort(x.lnum(1))
+    A, C, P = (x.const(n(c)) for c in "ACP")
+    for name, t in (("A", type_), ("C", type_), ("P", x.pi(n("x"), A, type_)), ("a", A), ("b", A),
+                    ("f", x.pi(n("x"), A, x.app(P, v))),
+                    ("g", x.pi(n("x"), A, x.pi(n("h"), x.app(P, v), C)))):
+        x.axiom(n(name), t)
+    a, y = x.const(n("a")), x.const(n("b" if bad else "a"))
+    x.defn(n("bad" if bad else "good"), C, x.app(x.const(n("g")), a, x.app(x.const(n("f")), y)))
+    return x
+
+
 def _domain_with_type_error(bad, use):
     """An export with `use(x, T, A, a)`, where `T` is `(fun _ : A => A) b`: it evaluates to the type
     A but is ill typed, since `b : B`. The good test applies it to `a : A`."""
@@ -1199,6 +1246,11 @@ TESTS = {
     "let-value": lambda bad, prelude: let_value(bad),
     "nat-succ-args": nat_succ_args,
     "proj-other-structure": proj_other_structure,
+    "session-nat-results": session_nat_results,
+    "session-level-params": lambda bad, prelude: session_level_params(bad),
+    "session-unsafe": lambda bad, prelude: session_unsafe(bad),
+    "session-unsafe-level-params": lambda bad, prelude: session_unsafe(bad, params=True),
+    "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),
     "lambda-domain-expected": lambda bad, prelude: lambda_domain_expected(bad),
     "let-domain": lambda bad, prelude: let_domain(bad),
