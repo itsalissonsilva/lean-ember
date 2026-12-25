@@ -245,7 +245,7 @@ struct Json(Movable):
         return n
 
     # -- cursor API: direct decoding without building nodes (fast path) --
-    # Inlined, since a call copies every field of this struct in and out.
+    # The hot ones are inlined, since a call copies every field of this struct in and out.
 
     @always_inline
     def cur_begin(mut self, start: Int, end: Int):
@@ -281,7 +281,7 @@ struct Json(Movable):
         if self.pos + n > self.end:
             return False
         debug_assert(self.end <= len(self.buf))
-        # Eight bytes at a time: the literal is known when compiling, so its words are constants.
+        # Eight bytes at a time while they last
         var p = self.buf.unsafe_ptr().unsafe_offset(self.pos)
         var q = bytes.unsafe_ptr()
         var i = 0

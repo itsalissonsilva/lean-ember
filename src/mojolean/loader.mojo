@@ -263,6 +263,7 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     return (r1, r2, r3, r4)
 
 
+# Not inlined: most records are applications, and `fast_record` has a large stack frame.
 @no_inline
 def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
     """Match leanexport's usual application layout before scanning individual keys."""
