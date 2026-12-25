@@ -97,15 +97,16 @@ struct Json(Movable):
     @always_inline
     def _ws(mut self):
         while self.pos < self.end:
-            var c = self.buf[self.pos]
+            var c = self.buf.unsafe_get(self.pos)
             if c == 32 or c == 9 or c == 13:
                 self.pos += 1
             else:
                 break
 
+    @always_inline
     def _expect(mut self, c: UInt8) raises:
         self._ws()
-        if self.pos >= self.end or self.buf[self.pos] != c:
+        if self.pos >= self.end or self.buf.unsafe_get(self.pos) != c:
             raise Error("malformed JSON")
         self.pos += 1
 
@@ -120,7 +121,7 @@ struct Json(Movable):
         while True:
             if self.pos >= self.end:
                 raise Error("unterminated JSON string")
-            var c = self.buf[self.pos]
+            var c = self.buf.unsafe_get(self.pos)
             if c == 34:
                 break
             if c == 92:
@@ -245,7 +246,9 @@ struct Json(Movable):
 
     # -- cursor API: direct decoding without building nodes (fast path) --
 
+    @always_inline
     def cur_begin(mut self, start: Int, end: Int):
+        debug_assert(0 <= start and end <= len(self.buf))
         self.pos = start
         self.end = end
 
@@ -258,54 +261,74 @@ struct Json(Movable):
         self._expect(58)
         return (r[0], r[1])
 
+    @always_inline
     def c_is(self, r: Tuple[Int, Int], lit: StringSpan) -> Bool:
         var kb = lit.as_bytes()
         var n = r[1] - r[0]
         if n != len(kb):
             return False
         for i in range(n):
-            if self.buf[r[0] + i] != kb[i]:
+            if self.buf.unsafe_get(r[0] + i) != kb.unsafe_get(i):
                 return False
         return True
 
     @always_inline
     def c_match(mut self, literal: StringSpan) -> Bool:
         """Consume a literal byte sequence only if it fits within this record."""
-        var stop = self.pos + len(literal.as_bytes())
-        if stop > self.end or not self.c_is((self.pos, stop), literal):
+        var bytes = literal.as_bytes()
+        var n = len(bytes)
+        if self.pos + n > self.end:
             return False
-        self.pos = stop
+        debug_assert(self.end <= len(self.buf))
+        # Eight bytes at a time: the literal is known when compiling, so its words are constants.
+        var p = self.buf.unsafe_ptr().unsafe_offset(self.pos)
+        var q = bytes.unsafe_ptr()
+        var i = 0
+        while i + 8 <= n:
+            if any(p.unsafe_offset(i).unsafe_load[8]().ne(q.unsafe_offset(i).unsafe_load[8]())):
+                return False
+            i += 8
+        while i < n:
+            if p.unsafe_offset(i)[] != q.unsafe_offset(i)[]:
+                return False
+            i += 1
+        self.pos += n
         return True
 
+    @always_inline
     def c_int(mut self) raises -> Int:
         var value = self.c_uint()
         if value > INT_MAX_UNSIGNED:
             raise Error("REJECT: export integer exceeds the signed 64-bit range")
         return Int(value)
 
+    @always_inline
     def c_uint(mut self) raises -> UInt64:
         self._ws()
+        debug_assert(self.end <= len(self.buf))
         var v: UInt64 = 0
         var start = self.pos
-        if self.pos < self.end and self.buf[self.pos] == 45:
+        var i = start
+        if i < self.end and self.buf.unsafe_get(i) == 45:
             raise Error("REJECT: expected a nonnegative integer in export")
-        while self.pos < self.end:
-            var d = self.buf[self.pos]
-            if d >= 48 and d <= 57:
-                var digit = UInt64(d - 48)
-                if _append_overflows(v, digit):
-                    raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
-                v = v * 10 + digit
-                self.pos += 1
-            else:
+        while i < self.end:
+            var digit = self.buf.unsafe_get(i) - 48  # wraps, so other bytes are above 9
+            if digit > 9:
                 break
-        if self.pos == start:
+            # 19 digits always fit
+            if i - start >= 19 and _append_overflows(v, UInt64(digit)):
+                raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+            v = v * 10 + UInt64(digit)
+            i += 1
+        if i == start:
             raise Error("expected integer in export")
+        self.pos = i
         return v
 
     def c_string(mut self) raises -> Tuple[Int, Int, Bool]:
         return self._scan_string()
 
+    @always_inline
     def c_more(mut self, close: UInt8) raises -> Bool:
         """After a member/element: True if a comma follows, False if `close` was consumed."""
         self._ws()
