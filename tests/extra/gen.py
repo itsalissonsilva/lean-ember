@@ -15,8 +15,8 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives and
-accepts them. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives, and
+leanchecker skips unsafe and partial declarations. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -1277,8 +1277,9 @@ TESTS = {
     "proj-no-projections": lambda bad, prelude: proj_no_projections(bad),
 }
 
-# Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).
-OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name"}
+# Bad tests that leanchecker accepts (see above).
+OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+                    "loose-unsafe-value", "loose-partial-value"}
 
 
 def check_official(leanchecker):
