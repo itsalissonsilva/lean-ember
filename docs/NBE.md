@@ -11,7 +11,8 @@ Values and memos are kept from one declaration to the next, in *sessions*. What 
 true, since later declarations see more constants, never fewer. The exception is which terms are
 well typed: that also depends on the declaration's universe parameters and on whether it is
 safe, so only closed terms without universe parameters, checked in a safe declaration, are
-remembered for all. A session ends when it has `MAX_VALUES` values (4 million, 0.9 GB on `init`).
+remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
+values (4 million, 0.9 GB on `init`). Each `--jobs` worker has its own.
 
 The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see

@@ -1247,7 +1247,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
         if Int(f.sh.word(at + 1)[].load()) == fail:
             var m = Int(f.sh.word(at + 2)[].load())
             if m > MSG_BYTES:
-                # too long to pass back: the check is deterministic, so repeat it here
+                # too long to pass back: `tc.mojo` is deterministic, so repeat it here
                 _check_in_process(k, ld, ld.next_task + 1)
                 raise Error("a declaration that failed in a worker process passed when checked again")
             var bytes = List[UInt8](capacity=m)

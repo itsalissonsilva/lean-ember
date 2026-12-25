@@ -342,11 +342,13 @@ struct ValueStore(Movable):
 
     @always_inline
     def bound(self, env: UInt32, i: UInt32) raises -> UInt32:
-        """The value of bound variable `i`. `env` must have a cell for each bound variable that is
-        loose in the term evaluated in it."""
+        """The value of bound variable `i`. There may be none: the value of an unsafe or partial
+        definition is checked last, so it can be unfolded with loose variables."""
         var at = env
         for _ in range(Int(i)):
-            debug_assert(self.envs.at(at).kind == ENV_CELL)
+            if self.envs.at(at).kind != ENV_CELL:
+                raise Error("loose bound variable")
             at = self.envs.at(at).b
-        debug_assert(self.envs.at(at).kind == ENV_CELL)
+        if self.envs.at(at).kind != ENV_CELL:
+            raise Error("loose bound variable")
         return self.envs.at(at).a

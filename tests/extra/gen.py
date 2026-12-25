@@ -1131,6 +1131,23 @@ def session_unsafe(bad, params=False):
     return x
 
 
+def loose_value(bad, safety):
+    """`f : Type := #0` is only checked at the end of the file, since it is not safe, so `g : f := a`
+    unfolds it first. The value of `f` is a type in the good version."""
+    x = Export()
+    n, type_ = x.name, x.sort(x.lnum(1))
+    lps = (n("u"),) if safety == "partial" else ()
+    x.axiom(n("A"), type_)
+    A = x.const(n("A"))
+    x.axiom(n("a"), A)
+    x.defn(n("f"), type_, x.bvar(0) if bad else A, lps)
+    x.rows[-1]["def"]["safety"] = safety
+    f = x.const(n("f"), *(x.lnum(0) for _ in lps))
+    x.rows.append({"opaque": {"all": [], "isUnsafe": True, "levelParams": [], "name": n("g"), "type": f,
+                              "value": x.const(n("a"))}})
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1251,6 +1268,8 @@ TESTS = {
     "session-unsafe": lambda bad, prelude: session_unsafe(bad),
     "session-unsafe-level-params": lambda bad, prelude: session_unsafe(bad, params=True),
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
+    "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
+    "loose-partial-value": lambda bad, prelude: loose_value(bad, "partial"),
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),
     "lambda-domain-expected": lambda bad, prelude: lambda_domain_expected(bad),
     "let-domain": lambda bad, prelude: let_domain(bad),

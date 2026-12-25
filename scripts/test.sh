@@ -135,7 +135,7 @@ print(d["tarball_url"])')
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
   echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
   mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
-    -D FAILURE_DELAY_US=200000 -I src src/main.mojo -o build/mojolean-checked
+    -D FAILURE_DELAY_US=200000 -D MAX_VALUES=1000 -D EVAL_BITS=6 -I src src/main.mojo -o build/mojolean-checked
   stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
@@ -148,6 +148,17 @@ print(d["tarball_url"])')
     --timeout "$TIMEOUT" --json build/arena-results-checked.json || true
   python3 tests/check_ratchet.py build/arena-results-checked.json --suite "$PIN/suite"
   extra_tests build/mojolean-checked build/arena-extra-checked.json
+
+  # The fast engine must not change a verdict or a diagnostic. In this build its sessions are
+  # short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
+  echo "== both engines: Arena suite and extra tests"
+  rm -f build/arena-results-both.json build/arena-extra-both.json
+  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=both \
+    --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-both.json || true
+  python3 tests/compare_results.py build/arena-results-checked.json build/arena-results-both.json
+  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=both \
+    --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-extra-both.json || true
+  python3 tests/compare_results.py build/arena-extra-checked.json build/arena-extra-both.json
 
   # The same build with worker processes (--jobs 4) must give every verdict and diagnostic the
   # build gave without them. Workers start on as few as 64 queued declarations (-D PAR_BATCH),
