@@ -117,6 +117,8 @@ struct ScratchMap[dt: DType](Movable):
     slot instead, and the per-declaration caches, cleared before every declaration, grow to
     up to about a million slots. Unlike IntMap, every key is allowed, and the table never
     shrinks: it keeps the largest size it reached.
+
+    The hot methods are inlined because a call copies the fields of a struct this small in and out.
     """
 
     var keys: List[Scalar[Self.dt]]
@@ -147,6 +149,7 @@ struct ScratchMap[dt: DType](Movable):
             i = (i + 1) & self.mask
         return EMPTY32
 
+    @always_inline
     def contains(self, k: Scalar[Self.dt]) -> Bool:
         var i = self._slot(k)
         while self.gens.unsafe_get(i) == self.gen:
@@ -155,6 +158,7 @@ struct ScratchMap[dt: DType](Movable):
             i = (i + 1) & self.mask
         return False
 
+    @always_inline
     def put(mut self, k: Scalar[Self.dt], v: UInt32):
         var i = self._slot(k)
         while self.gens.unsafe_get(i) == self.gen:
@@ -169,6 +173,7 @@ struct ScratchMap[dt: DType](Movable):
         if self.count * 2 > self.mask + 1:
             self._grow()
 
+    @no_inline
     def _grow(mut self):
         var old_k = self.keys^
         var old_v = self.vals^
