@@ -12,7 +12,7 @@ true, since later declarations see more constants, never fewer. The exception is
 well typed: that also depends on the declaration's universe parameters and on whether it is
 safe, so only closed terms without universe parameters, checked in a safe declaration, are
 remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
-values (4 million, 0.9 GB on `init`). Each `--jobs` worker has its own.
+values (2 million, 0.7 GB on `init`). Each `--jobs` worker has its own.
 
 A memo about a term in an environment leaves out the first variables of the environment that the
 term does not read (`memo_key`). Before, over half of the applications evaluated on `std` gave a
