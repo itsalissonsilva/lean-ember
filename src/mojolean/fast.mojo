@@ -109,10 +109,9 @@ def reads_mask(mut k: Kernel, e: UInt32) -> UInt32:
     """Which bound variables the term `e`, not closed, reads: bit `i` for variable `i`, and the last
     bit for the others. Bits may be set for variables it does not read, but always the same ones,
     since memos depend on them."""
-    if Int(e) < len(k.vals.reads):
-        var hit = k.vals.reads.unsafe_get(Int(e))
-        if hit != 0:
-            return hit
+    var hit = k.vals.reads.get(e)
+    if hit != EMPTY32:
+        return ~hit
     return find_reads_mask(k, e, 0)
 
 
@@ -120,11 +119,9 @@ def reads_mask(mut k: Kernel, e: UInt32) -> UInt32:
 def find_reads_mask(mut k: Kernel, e: UInt32, depth: Int) -> UInt32:
     if not k.exprs.has_loose(e):
         return 0
-    if len(k.vals.reads) < k.exprs.size():
-        k.vals.reads.resize(k.exprs.size() + k.exprs.size() // 4, 0)
-    var hit = k.vals.reads.unsafe_get(Int(e))
-    if hit != 0:
-        return hit
+    var hit = k.vals.reads.get(e)
+    if hit != EMPTY32:
+        return ~hit
     var kind = k.exprs.k(e)
     var r: UInt32
     if kind == E_BVAR:
@@ -140,7 +137,7 @@ def find_reads_mask(mut k: Kernel, e: UInt32, depth: Int) -> UInt32:
         r |= under_binder(find_reads_mask(k, k.exprs.gc(e), depth + 1))
     else:
         r = find_reads_mask(k, k.exprs.gc(e), depth + 1)
-    k.vals.reads.unsafe_set(Int(e), r)
+    k.vals.reads.put(e, ~r)
     return r
 
 
