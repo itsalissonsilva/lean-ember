@@ -37,7 +37,7 @@ comptime V_PI: UInt32 = 8
 comptime V_LAM_TYPE: UInt32 = 9
 
 # A session, the declarations between two `clear`s, ends when it has this many values.
-comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 22]()
+comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
 
 comptime EVAL_BITS = get_defined_int["EVAL_BITS", 20]()
 comptime EVAL_SLOTS = 1 << EVAL_BITS
