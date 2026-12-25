@@ -26,6 +26,7 @@ from mojolean.store import (
 )
 from mojolean.env import Env, NO_LIMIT
 from mojolean.bignat import BigNat
+from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
 
 
@@ -125,6 +126,7 @@ struct Kernel(Movable):
     var eqv: U32Scratch
     var failure: U64Scratch
     var unit_like_c: U32Scratch
+    var vals: ValueStore  # of the fast engine
     var lp_map: GenMap
     # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
@@ -217,6 +219,7 @@ struct Kernel(Movable):
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
         self.unit_like_c = U32Scratch()
+        self.vals = ValueStore()
         self.lp_map = GenMap()
         self.n_whnf = 0
         self.n_whnf_core = 0
@@ -415,6 +418,7 @@ struct Kernel(Movable):
         self.eqv = U32Scratch()
         self.failure = U64Scratch()
         self.unit_like_c = U32Scratch()
+        self.vals = ValueStore()
         self.lp_map = GenMap()
 
     def reset(mut self, var lparams: List[UInt32], safety: UInt8):

@@ -1,10 +1,28 @@
 """The fast engine (docs/NBE.md): it accepts a declaration or leaves it to the checker of
 tc.mojo, which decides from scratch, so every rejection and every message comes from there.
+
+It follows tc.mojo rule by rule, on values (values.mojo) instead of expressions: `check` is `infer`
+with checks, `value_type` is `infer` without them, and the names of the other functions are the same.
+Raising, like answering False, only means that the declaration is left.
 """
 
 from std.sys import is_defined
 from mojolean.kernel import Kernel
-from mojolean.store import NONE
+from mojolean.hashmap import EMPTY32
+from mojolean.store import (
+    NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_NAT, E_STR, E_PROJ
+)
+from mojolean.env import (
+    C_DEFN, C_INDUCT, C_CTOR, C_REC, C_QUOT, H_REGULAR, SAFE, UNSAFE, PARTIAL
+)
+from mojolean.bignat import BigNat, nat_add, nat_sub
+from mojolean.values import (
+    V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_NONE, pair
+)
+from mojolean.tc import (
+    LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
+    hint_lt, is_nat_bin_op, is_non_rec_structure, nat_bin_op,
+)
 
 # `--engine`: which engine checks a queued declaration.
 comptime ENGINE_BASE: UInt8 = 0  # tc.mojo only
@@ -16,14 +34,1179 @@ comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
 # A planted bug, for tests/unit/test_engine.py: the fast engine accepts everything.
 comptime FAST_BUG = is_defined["FAST_BUG"]()
 
+# With `-D FAST_WHY`, print why each declaration is left.
+comptime FAST_WHY = is_defined["FAST_WHY"]()
+
+# The work of one declaration, and its recursion, which must fit in the default 8 MiB stack.
+comptime MAX_STEPS = 1 << 21
+comptime MAX_DEPTH = 1000
+
 
 def fast_accepts(
     mut k: Kernel, lparams: List[UInt32], safety: UInt8, type: UInt32, value: UInt32, theorem: Bool
 ) -> Bool:
     """Whether the declaration is well typed: `type` is a type (a proposition for a `theorem`),
     `value`, unless `NONE`, has it, and neither uses a constant that `safety` rules out. False
-    decides nothing. The per-declaration state of `k` (`lparams`, `safety`, caches) is still an
-    earlier declaration's. Nothing is implemented yet."""
+    decides nothing."""
     comptime if FAST_BUG:
         return True
+    k.reset(lparams.copy(), safety)
+    k.vals.begin()
+    var limit = k.step_limit
+    k.step_limit = min(limit, k.steps + MAX_STEPS)
+    var accepted = False
+    try:
+        check_declaration(k, type, value, theorem)
+        accepted = True
+    except err:
+        comptime if FAST_WHY:
+            print("left", k.name_str(k.env.consts[k.env.limit].name), err)
+    k.step_limit = limit
+    return accepted
+
+
+def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool) raises:
+    var level = check_sort(k, type, ENV_NONE)
+    if theorem and not k.levels.is_always_zero(level):
+        raise Error("theorem type is not a proposition")
+    if value != NONE:
+        check_has_type(k, value, ENV_NONE, eval(k, type, ENV_NONE))
+
+
+@always_inline
+def enter(mut k: Kernel) raises:
+    """Count a step and a level of recursion. The caller subtracts the level when it returns."""
+    k.tick()
+    k.vals.depth += 1
+    if k.vals.depth > MAX_DEPTH:
+        raise Error("too deep")
+
+
+# ---------------------------------------------------------------------------
+# evaluation
+# ---------------------------------------------------------------------------
+
+
+@always_inline
+def scope(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
+    """The part of `env` that `e` reads, so that memos are shared: a closed term reads at most its
+    universe parameters."""
+    if k.exprs.has_loose(e):
+        return env
+    if k.exprs.has_lparam(e):
+        return k.vals.env_root[Int(env)]
+    return ENV_NONE
+
+
+def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
+    """Level `l` with the universe arguments of `env`."""
+    var root = k.vals.env_root[Int(env)]
+    if root == ENV_NONE or not k.levels.has_param(l):
+        return l
+    var key = pair(l, root)
+    var hit = k.vals.level.get(key)
+    if hit != EMPTY32:
+        return hit
+    var vals = k.lls.get(k.vals.envs.b[Int(root)])
+    var r = k.levels.instantiate(l, k.env.consts[Int(k.vals.envs.a[Int(root)])].lparams, vals)
+    k.vals.level.put(key, r)
+    return r
+
+
+def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) -> UInt32:
+    """`level_in` for a list of levels."""
+    var root = k.vals.env_root[Int(env)]
+    if root == ENV_NONE or not k.lls.has_param(ll):
+        return ll
+    var key = pair(ll, root)
+    var hit = k.vals.levels.get(key)
+    if hit != EMPTY32:
+        return hit
+    var ls = k.lls.get(ll)
+    for i in range(len(ls)):
+        ls[i] = level_in(k, ls[i], root)
+    var r = k.lls.intern(ls, k.levels)
+    k.vals.levels.put(key, r)
+    return r
+
+
+def constant(mut k: Kernel, name: UInt32, ll: UInt32) raises -> UInt32:
+    """The value of a constant, which must be visible and get as many levels as it takes."""
+    var i = k.env.find(name)
+    if i < 0:
+        raise Error("unknown constant")
+    if len(k.env.consts[i].lparams) != k.lls.size(ll):
+        raise Error("wrong number of universe levels")
+    return k.vals.const(UInt32(i), ll)
+
+
+def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
+    """The value of `e` in `env0`, with beta and `let` reduced at its head and in its arguments."""
+    var kind = k.exprs.k(e)
+    if kind == E_BVAR:
+        return k.vals.bound(env0, k.exprs.ga(e))
+    var env = scope(k, e, env0)
+    if kind == E_LAM:
+        return k.vals.closure(V_LAM, e, env)
+    if kind == E_PI:
+        return k.vals.closure(V_PI, e, env)
+    if kind == E_SORT:
+        return k.vals.sort(level_in(k, k.exprs.ga(e), env))
+    if kind == E_CONST:
+        return constant(k, k.exprs.ga(e), levels_in(k, k.exprs.gb(e), env))
+    if kind == E_NAT:
+        return k.vals.nat(k.exprs.ga(e))
+    if kind == E_STR:
+        return k.vals.str(k.exprs.ga(e))
+    var key = pair(e, env)
+    var hit = k.vals.evals.get(key)
+    if hit != EMPTY32:
+        return hit
+    enter(k)
+    var r: UInt32
+    if kind == E_APP:
+        var base = len(k.vals.stack)
+        var f = e
+        while k.exprs.k(f) == E_APP:
+            var x = eval(k, k.exprs.gb(f), env)
+            k.vals.stack.append(x)
+            f = k.exprs.ga(f)
+        var fv = eval(k, f, env)
+        r = apply_stack(k, fv, base)
+    elif kind == E_LET:
+        var v = eval(k, k.exprs.gb(e), env)
+        r = eval(k, k.exprs.gc(e), k.vals.push(env, v))
+    elif kind == E_PROJ:
+        var s = eval(k, k.exprs.gc(e), env)
+        r = k.vals.proj(k.vals.field(k.exprs.ga(e), k.exprs.gb(e)), s)
+    else:
+        raise Error("unexpected expression")
+    k.vals.depth -= 1
+    k.vals.evals.put(key, r)
+    return r
+
+
+def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
+    """Apply `f0` to the arguments on the stack above `base`, removing them."""
+    var f = f0
+    while len(k.vals.stack) > base:
+        if k.vals.k(f) == V_LAM:
+            var body = k.vals.ga(f)
+            var env = k.vals.gb(f)
+            while len(k.vals.stack) > base and k.exprs.k(body) == E_LAM:
+                env = k.vals.push(env, k.vals.stack.pop())
+                body = k.exprs.gb(body)
+            f = eval(k, body, env)
+        else:
+            f = k.vals.app(f, k.vals.stack.pop())
+    return f
+
+
+def push_args(mut k: Kernel, v: UInt32) -> UInt32:
+    """Put the arguments of `v` on the stack, and return its head."""
+    var f = v
+    while k.vals.k(f) == V_APP:
+        k.vals.stack.append(k.vals.gb(f))
+        f = k.vals.ga(f)
+    return f
+
+
+def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
+    if k.vals.k(f) == V_LAM:
+        return open(k, f, x)
+    return k.vals.app(f, x)
+
+
+def apply_range(mut k: Kernel, f: UInt32, args: List[UInt32], start: Int, end: Int) raises -> UInt32:
+    var base = len(k.vals.stack)
+    for i in range(end - 1, start - 1, -1):
+        k.vals.stack.append(args[i])
+    return apply_stack(k, f, base)
+
+
+def open(mut k: Kernel, v: UInt32, x: UInt32) raises -> UInt32:
+    """The body of a lambda or Pi value with `x` as its variable."""
+    var r = eval(k, k.exprs.gb(k.vals.ga(v)), k.vals.push(k.vals.gb(v), x))
+    return value_type(k, r) if k.vals.k(v) == V_LAM_TYPE else r
+
+
+def domain(mut k: Kernel, v: UInt32) raises -> UInt32:
+    """The domain of a lambda or Pi value."""
+    return eval(k, k.exprs.ga(k.vals.ga(v)), k.vals.gb(v))
+
+
+def head(k: Kernel, v: UInt32) -> UInt32:
+    var f = v
+    while k.vals.k(f) == V_APP:
+        f = k.vals.ga(f)
+    return f
+
+
+def head_const(k: Kernel, v: UInt32) -> Int:
+    """The index in the environment of the constant at the head of `v`, or -1."""
+    var f = head(k, v)
+    return Int(k.vals.ga(f)) if k.vals.k(f) == V_CONST else -1
+
+
+def args_of(k: Kernel, v: UInt32) -> List[UInt32]:
+    var args = List[UInt32]()
+    var f = v
+    while k.vals.k(f) == V_APP:
+        args.append(k.vals.gb(f))
+        f = k.vals.ga(f)
+    args.reverse()
+    return args^
+
+
+# ---------------------------------------------------------------------------
+# types of values
+# ---------------------------------------------------------------------------
+
+
+def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
+    """The type of the well-typed value `v`."""
+    var kind = k.vals.k(v)
+    if kind == V_LOCAL:
+        return k.vals.gb(v)
+    if kind == V_LAM:
+        return k.vals.closure(V_LAM_TYPE, k.vals.ga(v), k.vals.gb(v))
+    var hit = k.vals.type[Int(v)]
+    if hit != EMPTY32:
+        return hit
+    enter(k)
+    var r: UInt32
+    if kind == V_APP:
+        var base = len(k.vals.stack)
+        var f = push_args(k, v)
+        r = value_type(k, f)
+        while len(k.vals.stack) > base:
+            if not k.vals.is_pi(r):
+                r = whnf(k, r)
+            if k.vals.k(r) == V_PI:
+                var body = k.vals.ga(r)
+                var env = k.vals.gb(r)
+                while len(k.vals.stack) > base and k.exprs.k(body) == E_PI:
+                    env = k.vals.push(env, k.vals.stack.pop())
+                    body = k.exprs.gb(body)
+                r = eval(k, body, env)
+            elif k.vals.k(r) == V_LAM_TYPE:
+                r = open(k, r, k.vals.stack.pop())
+            else:
+                raise Error("function expected")
+    elif kind == V_CONST:
+        var i = Int(k.vals.ga(v))
+        r = eval(k, k.env.consts[i].type, k.vals.root(UInt32(i), k.vals.gb(v)))
+    elif kind == V_PROJ:
+        var s = k.vals.gb(v)
+        var stype = value_type(k, s)
+        r = proj_type(k, k.vals.ga(v), s, stype)
+    elif kind == V_SORT:
+        r = k.vals.sort(k.levels.succ(k.vals.ga(v)))
+    elif kind == V_NAT:
+        r = constant(k, k.n_Nat, 0)
+    elif kind == V_STR:
+        r = constant(k, k.n_String, 0)
+    else:
+        var d = domain(k, v)
+        var u = sort_of(k, d)
+        var b = open(k, v, k.vals.local(k.vals.dep(v), d))
+        r = k.vals.sort(k.levels.imax_simp(u, sort_of(k, b)))
+    k.vals.depth -= 1
+    k.vals.type[Int(v)] = r
+    return r
+
+
+def sort_level(mut k: Kernel, t: UInt32) raises -> UInt32:
+    """The level of the sort that `t` reduces to."""
+    var s = whnf(k, t)
+    if k.vals.k(s) != V_SORT:
+        raise Error("type expected")
+    return k.vals.ga(s)
+
+
+def sort_of(mut k: Kernel, t: UInt32) raises -> UInt32:
+    """The level of the type of the type `t`."""
+    return sort_level(k, value_type(k, t))
+
+
+def is_prop(mut k: Kernel, t: UInt32) raises -> Bool:
+    return k.levels.is_always_zero(sort_of(k, t))
+
+
+def whnf_pi(mut k: Kernel, t: UInt32) raises -> UInt32:
+    var r = t if k.vals.is_pi(t) else whnf(k, t)
+    if not k.vals.is_pi(r):
+        raise Error("function expected")
+    return r
+
+
+def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> UInt32:
+    """The type of a projection of `s : stype`, with every check of `infer_proj`."""
+    var sname = k.vals.fields.a[Int(field)]
+    var idx = Int(k.vals.fields.b[Int(field)])
+    var type = whnf(k, stype)
+    var i = head_const(k, type)
+    if i < 0 or k.env.consts[i].name != sname:
+        raise Error("invalid projection: structure type mismatch")
+    if k.env.consts[i].kind != C_INDUCT or len(k.env.consts[i].ctors) != 1:
+        raise Error("invalid projection: not a structure")
+    if k.lean_438_rules and not k.env.consts[i].has_projections:
+        raise Error("invalid projection: inductive type does not have projections")
+    var args = args_of(k, type)
+    var nparams = k.env.consts[i].num_params
+    if len(args) != nparams + k.env.consts[i].num_indices:
+        raise Error("invalid projection: wrong number of arguments")
+    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    var r = value_type(k, c)
+    for j in range(nparams):
+        r = open(k, whnf_pi(k, r), args[j])
+    var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type))
+    for j in range(idx):
+        r = whnf_pi(k, r)
+        if maybe_prop and k.exprs.has_loose_bvar(k.exprs.gb(k.vals.ga(r)), 0):
+            if not is_prop(k, domain(k, r)):
+                raise Error("invalid projection: dependent data field of a proposition")
+        r = open(k, r, k.vals.proj(k.vals.field(sname, UInt32(j)), s))
+    var d = domain(k, whnf_pi(k, r))
+    if maybe_prop and not is_prop(k, d):
+        raise Error("invalid projection: data field of a proposition")
+    return d
+
+
+# ---------------------------------------------------------------------------
+# checking
+# ---------------------------------------------------------------------------
+
+
+def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
+    """The type of `e`, after checking that it is well typed. `env0` gives each bound variable a
+    variable of its type, or its definition if a `let` binds it."""
+    var kind = k.exprs.k(e)
+    if kind == E_BVAR:
+        return value_type(k, k.vals.bound(env0, k.exprs.ga(e)))
+    var env = scope(k, e, env0)
+    var key = pair(e, env)
+    var hit = k.vals.checked.get(key)
+    if hit != EMPTY32:
+        return hit
+    enter(k)
+    var r: UInt32
+    if kind == E_APP:
+        r = check_app(k, e, env)
+    elif kind == E_CONST:
+        r = check_constant(k, e)
+    elif kind == E_LAM:
+        _ = check_sort(k, k.exprs.ga(e), env)
+        var d = eval(k, k.exprs.ga(e), env)
+        var x = k.vals.local(k.vals.env_depth[Int(env)], d)
+        _ = check(k, k.exprs.gb(e), k.vals.push(env, x))
+        r = k.vals.closure(V_LAM_TYPE, e, env)
+    elif kind == E_PI:
+        var u = check_sort(k, k.exprs.ga(e), env)
+        var d = eval(k, k.exprs.ga(e), env)
+        var x = k.vals.local(k.vals.env_depth[Int(env)], d)
+        r = k.vals.sort(k.levels.imax_simp(u, check_sort(k, k.exprs.gb(e), k.vals.push(env, x))))
+    elif kind == E_LET:
+        r = check(k, k.exprs.gc(e), check_let(k, e, env))
+    elif kind == E_SORT:
+        var l = k.exprs.ga(e)
+        if not k.level_params_ok(l):
+            raise Error("undefined universe level parameter")
+        r = k.vals.sort(k.levels.succ(l))
+    elif kind == E_NAT:
+        if not k.nat_validated:
+            raise Error("Nat literal without a validated Nat")
+        r = constant(k, k.n_Nat, 0)
+    elif kind == E_STR:
+        if not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):
+            raise Error("String literal without its primitives")
+        r = constant(k, k.n_String, 0)
+    elif kind == E_PROJ:
+        var stype = check(k, k.exprs.gc(e), env)
+        var s = eval(k, k.exprs.gc(e), env)
+        r = proj_type(k, k.vals.field(k.exprs.ga(e), k.exprs.gb(e)), s, stype)
+    else:
+        raise Error("unexpected expression")
+    k.vals.depth -= 1
+    k.vals.checked.put(key, r)
+    return r
+
+
+def check_sort(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+    """Check that `e` is a type, and return the level of its sort."""
+    return sort_level(k, check(k, e, env))
+
+
+def check_constant(mut k: Kernel, e: UInt32) raises -> UInt32:
+    var ll = k.exprs.gb(e)
+    var v = constant(k, k.exprs.ga(e), ll)
+    ref c = k.env.consts[Int(k.vals.ga(v))]
+    if c.safety == UNSAFE and k.safety != UNSAFE:
+        raise Error("unsafe constant")
+    if c.kind == C_DEFN and c.safety == PARTIAL and k.safety == SAFE:
+        raise Error("partial constant")
+    for i in range(k.lls.size(ll)):
+        if not k.level_params_ok(k.lls.at(ll, i)):
+            raise Error("undefined universe level parameter")
+    return value_type(k, v)
+
+
+def check_let(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+    """Check the type and the value of a `let`, and return the environment of its body."""
+    _ = check_sort(k, k.exprs.ga(e), env)
+    check_has_type(k, k.exprs.gb(e), env, eval(k, k.exprs.ga(e), env))
+    return k.vals.push(env, eval(k, k.exprs.gb(e), env))
+
+
+def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+    var args = List[UInt32]()
+    var f = e
+    var t = EMPTY32
+    while k.exprs.k(f) == E_APP and t == EMPTY32:
+        args.append(k.exprs.gb(f))
+        f = k.exprs.ga(f)
+        t = k.vals.checked.get(pair(f, scope(k, f, env)))
+    if t == EMPTY32:
+        t = check(k, f, env)
+    var i = len(args) - 1
+    while i >= 0:
+        t = whnf_pi(k, t)
+        if k.vals.k(t) == V_LAM_TYPE:
+            check_arg(k, args[i], env, domain(k, t))
+            t = open(k, t, eval(k, args[i], env))
+            i -= 1
+            continue
+        var pi = k.vals.ga(t)
+        var pi_env = k.vals.gb(t)
+        while i >= 0 and k.exprs.k(pi) == E_PI:
+            check_arg(k, args[i], env, eval(k, k.exprs.ga(pi), pi_env))
+            pi_env = k.vals.push(pi_env, eval(k, args[i], env))
+            pi = k.exprs.gb(pi)
+            i -= 1
+        t = eval(k, pi, pi_env)
+    return t
+
+
+def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises:
+    if not k.is_app_of_arity(e, k.n_eagerReduce, 2):
+        return check_has_type(k, e, env, type)
+    var t = check(k, e, env)
+    var saved = k.vals.eager
+    k.vals.eager = True
+    if not is_def_eq(k, type, t):
+        raise Error("type mismatch")
+    k.vals.eager = saved
+
+
+def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
+    """Check that `e` is well typed and has type `type`. A lambda is checked with the variable and
+    the type that comparing its type with `type` would use, so its body is typed once."""
+    var kind = k.exprs.k(e)
+    var env = scope(k, e, env0)
+    if kind == E_LAM and k.vals.checked.get(pair(e, env)) == EMPTY32:
+        var t = type if k.vals.is_pi(type) else whnf(k, type)
+        if k.vals.is_pi(t):
+            enter(k)
+            _ = check_sort(k, k.exprs.ga(e), env)
+            var d = eval(k, k.exprs.ga(e), env)
+            if not is_def_eq(k, domain(k, t), d):
+                raise Error("type mismatch")
+            var x = k.vals.local(max(k.vals.env_depth[Int(env)], k.vals.dep(t)), d)
+            check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
+            k.vals.depth -= 1
+            k.vals.checked.put(pair(e, env), k.vals.closure(V_LAM_TYPE, e, env))
+            return
+    elif kind == E_LET:
+        enter(k)
+        check_has_type(k, k.exprs.gc(e), check_let(k, e, env), type)
+        k.vals.depth -= 1
+        return
+    var t = check(k, e, env)
+    if not is_def_eq(k, type, t):
+        raise Error("type mismatch")
+
+
+# ---------------------------------------------------------------------------
+# literals
+# ---------------------------------------------------------------------------
+
+
+def nat_index(mut k: Kernel, v: UInt32) -> UInt32:
+    """The number of the Nat literal `v` (or `Nat.zero`) in `k.nats`, else NONE."""
+    if k.vals.k(v) == V_NAT:
+        return k.vals.ga(v)
+    if is_name(k, v, k.n_Nat_zero):
+        return k.intern_nat(BigNat.zero())
+    return NONE
+
+
+@always_inline
+def is_name(k: Kernel, v: UInt32, name: UInt32) -> Bool:
+    """Whether `v` is the constant `name`."""
+    return k.vals.k(v) == V_CONST and k.env.consts[Int(k.vals.ga(v))].name == name
+
+
+def nat_pred(mut k: Kernel, v: UInt32) -> UInt32:
+    """The predecessor of a Nat literal, which must not be zero."""
+    return k.vals.nat(k.intern_nat(nat_sub(k.nat_at(k.vals.ga(v)), BigNat.from_u64(1))))
+
+
+def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
+    if k.nat_is_zero(k.vals.ga(v)):
+        return constant(k, k.n_Nat_zero, 0)
+    return k.vals.app(constant(k, k.n_Nat_succ, 0), nat_pred(k, v))
+
+
+def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
+    var s = k.str_at(k.vals.ga(v))
+    k.charge(s.byte_length())
+    var levels: List[UInt32] = [k.levels.zero()]
+    var ll = k.lls.intern(levels, k.levels)
+    var char = constant(k, k.n_Char, 0)
+    var cons = k.vals.app(constant(k, k.n_List_cons, ll), char)
+    var of_nat = constant(k, k.n_Char_ofNat, 0)
+    var r = k.vals.app(constant(k, k.n_List_nil, ll), char)
+    var points = List[UInt64]()
+    for c in s.codepoints():
+        points.append(UInt64(Int(c)))
+    for i in range(len(points) - 1, -1, -1):
+        var c = k.vals.app(of_nat, k.vals.nat(k.intern_nat(BigNat.from_u64(points[i]))))
+        r = k.vals.app(k.vals.app(cons, c), r)
+    return k.vals.app(constant(k, k.n_String_ofList, 0), r)
+
+
+# ---------------------------------------------------------------------------
+# weak head reduction
+# ---------------------------------------------------------------------------
+
+
+def ctor_of(k: Kernel, v: UInt32) -> Int:
+    """The index of the constructor that `v` applies, or -1."""
+    var i = head_const(k, v)
+    return i if i >= 0 and k.env.consts[i].kind == C_CTOR else -1
+
+
+def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
+    var type = whnf(k, value_type(k, v))
+    var i = head_const(k, type)
+    if i < 0 or k.env.consts[i].name != k.env.consts[rec].induct or len(k.env.consts[i].ctors) == 0:
+        return v
+    var args = args_of(k, type)
+    var nparams = k.env.consts[rec].num_params
+    if nparams > len(args):
+        return v
+    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    c = apply_range(k, c, args, 0, nparams)
+    return c if is_def_eq(k, type, value_type(k, c)) else v
+
+
+def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt32:
+    if not is_non_rec_structure(k, induct) or ctor_of(k, v) >= 0:
+        return v
+    var type = whnf(k, value_type(k, v))
+    var i = head_const(k, type)
+    if i < 0 or k.env.consts[i].name != induct or len(k.env.consts[i].ctors) == 0:
+        return v
+    if not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type)):
+        return v
+    var r = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    ref ctor = k.env.consts[Int(k.vals.ga(r))]
+    var nparams = ctor.num_params
+    var nfields = ctor.num_fields
+    var args = args_of(k, type)
+    r = apply_range(k, r, args, 0, min(nparams, len(args)))
+    for j in range(nfields):
+        r = k.vals.app(r, k.vals.proj(k.vals.field(induct, UInt32(j)), v))
+    return r
+
+
+def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
+    """`inductive_reduce_rec`: `v` applies the recursor `rec`. NONE if it does not reduce."""
+    if k.lean_438_rules:
+        if len(k.env.consts[rec].rule_ctor) == 0:
+            return NONE
+        var i = k.env.find(k.env.consts[rec].induct)
+        if i < 0 or not k.env.consts[i].has_large_elim:
+            return NONE
+    var before = k.env.consts[rec].num_params + k.env.consts[rec].num_motives + k.env.consts[rec].num_minors
+    var major_idx = before + k.env.consts[rec].num_indices
+    var args = args_of(k, v)
+    if major_idx >= len(args):
+        return NONE
+    var major = args[major_idx]
+    if k.env.consts[rec].k:
+        major = to_ctor_when_k(k, rec, major)
+    if not k.lean_438_rules or not is_prop(k, value_type(k, major)):
+        major = whnf(k, major)
+    if k.vals.k(major) == V_NAT:
+        if not k.nat_validated:
+            return NONE
+        major = nat_lit_to_ctor(k, major)
+    elif k.vals.k(major) == V_STR:
+        major = whnf(k, str_lit_to_ctor(k, major))
+    else:
+        major = to_ctor_when_struct(k, k.env.consts[rec].induct, major)
+    var c = head_const(k, major)
+    if c < 0:
+        return NONE
+    ref r = k.env.consts[rec]
+    for j in range(len(r.rule_ctor)):
+        if r.rule_ctor[j] != k.env.consts[c].name:
+            continue
+        var fields = args_of(k, major)
+        var nfields = r.rule_nfields[j]
+        if nfields > len(fields):
+            return NONE
+        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), k.vals.gb(head(k, v))))
+        var base = len(k.vals.stack)
+        for q in range(len(args) - 1, major_idx, -1):
+            k.vals.stack.append(args[q])
+        for q in range(len(fields) - 1, len(fields) - nfields - 1, -1):
+            k.vals.stack.append(fields[q])
+        for q in range(before - 1, -1, -1):
+            k.vals.stack.append(args[q])
+        return apply_stack(k, rhs, base)
+    return NONE
+
+
+def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
+    """`quot_reduce_rec`: `v` applies the quotient constant `i`. NONE if it does not reduce."""
+    var mk_pos: Int
+    if k.env.consts[i].name == k.n_Quot_lift:
+        mk_pos = 5
+    elif k.env.consts[i].name == k.n_Quot_ind:
+        mk_pos = 4
+    else:
+        return NONE
+    var args = args_of(k, v)
+    if not k.env.quot_init or mk_pos >= len(args):
+        return NONE
+    var mk = whnf(k, args[mk_pos])
+    var mk_args = args_of(k, mk)
+    if len(mk_args) != 3 or not is_name(k, head(k, mk), k.n_Quot_mk):
+        return NONE
+    return apply_range(k, apply(k, args[3], mk_args[2]), args, mk_pos + 1, len(args))
+
+
+def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
+    """The field of the constructor application `s`, or NONE."""
+    var c = whnf(k, str_lit_to_ctor(k, s)) if k.vals.k(s) == V_STR else s
+    var i = ctor_of(k, c)
+    if i < 0 or k.env.consts[i].induct != k.vals.fields.a[Int(field)]:
+        return NONE
+    var args = args_of(k, c)
+    var n = k.env.consts[i].num_params + Int(k.vals.fields.b[Int(field)])
+    return args[n] if n < len(args) else NONE
+
+
+def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
+    """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
+    projection is reduced in the same way, not by `whnf`."""
+    var kind = k.vals.k(v)
+    if kind != V_APP and kind != V_PROJ:
+        return v
+    var hit = k.vals.core_cheap[Int(v)] if cheap else k.vals.core[Int(v)]
+    if hit != EMPTY32:
+        return hit
+    enter(k)
+    var r = v
+    if kind == V_PROJ:
+        var s = k.vals.gb(v)
+        s = whnf_core(k, s, True) if cheap else whnf(k, s)
+        var m = reduce_proj_core(k, k.vals.ga(v), s)
+        if m != NONE:
+            r = whnf_core(k, m, cheap)
+    else:
+        var f = head(k, v)
+        if k.vals.k(f) == V_PROJ:
+            var g = whnf_core(k, f, cheap)
+            if g != f:
+                var base = len(k.vals.stack)
+                _ = push_args(k, v)
+                r = whnf_core(k, apply_stack(k, g, base), cheap)
+        elif k.vals.k(f) == V_CONST:
+            var i = Int(k.vals.ga(f))
+            var m = NONE
+            if k.env.consts[i].kind == C_REC:
+                m = reduce_rec(k, v, i)
+            elif k.env.consts[i].kind == C_QUOT:
+                m = reduce_quot(k, v, i)
+            if m != NONE:
+                r = whnf_core(k, m, cheap)
+    k.vals.depth -= 1
+    if cheap:
+        k.vals.core_cheap[Int(v)] = r
+    else:
+        k.vals.core[Int(v)] = r
+    return r
+
+
+def delta_index(k: Kernel, v: UInt32) -> Int:
+    """The index of the definition or theorem at the head of `v`, or -1."""
+    var i = head_const(k, v)
+    return i if i >= 0 and k.env.consts[i].has_delta() else -1
+
+
+def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
+    """The branch that the `casesOn` application `v` takes, or NONE."""
+    var args = args_of(k, v)
+    var arity = k.env.consts[i].cases_arity
+    if len(args) < arity:
+        return NONE
+    var major = whnf(k, args[k.env.consts[i].cases_major])
+    if k.vals.k(major) == V_NAT:
+        if not k.nat_validated:
+            return NONE
+        major = nat_lit_to_ctor(k, major)
+    var c = head_const(k, major)
+    if c < 0:
+        return NONE
+    ref rec = k.env.consts[k.env.consts[i].cases_rec]
+    for j in range(len(rec.rule_ctor)):
+        if rec.rule_ctor[j] != k.env.consts[c].name:
+            continue
+        var fields = args_of(k, major)
+        var nfields = rec.rule_nfields[j]
+        if len(fields) < nfields:
+            return NONE
+        var minor = args[k.env.consts[i].cases_minors[j]]
+        var base = len(k.vals.stack)
+        for q in range(len(args) - 1, arity - 1, -1):
+            k.vals.stack.append(args[q])
+        for q in range(len(fields) - 1, len(fields) - nfields - 1, -1):
+            k.vals.stack.append(fields[q])
+        return apply_stack(k, minor, base)
+    return NONE
+
+
+def unfold_definition(mut k: Kernel, v: UInt32) raises -> UInt32:
+    """`v` with its head unfolded, or NONE."""
+    var i = delta_index(k, v)
+    if i < 0:
+        return NONE
+    if k.env.consts[i].cases_rec >= 0:
+        var branch = reduce_cases_on(k, v, i)
+        if branch != NONE:
+            return branch
+    var f = eval(k, k.env.consts[i].value, k.vals.root(UInt32(i), k.vals.gb(head(k, v))))
+    var base = len(k.vals.stack)
+    _ = push_args(k, v)
+    return apply_stack(k, f, base)
+
+
+def native_nat_op(k: Kernel, v: UInt32) -> UInt32:
+    """The name of the native Nat operation that `v` applies to two arguments, or NONE."""
+    if not k.nat_validated or k.vals.k(v) != V_APP or k.vals.k(k.vals.ga(v)) != V_APP:
+        return NONE
+    var f = k.vals.ga(k.vals.ga(v))
+    if k.vals.k(f) != V_CONST or k.vals.gb(f) != 0:
+        return NONE
+    var name = k.env.consts[Int(k.vals.ga(f))].name
+    return name if is_nat_bin_op(k, name) and k.native_nat_op(name) else NONE
+
+
+def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
+    if not k.nat_validated or k.vals.k(v) != V_APP:
+        return NONE
+    if is_name(k, k.vals.ga(v), k.n_Nat_succ):
+        var n = nat_index(k, whnf(k, k.vals.gb(v)))
+        if n == NONE:
+            return NONE
+        return k.vals.nat(k.intern_nat(nat_add(k.nat_at(n), BigNat.from_u64(1))))
+    var op = native_nat_op(k, v)
+    if op == NONE:
+        return NONE
+    var x = nat_index(k, whnf(k, k.vals.gb(k.vals.ga(v))))
+    if x == NONE:
+        return NONE
+    var y = nat_index(k, whnf(k, k.vals.gb(v)))
+    if y == NONE:
+        return NONE
+    var r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
+    return NONE if r == NONE else eval(k, r, ENV_NONE)
+
+
+def whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
+    var kind = k.vals.k(v)
+    if kind != V_APP and kind != V_PROJ and kind != V_CONST:
+        return v
+    var hit = k.vals.full[Int(v)]
+    if hit != EMPTY32:
+        return hit
+    enter(k)
+    var t = v
+    while True:
+        k.tick()
+        t = whnf_core(k, t)
+        var n = reduce_nat(k, t)
+        if n != NONE:
+            t = n
+            break
+        var u = unfold_definition(k, t)
+        if u == NONE:
+            break
+        t = u
+    k.vals.depth -= 1
+    k.vals.full[Int(v)] = t
+    return t
+
+
+# ---------------------------------------------------------------------------
+# definitional equality
+# ---------------------------------------------------------------------------
+
+
+@always_inline
+def unordered(t: UInt32, s: UInt32) -> UInt64:
+    return pair(min(t, s), max(t, s))
+
+
+def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    """Whether two well-typed values are definitionally equal. False if that is not found."""
+    if t == s:
+        return True
+    var key = unordered(t, s)
+    var hit = k.vals.equal.get(key)
+    if hit == 1 or (hit == 0 and not k.vals.eager):
+        return hit == 1
+    enter(k)
+    var r = is_def_eq_core(k, t, s)
+    k.vals.depth -= 1
+    k.vals.equal.put(key, UInt32(1) if r else UInt32(0))
+    return r
+
+
+def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if t == s:
+        return LTRUE
+    var tk = k.vals.k(t)
+    var sk = k.vals.k(s)
+    if (tk == V_LAM and sk == V_LAM) or (k.vals.is_pi(t) and k.vals.is_pi(s)):
+        return LTRUE if is_def_eq_binding(k, t, s) else LFALSE
+    if tk == V_SORT and sk == V_SORT:
+        return LTRUE if k.levels.is_equiv(k.vals.ga(t), k.vals.ga(s)) else LFALSE
+    if (tk == V_NAT and sk == V_NAT) or (tk == V_STR and sk == V_STR):
+        return LFALSE
+    return LUNDEF
+
+
+def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    var d = domain(k, s)
+    if not is_def_eq(k, domain(k, t), d):
+        return False
+    var x = k.vals.local(max(k.vals.dep(t), k.vals.dep(s)), d)
+    var tb = open(k, t, x)
+    return is_def_eq(k, tb, open(k, s, x))
+
+
+def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+    """Whether two applications have the same number of arguments, and equal ones."""
+    var t = t0
+    var s = s0
+    while k.vals.k(t) == V_APP and k.vals.k(s) == V_APP:
+        if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):
+            return False
+        t = k.vals.ga(t)
+        s = k.vals.ga(s)
+    return k.vals.k(t) != V_APP and k.vals.k(s) != V_APP
+
+
+def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
+    """Whether two lists of levels are equivalent."""
+    if a == b:
+        return True
+    if k.lls.size(a) != k.lls.size(b):
+        return False
+    for i in range(k.lls.size(a)):
+        if not k.levels.is_equiv(k.lls.at(a, i), k.lls.at(b, i)):
+            return False
+    return True
+
+
+def delta(mut k: Kernel, v: UInt32) raises -> UInt32:
+    return whnf_core(k, unfold_definition(k, v), True)
+
+
+def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises -> UInt32:
+    if k.vals.k(head(k, v)) != V_PROJ:
+        return NONE
+    var r = whnf_core(k, v)
+    return r if r != v else NONE
+
+
+def has_argument(k: Kernel, v: UInt32, x: UInt32) -> Bool:
+    var f = v
+    while k.vals.k(f) == V_APP:
+        if k.vals.gb(f) == x:
+            return True
+        f = k.vals.ga(f)
     return False
+
+
+def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
+    """`lazy_delta_reduction_step`: unfold `t` or `s`, or both, and compare them quickly."""
+    var i = delta_index(k, t)
+    var j = delta_index(k, s)
+    if i < 0 and j < 0:
+        return RS_UNKNOWN
+    k.tick()
+    var unfold_t = i >= 0
+    var unfold_s = j >= 0
+    if j < 0:
+        var u = try_unfold_proj_app(k, s)
+        if u != NONE:
+            s = u
+            unfold_t = False
+    elif i < 0:
+        var u = try_unfold_proj_app(k, t)
+        if u != NONE:
+            t = u
+            unfold_s = False
+    else:
+        ref c = k.env.consts[i]
+        ref d = k.env.consts[j]
+        if hint_lt(c.hint_kind, c.hint_height, d.hint_kind, d.hint_height):
+            unfold_t = has_argument(k, t, s)
+            unfold_s = not unfold_t
+        elif hint_lt(d.hint_kind, d.hint_height, c.hint_kind, c.hint_height):
+            unfold_s = has_argument(k, s, t)
+            unfold_t = not unfold_s
+        elif i == j and k.vals.k(t) == V_APP and k.vals.k(s) == V_APP and c.hint_kind == H_REGULAR and not c.unfold_first:
+            var key = unordered(t, s)
+            if not k.vals.failure.contains(key):
+                if levels_equiv(k, k.vals.gb(head(k, t)), k.vals.gb(head(k, s))) and is_def_eq_args(k, t, s):
+                    return RS_TRUE
+                k.vals.failure.put(key, 1)
+    if unfold_t:
+        t = delta(k, t)
+    if unfold_s:
+        s = delta(k, s)
+    var q = quick_is_def_eq(k, t, s)
+    if q == LUNDEF:
+        return RS_CONTINUE
+    return RS_TRUE if q == LTRUE else RS_FALSE
+
+
+def nat_succ_of(mut k: Kernel, v: UInt32) -> UInt32:
+    """The Nat that `v` is the successor of, or NONE."""
+    if k.vals.k(v) == V_NAT:
+        return NONE if k.nat_is_zero(k.vals.ga(v)) else nat_pred(k, v)
+    if k.vals.k(v) == V_APP and is_name(k, k.vals.ga(v), k.n_Nat_succ):
+        return k.vals.gb(v)
+    return NONE
+
+
+def is_nat_zero(k: Kernel, v: UInt32) -> Bool:
+    return is_name(k, v, k.n_Nat_zero) or (k.vals.k(v) == V_NAT and k.nat_is_zero(k.vals.ga(v)))
+
+
+def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+    if not k.nat_validated:
+        return LUNDEF
+    if is_nat_zero(k, t) and is_nat_zero(k, s):
+        return LTRUE
+    var tp = nat_succ_of(k, t)
+    if tp == NONE:
+        return LUNDEF
+    var sp = nat_succ_of(k, s)
+    if sp == NONE:
+        return LUNDEF
+    return LTRUE if is_def_eq(k, tp, sp) else LFALSE
+
+
+def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
+    while True:
+        var r = is_def_eq_offset(k, t, s)
+        if r != LUNDEF:
+            return RS_TRUE if r == LTRUE else RS_FALSE
+        if k.vals.eager or (k.vals.dep(t) == 0 and k.vals.dep(s) == 0):
+            var u = reduce_nat(k, t)
+            if u != NONE:
+                return RS_TRUE if is_def_eq(k, u, s) else RS_FALSE
+            u = reduce_nat(k, s)
+            if u != NONE:
+                return RS_TRUE if is_def_eq(k, t, u) else RS_FALSE
+        var step = lazy_delta_step(k, t, s)
+        if step != RS_CONTINUE:
+            return step
+
+
+def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, field: UInt32) raises -> Bool:
+    """Whether `field` of `t0` and of `s0` are equal."""
+    var t = t0
+    var s = s0
+    var step = RS_CONTINUE
+    while step == RS_CONTINUE:
+        step = lazy_delta_step(k, t, s)
+    if step == RS_TRUE:
+        return True
+    var tf = reduce_proj_core(k, field, t)
+    if tf != NONE:
+        var sf = reduce_proj_core(k, field, s)
+        if sf != NONE:
+            return is_def_eq(k, tf, sf)
+    return is_def_eq(k, t, s)
+
+
+def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    if k.vals.k(t) != V_APP or k.vals.k(s) != V_APP:
+        return False
+    return is_def_eq(k, head(k, t), head(k, s)) and is_def_eq_args(k, t, s)
+
+
+def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    if k.vals.k(t) == V_LAM and k.vals.k(s) != V_LAM:
+        var type = whnf(k, value_type(k, s))
+        if not k.vals.is_pi(type):
+            return False
+        var d = domain(k, type)
+        if not is_def_eq(k, domain(k, t), d):
+            return False
+        var x = k.vals.local(max(k.vals.dep(t), k.vals.dep(s)), d)
+        return is_def_eq(k, open(k, t, x), k.vals.app(s, x))
+    if not k.lean_438_rules or k.vals.k(t) == V_LAM:
+        return False
+    # A recursor that lacks its major premise, and may not need it to reduce.
+    var i = head_const(k, s)
+    if i < 0 or k.env.consts[i].kind != C_REC or len(k.env.consts[i].rule_ctor) == 0:
+        return False
+    if not k.env.consts[i].k and not is_non_rec_structure(k, k.env.consts[i].induct):
+        return False
+    ref rec = k.env.consts[i]
+    var missing = rec.num_params + rec.num_motives + rec.num_minors + rec.num_indices + 1 - len(args_of(k, s))
+    if missing <= 0:
+        return False
+    # Compare both applied to the missing arguments, once the recursor is known to reduce.
+    var type = value_type(k, s)
+    if not is_def_eq(k, value_type(k, t), type):
+        return False
+    var ta = t
+    var sa = s
+    var level = max(k.vals.dep(t), k.vals.dep(s))
+    for _ in range(missing):
+        type = whnf(k, type)
+        if not k.vals.is_pi(type):
+            return False
+        var x = k.vals.local(level, domain(k, type))
+        level += 1
+        ta = apply(k, ta, x)
+        sa = k.vals.app(sa, x)
+        type = open(k, type, x)
+    var reduced = reduce_rec(k, sa, i)
+    return reduced != NONE and is_def_eq(k, ta, reduced)
+
+
+def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+    var t = t0
+    var s = s0
+    var i = ctor_of(k, s)
+    if i < 0 or not is_non_rec_structure(k, k.env.consts[i].induct):
+        return False
+    var nparams = k.env.consts[i].num_params
+    var missing = nparams + k.env.consts[i].num_fields - len(args_of(k, s))
+    if missing < 0 or (missing > 0 and not k.lean_438_rules):
+        return False
+    var type = value_type(k, s)
+    if not is_def_eq(k, value_type(k, t), type):
+        return False
+    var level = max(k.vals.dep(t), k.vals.dep(s))
+    for _ in range(missing):
+        type = whnf(k, type)
+        if not k.vals.is_pi(type):
+            return False
+        var x = k.vals.local(level, domain(k, type))
+        level += 1
+        t = apply(k, t, x)
+        s = k.vals.app(s, x)
+        type = open(k, type, x)
+    var args = args_of(k, s)
+    for j in range(nparams, len(args)):
+        var field = k.vals.field(k.env.consts[i].induct, UInt32(j - nparams))
+        if not is_def_eq(k, k.vals.proj(field, t), args[j]):
+            return False
+    return True
+
+
+def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    if k.vals.k(t) != V_STR or k.vals.k(s) != V_APP or not is_name(k, k.vals.ga(s), k.n_String_ofList):
+        return False
+    return is_def_eq(k, str_lit_to_ctor(k, t), s)
+
+
+def is_unit_like(mut k: Kernel, type0: UInt32) raises -> Bool:
+    """Whether all values of a type are equal (`_is_unit_like` with the rules of Lean 4.38, else
+    a structure without fields)."""
+    enter(k)
+    var r = is_unit_like_core(k, type0)
+    k.vals.depth -= 1
+    return r
+
+
+def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
+    var type = whnf(k, type0)
+    if k.lean_438_rules:
+        while k.vals.is_pi(type):
+            type = whnf(k, open(k, type, k.vals.local(k.vals.dep(type), domain(k, type))))
+    var i = head_const(k, type)
+    if i < 0 or k.env.consts[i].kind != C_INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
+        return False
+    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    ref ctor = k.env.consts[Int(k.vals.ga(c))]
+    if not k.lean_438_rules:
+        return ctor.num_fields == 0
+    var args = args_of(k, type)
+    if len(args) != ctor.num_params:
+        return False
+    var fields = value_type(k, c)
+    for j in range(len(args)):
+        fields = open(k, whnf_pi(k, fields), args[j])
+    fields = whnf(k, fields)
+    while k.vals.is_pi(fields):
+        var d = domain(k, fields)
+        if not is_prop(k, d) and not is_unit_like(k, d):
+            return False
+        fields = whnf(k, open(k, fields, k.vals.local(k.vals.dep(fields), d)))
+    return True
+
+
+def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+    """The rules of `is_def_eq_core` in the same order."""
+    var q = quick_is_def_eq(k, t0, s0)
+    if q != LUNDEF:
+        return q == LTRUE
+    if (k.vals.dep(t0) == 0 or k.vals.eager) and is_name(k, s0, k.n_Bool_true) and whnf(k, t0) == s0:
+        return True
+    var t = whnf_core(k, t0, True)
+    var s = whnf_core(k, s0, True)
+    if t != t0 or s != s0:
+        q = quick_is_def_eq(k, t, s)
+        if q != LUNDEF:
+            return q == LTRUE
+    var type = value_type(k, t)
+    if is_prop(k, type):
+        return is_def_eq(k, type, value_type(k, s))
+    var r = lazy_delta_reduction(k, t, s)
+    if r == RS_TRUE or r == RS_FALSE:
+        return r == RS_TRUE
+    var tk = k.vals.k(t)
+    var sk = k.vals.k(s)
+    if tk == V_CONST and sk == V_CONST and k.vals.ga(t) == k.vals.ga(s):
+        if levels_equiv(k, k.vals.gb(t), k.vals.gb(s)):
+            return True
+    if tk == V_PROJ and sk == V_PROJ and k.vals.ga(t) == k.vals.ga(s):
+        if lazy_delta_proj_reduction(k, k.vals.gb(t), k.vals.gb(s), k.vals.ga(t)):
+            return True
+    var tn = whnf_core(k, t)
+    var sn = whnf_core(k, s)
+    if tn != t or sn != s:
+        return is_def_eq(k, tn, sn)
+    if is_def_eq_app(k, t, s):
+        return True
+    if try_eta_expansion(k, t, s) or try_eta_expansion(k, s, t):
+        return True
+    if try_eta_struct(k, t, s) or try_eta_struct(k, s, t):
+        return True
+    if try_string_lit_expansion(k, t, s) or try_string_lit_expansion(k, s, t):
+        return True
+    type = whnf(k, value_type(k, t))
+    return is_unit_like(k, type) and is_def_eq(k, type, value_type(k, s))

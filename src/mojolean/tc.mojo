@@ -969,8 +969,11 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
     var lb = nat_lit_ext(k, whnf(k, b))
     if lb == NONE:
         return NONE
-    var x = k.nat_val(la)
-    var y = k.nat_val(lb)
+    return nat_bin_op(k, op, k.nat_val(la), k.nat_val(lb))
+
+
+def nat_bin_op(mut k: Kernel, op: UInt32, x: BigNat, y: BigNat) raises -> UInt32:
+    """The Nat literal or Bool constant `op x y` reduces to."""
     # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
