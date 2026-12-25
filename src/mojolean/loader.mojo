@@ -162,11 +162,10 @@ struct ExportIndices(Movable):
 
     @no_inline
     def _get_sparse(self, i: Int, what: StaticString) raises -> UInt32:
-        if i >= 0:
-            var found = self.sparse.get(UInt64(i))
-            if found != NONE:
-                return found
-        raise Error("REJECT: reference to undefined ", what, " #", i)
+        var found = self.sparse.get(UInt64(i)) if i >= 0 else NONE
+        if found == NONE:
+            raise Error("REJECT: reference to undefined ", what, " #", i)
+        return found
 
 
 struct Loader(Movable):
