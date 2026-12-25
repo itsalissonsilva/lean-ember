@@ -29,8 +29,8 @@ unexercised. Each bad input has a good twin that differs at the point under test
 with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
 and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
 accepted by the official C++ kernel. The official `leanchecker --from-export` also accepts
-the two bad `loose-*-value` tests, since it skips unsafe and partial declarations. It agrees
-with the other extra tests. The generator records the exceptions in
+the bad `loose-*-value` tests and two of the bad `missing-level-*` ones, since it skips unsafe
+and partial declarations. It agrees with the other extra tests. The generator records the exceptions in
 `OFFICIAL_ACCEPTS`.
 
 ```sh
