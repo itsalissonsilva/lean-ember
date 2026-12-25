@@ -147,6 +147,7 @@ struct ScratchMap[dt: DType](Movable):
             i = (i + 1) & self.mask
         return EMPTY32
 
+    @always_inline
     def contains(self, k: Scalar[Self.dt]) -> Bool:
         var i = self._slot(k)
         while self.gens.unsafe_get(i) == self.gen:
@@ -155,6 +156,7 @@ struct ScratchMap[dt: DType](Movable):
             i = (i + 1) & self.mask
         return False
 
+    @always_inline
     def put(mut self, k: Scalar[Self.dt], v: UInt32):
         var i = self._slot(k)
         while self.gens.unsafe_get(i) == self.gen:
@@ -169,6 +171,7 @@ struct ScratchMap[dt: DType](Movable):
         if self.count * 2 > self.mask + 1:
             self._grow()
 
+    @no_inline
     def _grow(mut self):
         var old_k = self.keys^
         var old_v = self.vals^
