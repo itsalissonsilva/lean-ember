@@ -1148,6 +1148,32 @@ def loose_value(bad, safety):
     return x
 
 
+def read_variable(bad, unread, inner):
+    """`Q x y…` is `P x`, with `unread` variables between them, so `Q b a…` is not `P a`, though
+    `Q a a…` is, which is checked first. In `Q`, `x` is under `inner` more binders."""
+    x = Export()
+    n, type_ = x.name, x.sort(x.lnum(1))
+    x.axiom(n("A"), type_)
+    A = x.const(n("A"))
+    x.axiom(n("a"), A)
+    x.axiom(n("b"), A)
+    x.axiom(n("P"), x.pi(n("x"), A, x.sort(0)))
+    a, b, P = (x.const(n(c)) for c in "abP")
+    x.axiom(n("pa"), x.app(P, a))
+    body = x.bvar(unread + inner)
+    for _ in range(inner):
+        body = x.lam(n("z"), A, body)
+    body, t = x.app(P, x.app(body, *[a] * inner)), x.sort(0)
+    for _ in range(unread + 1):
+        body, t = x.lam(n("x"), A, body), x.pi(n("x"), A, t)
+    x.defn(n("Q"), t, body)
+    Q = x.const(n("Q"))
+    x.thm(n("first"), x.app(Q, a, *[a] * unread), x.const(n("pa")))
+    args = [b] + [a] * unread if bad else [a] + [b] * unread
+    x.thm(n("bad" if bad else "good"), x.app(Q, *args), x.const(n("pa")))
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1268,6 +1294,8 @@ TESTS = {
     "session-unsafe": lambda bad, prelude: session_unsafe(bad),
     "session-unsafe-level-params": lambda bad, prelude: session_unsafe(bad, params=True),
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
+    "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
+    "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),
     "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
     "loose-partial-value": lambda bad, prelude: loose_value(bad, "partial"),
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),

@@ -14,6 +14,10 @@ safe, so only closed terms without universe parameters, checked in a safe declar
 remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
 values (4 million, 0.9 GB on `init`). Each `--jobs` worker has its own.
 
+A memo about a term in an environment leaves out the first variables of the environment that the
+term does not read (`memo_key`). Before, over half of the applications evaluated on `std` gave a
+value that was already there.
+
 The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
 [Progress](#progress).

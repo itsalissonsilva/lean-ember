@@ -6,6 +6,7 @@ with checks, `value_type` is `infer` without them, and the names of the other fu
 Raising, like answering False, only means that the declaration is left.
 """
 
+from std.bit import count_trailing_zeros
 from std.sys import is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
@@ -103,6 +104,61 @@ def scope(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     return ENV_NONE
 
 
+@always_inline
+def reads_mask(mut k: Kernel, e: UInt32) -> UInt32:
+    """Which bound variables the term `e`, not closed, reads: bit `i` for variable `i`, and the last
+    bit for the others. Bits may be set for variables it does not read, but always the same ones,
+    since memos depend on them."""
+    if Int(e) < len(k.vals.reads):
+        var hit = k.vals.reads.unsafe_get(Int(e))
+        if hit != 0:
+            return hit
+    return find_reads_mask(k, e, 0)
+
+
+@no_inline
+def find_reads_mask(mut k: Kernel, e: UInt32, depth: Int) -> UInt32:
+    if not k.exprs.has_loose(e):
+        return 0
+    if len(k.vals.reads) < k.exprs.size():
+        k.vals.reads.resize(k.exprs.size() + k.exprs.size() // 4, 0)
+    var hit = k.vals.reads.unsafe_get(Int(e))
+    if hit != 0:
+        return hit
+    var kind = k.exprs.k(e)
+    var r: UInt32
+    if kind == E_BVAR:
+        r = UInt32(1) << min(k.exprs.ga(e), 31)
+    elif depth == MAX_DEPTH:
+        r = EMPTY32
+    elif kind == E_APP:
+        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | find_reads_mask(k, k.exprs.gb(e), depth + 1)
+    elif kind == E_LAM or kind == E_PI:
+        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | under_binder(find_reads_mask(k, k.exprs.gb(e), depth + 1))
+    elif kind == E_LET:
+        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | find_reads_mask(k, k.exprs.gb(e), depth + 1)
+        r |= under_binder(find_reads_mask(k, k.exprs.gc(e), depth + 1))
+    else:
+        r = find_reads_mask(k, k.exprs.gc(e), depth + 1)
+    k.vals.reads.unsafe_set(Int(e), r)
+    return r
+
+
+@always_inline
+def under_binder(mask: UInt32) -> UInt32:
+    """The mask of a binder from the mask of its body. The last bit stays."""
+    return (mask >> 1) | (mask & (1 << 31))
+
+
+@always_inline
+def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
+    """The key of what is known about `e` in `env`, its `scope`. It leaves out the first cells of
+    `env` that `e` does not read. How many they are depends only on `e`."""
+    if not k.exprs.has_loose(e):
+        return pair(e, env)
+    return pair(e, k.vals.drop(env, Int(count_trailing_zeros(reads_mask(k, e)))))
+
+
 def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
     """Level `l` with the universe arguments of `env`."""
     var root = k.vals.env_root(env)
@@ -156,7 +212,7 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         return k.vals.closure(V_LAM, e, env)
     if kind == E_PI:
         return k.vals.closure(V_PI, e, env)
-    var key = pair(e, env)
+    var key = memo_key(k, e, env)
     var slot = k.vals.eval_slot(key)
     if k.vals.eval_keys.unsafe_get(slot) == key:
         return k.vals.eval_vals.unsafe_get(slot)
@@ -396,20 +452,21 @@ def in_every_declaration(k: Kernel, e: UInt32) -> Bool:
     return not k.exprs.has_loose(e) and not k.exprs.has_lparam(e)
 
 
-def checked_type(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
+def checked_type(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     """The type of `e` if it is known to be well typed in `env`, else EMPTY32."""
     if in_every_declaration(k, e):
         var t = k.vals.checked_closed.get(e)
         if t != EMPTY32 or k.safety == SAFE:
             return t
-    return k.vals.checked.get(pair(e, env))
+    return k.vals.checked.get(memo_key(k, e, env))
 
 
 def remember_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32):
     if k.safety == SAFE and in_every_declaration(k, e):
         k.vals.checked_closed.put(e, type)
     else:
-        k.vals.checked.put(pair(e, env), type)
+        var key = memo_key(k, e, env)
+        k.vals.checked.put(key, type)
 
 
 def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
@@ -521,15 +578,9 @@ def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
 
 
 def reads_variable(mut k: Kernel, e: UInt32) -> Bool:
-    """Whether the body of the binder `e` reads its variable."""
+    """Whether the body of the binder `e` reads its variable. It may be True if it does not."""
     var body = k.exprs.gb(e)
-    if not k.exprs.has_loose(body):
-        return False
-    var hit = k.vals.reads.get(e)
-    if hit == EMPTY32:
-        hit = UInt32(1) if k.exprs.has_loose_bvar(body, 0) else UInt32(0)
-        k.vals.reads.put(e, hit)
-    return hit == 1
+    return k.exprs.has_loose(body) and reads_mask(k, body) & 1 == 1
 
 
 def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises:

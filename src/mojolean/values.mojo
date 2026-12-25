@@ -180,7 +180,7 @@ struct ValueStore(Movable):
     var checked: U64Scratch  # (expression, environment) -> type, if well typed in this declaration
     var checked_closed: U32Scratch  # the same for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
-    var reads: U32Scratch  # binder -> 1 if its body reads its variable, else 0
+    var reads: List[UInt32]  # by expression, `reads_mask` of fast.mojo, or 0 if not computed
     var failure: U64Scratch  # pairs of applications whose arguments are not equal
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
@@ -203,7 +203,7 @@ struct ValueStore(Movable):
         self.checked = U64Scratch()
         self.checked_closed = U32Scratch()
         self.equal = U64Scratch()
-        self.reads = U32Scratch()
+        self.reads = List[UInt32]()
         self.failure = U64Scratch()
         self.stack = List[UInt32]()
         self.pending = List[UInt32]()
@@ -297,8 +297,9 @@ struct ValueStore(Movable):
         return self._value(V_CONST, index, levels, 0)
 
     def local(mut self, level: UInt32, type: UInt32) -> UInt32:
-        """The variable of `level`, which must be at least `dep(type)`, and the `dep` of every
-        value it must be different from."""
+        """The variable of `level`, which must be more than the level of every variable that `type`,
+        or a value it must be different from, reads. `dep` is enough, but it may count variables
+        that are in an environment and not read."""
         return self._value(V_LOCAL, level, type, level + 1)
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
@@ -339,6 +340,16 @@ struct ValueStore(Movable):
         var env = self.envs.intern(Env(ENV_ROOT, index, levels, 0, 0))
         self.envs.at(env).root = env
         return env
+
+    @always_inline
+    def drop(self, env: UInt32, n: Int) -> UInt32:
+        """`env` without its first `n` cells, or without all of them if it has fewer."""
+        var at = env
+        for _ in range(n):
+            if self.envs.at(at).kind != ENV_CELL:
+                break
+            at = self.envs.at(at).b
+        return at
 
     @always_inline
     def bound(self, env: UInt32, i: UInt32) raises -> UInt32:
