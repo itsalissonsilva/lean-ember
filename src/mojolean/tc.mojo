@@ -423,6 +423,8 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
         reject("invalid projection: unknown constructor")
     var ilevels = k.const_levels(I)
     var clparams = k.env.consts[ci].lparams.copy()
+    if len(ilevels) != len(clparams):
+        reject("invalid projection: incorrect number of universe levels")
     var r = k.instantiate_lparams(k.env.consts[ci].type, clparams, ilevels)
     for i in range(nparams):
         r = whnf(k, r)
@@ -1658,6 +1660,8 @@ def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
     if ci < 0:
         return False
     var lparams = k.env.consts[ci].lparams.copy()
+    if k.lls.size(k.exprs.gb(I)) != len(lparams):
+        return False  # from the value of an unsafe or partial definition, which is checked last
     var ctype = k.instantiate_lparams(k.env.consts[ci].type, lparams, k.const_levels(I))
     var params = k.exprs.app_args(type)
     if len(params) != k.env.consts[ci].num_params:

@@ -851,6 +851,8 @@ def _replace_if_nested(mut k: Kernel, mut st: NestedState, As: List[UInt32], e: 
     var args = k.exprs.app_args(e)
     var I_name = k.exprs.ga(f)
     var I_lvls = k.const_levels(f)
+    if len(I_lvls) != len(k.env.consts[ind_idx].lparams):
+        reject("invalid nested inductive datatype, incorrect number of universe levels")
     var I_np = k.env.consts[ind_idx].num_params
     var IAs = k.exprs.mk_app_range(f, args, 0, I_np)
     var Iparams = k.exprs.instantiate_rev(k.exprs.abstract(IAs, As), st.params)
