@@ -258,5 +258,9 @@
  "unit-like-skip-type": {
   "status": "masked",
   "why": "unit-like equality without checking the other side's type"
+ },
+ "fast-loose-variables": {
+  "status": "masked",
+  "why": "a loose variable has the value of whatever is past its environment"
  }
 }
