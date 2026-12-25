@@ -1098,6 +1098,64 @@ def proj_other_structure(bad, prelude):
     return x
 
 
+def _domain_with_type_error(bad, use):
+    """An export with `use(x, T, A, a)`, where `T` is `(fun _ : A => A) b`: it evaluates to the type
+    A but is ill typed, since `b : B`. The good test applies it to `a : A`."""
+    x = _axioms("AB")
+    A, a, b = (x.const(x.name(n)) for n in "Aab")
+    T = x.app(x.lam(x.name("x"), A, A), b if bad else a)
+    x.defn(x.name("bad" if bad else "good"), *use(x, T, A, a))
+    return x
+
+
+def lambda_domain(bad):
+    """The domain of an applied lambda is checked: `(fun x : T => x) a`."""
+    return _domain_with_type_error(
+        bad, lambda x, T, A, a: (A, x.app(x.lam(x.name("x"), T, x.bvar(0)), a)))
+
+
+def lambda_domain_expected(bad):
+    """The same for a lambda with a known type: `fun x : T => x` as an `A → A`."""
+    return _domain_with_type_error(
+        bad, lambda x, T, A, a: (x.pi(x.name("x"), A, A), x.lam(x.name("x"), T, x.bvar(0))))
+
+
+def let_domain(bad):
+    """The same for the type of a `let`: `let x : T := a; x`."""
+    def use(x, T, A, a):
+        body = {"name": x.name("x"), "type": T, "value": a, "body": x.bvar(0), "nondep": False}
+        return A, x._expr(("letE", *body.values()), {"letE": body})
+    return _domain_with_type_error(bad, use)
+
+
+def proj_no_projections(bad):
+    """With the rules of Lean 4.38, `I | mk (a : A)` has projections if `I : Type`, not if
+    `I : Prop`."""
+    x = Export(META_438)
+    b, u, v = x.name("x"), x.name("u"), x.bvar
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    A, I, mk = x.const(x.name("A")), x.const(x.name("I")), x.const(x.name("I", "mk"))
+    shared = {"isUnsafe": False, "numParams": 0}
+    motive = x.pi(b, I, x.sort(0 if bad else x.lparam(u)))
+    minor = x.pi(b, A, x.app(v(1), x.app(mk, v(0))))
+    rule = x.lam(b, motive, x.lam(b, minor, x.lam(b, A, x.app(v(1), v(0)))))
+    x.rows.append({"inductive": {
+        "ctors": [{**shared, "cidx": 0, "induct": x.name("I"), "levelParams": [], "name": x.name("I", "mk"),
+                   "numFields": 1, "type": x.pi(b, A, I)}],
+        "recs": [{**shared, "all": [x.name("I")], "k": False, "levelParams": [] if bad else [u],
+                  "name": x.name("I", "rec"), "numIndices": 0, "numMinors": 1, "numMotives": 1,
+                  "rules": [] if bad else [{"ctor": x.name("I", "mk"), "nfields": 1, "rhs": rule}],
+                  "type": x.pi(b, motive, x.pi(b, minor, x.pi(b, I, x.app(v(2), v(0)))))}],
+        "types": [{**shared, "all": [x.name("I")], "ctors": [x.name("I", "mk")], "hasEta": not bad,
+                   "hasLargeElim": not bad, "hasProjections": not bad, "isImpredicative": bad, "isK": False,
+                   "isRec": False, "isReflexive": False, "levelParams": [], "name": x.name("I"), "numIndices": 0,
+                   "numNested": 0, "type": x.sort(0 if bad else x.lnum(1))}]}})
+    x.axiom(x.name("i"), I)
+    struct = {"typeName": x.name("I"), "idx": 0, "struct": x.const(x.name("i"))}
+    x.defn(x.name("bad" if bad else "good"), A, x._expr(("proj", *struct.values()), {"proj": struct}))
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -1134,6 +1192,10 @@ TESTS = {
     "let-value": lambda bad, prelude: let_value(bad),
     "nat-succ-args": nat_succ_args,
     "proj-other-structure": proj_other_structure,
+    "lambda-domain": lambda bad, prelude: lambda_domain(bad),
+    "lambda-domain-expected": lambda bad, prelude: lambda_domain_expected(bad),
+    "let-domain": lambda bad, prelude: let_domain(bad),
+    "proj-no-projections": lambda bad, prelude: proj_no_projections(bad),
 }
 
 # Bad tests that the C++ kernel (leanchecker) accepts, and Lean4Lean rejects (see above).

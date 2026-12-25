@@ -185,11 +185,12 @@ MUTANTS = [
          old="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n",
          new="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n        return True\n"),
     # -- the fast engine --
-    # Some rules have no mutant since no test can tell: eta, structure eta, proof irrelevance and
-    # unit-like types without comparing the types, which is always done elsewhere too; reducing
-    # recursors into Prop, whose results are proofs; Nat literals without the type Nat, whose name
-    # is reserved; and the type of a bound variable that is no type, since it must get a value of
-    # that type or equal one that is.
+    # Dropping these rules accepts nothing false, so they have no mutant:
+    # - comparing the types in eta, structure eta, proof irrelevance and unit-like types;
+    # - not reducing recursors into Prop on data;
+    # - the type Nat for a literal: the name is reserved;
+    # - the type of a bound variable being a type, once it is known to be well typed: the variable
+    #   gets a value of that type, or the type is compared with one that is.
     dict(id="fast-safety-unsafe", file="fast.mojo",
          why="a safe declaration may use an unsafe one",
          old="    if c.safety == UNSAFE and k.safety != UNSAFE:",
@@ -298,4 +299,16 @@ MUTANTS = [
          why="String literals do not need their primitives",
          old="        if not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):",
          new="        if False:"),
+    dict(id="fast-lambda-domain-unchecked", file="fast.mojo",
+         why="the domain of a lambda is not checked",
+         old="        _ = check_sort(k, k.exprs.ga(e), env)\n        var d",
+         new="        var d"),
+    dict(id="fast-lambda-domain-expected-unchecked", file="fast.mojo",
+         why="the domain of a lambda checked against a type is not checked",
+         old="            _ = check_sort(k, k.exprs.ga(e), env)\n",
+         new=""),
+    dict(id="fast-let-domain-unchecked", file="fast.mojo",
+         why="the type of a let is not checked",
+         old="    _ = check_sort(k, k.exprs.ga(e), env)\n    check_has_type",
+         new="    check_has_type"),
 ]
