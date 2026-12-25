@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check `--engine` on tests/extra: every engine gives the checker's verdict and message, and
+"""Check `--engine` on tests/extra and the cases below: every engine gives the checker's verdict and message, and
 `both` catches the bug planted by `-D FAST_BUG`, where the fast engine accepts everything.
 
     python3 tests/unit/test_engine.py CHECKER BUGGY_CHECKER
@@ -9,9 +9,26 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 TESTS = Path(__file__).resolve().parents[1] / "extra"
 DISAGREE = "only the fast engine accepts this declaration: "
+
+# One bad declaration of each kind that no bad test in tests/extra has: `\_ : Prop, Prop` as a
+# type, and `Prop : Prop`.
+HEAD = """{"in":1,"str":{"pre":0,"str":"a"}}
+{"ie":0,"sort":0}
+{"ie":1,"lam":{"binderInfo":"default","name":1,"type":0,"body":0}}
+"""
+CASES = {
+    "axiom": '{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":1}}',
+    "opaque": '{"opaque":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"value":0}}',
+    "partial": '{"def":{"levelParams":[],"name":1,"safety":"partial","type":1,"value":0}}',
+    # a name too long for a worker to pass its message back
+    "long": '{"in":2,"str":{"pre":0,"str":"' + "b" * 70000 + '"}}\n'
+            '{"ie":2,"const":{"name":2,"us":[]}}\n'
+            '{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":2}}',
+}
 JOBS = [(), ("--jobs", "4")] if sys.platform == "linux" else [()]
 
 
@@ -21,7 +38,7 @@ def run(checker, test, *options):
 
 
 def check(checker, buggy, test):
-    """The failures on `test`, and whether the planted bug made `fast` accept a bad test."""
+    """The failures on `test`, and whether the planted bug changed what `fast` answers."""
     base = run(checker, test)
     failures, planted = [], False
     for jobs in JOBS:
@@ -29,28 +46,31 @@ def check(checker, buggy, test):
             got = run(checker, test, "--engine", engine, *jobs)
             if got != base:
                 failures.append(f"{test.name} --engine {engine} {jobs}: {got}, expected {base}")
-        if base[0] == 0:
-            continue
         fast = run(buggy, test, "--engine", "fast", *jobs)
         both = run(buggy, test, "--engine", "both", *jobs)
-        if both != base and not (both[0] == 3 and DISAGREE in both[1]):
-            failures.append(f"{test.name} {jobs}: both gives {both} with the planted bug")
-        if fast[0] == 0:
+        if fast == base:
+            caught = both == base
+        else:
             planted = True
-            if both[0] != 3:
-                failures.append(f"{test.name} {jobs}: both misses the planted bug: {both}")
+            caught = both[0] == 3 and DISAGREE in both[1]
+        if not caught:
+            failures.append(f"{test.name} {jobs}: both gives {both[0], both[1][:300]} with the planted bug")
     return failures, planted
 
 
 def main():
     checker, buggy = sys.argv[1:]
-    tests = sorted(TESTS.glob("*/*.ndjson"))
-    with ThreadPoolExecutor() as pool:
+    with TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
+        cases = [Path(tmp) / f"{name}.ndjson" for name in CASES]
+        for case, line in zip(cases, CASES.values()):
+            case.write_text(HEAD + line + "\n")
+        tests = cases + sorted(TESTS.glob("*/*.ndjson"))
         results = list(pool.map(lambda t: check(checker, buggy, t), tests))
     failures = [f for fs, _ in results for f in fs]
     planted = sum(p for _, p in results)
-    if planted == 0:
-        failures.append("the planted bug makes no bad test pass, so this test checks nothing")
+    for case, (_, p) in zip(cases, results):
+        if not p:
+            failures.append(f"{case.name}: not affected by the planted bug, so it checks nothing")
     print("\n".join(failures) or f"engines: {len(tests)} tests agree; both catches the planted bug in {planted}")
     return bool(failures)
 

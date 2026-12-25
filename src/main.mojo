@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean [--engine NAME] [--jobs N] [--stats] [--] FILE.ndjson
+    mojolean [--engine E] [--jobs N] [--stats] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -110,7 +110,7 @@ def main():
                 usage_error(String("--engine expects base, fast or both, got ", arg))
             continue
         if options and (arg == "--help" or arg == "-h"):
-            print("usage: mojolean [--engine NAME] [--jobs N] [--stats] [--] FILE.ndjson")
+            print("usage: mojolean [--engine E] [--jobs N] [--stats] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
             print("  --engine E   base (default), fast (experimental; base checks what it does not accept),")
             print("               or both (fails if only fast accepts).")

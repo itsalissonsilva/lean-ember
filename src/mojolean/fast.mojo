@@ -17,9 +17,13 @@ comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
 comptime FAST_BUG = is_defined["FAST_BUG"]()
 
 
-def fast_accepts(mut k: Kernel, lparams: List[UInt32], type: UInt32, value: UInt32, theorem: Bool) -> Bool:
-    """Whether the declaration is well typed: `type` is a type (a proposition for a `theorem`)
-    and `value`, unless `NONE`, has it. False decides nothing. Nothing is implemented yet."""
+def fast_accepts(
+    mut k: Kernel, lparams: List[UInt32], safety: UInt8, type: UInt32, value: UInt32, theorem: Bool
+) -> Bool:
+    """Whether the declaration is well typed: `type` is a type (a proposition for a `theorem`),
+    `value`, unless `NONE`, has it, and neither uses a constant that `safety` rules out. False
+    decides nothing. The per-declaration state of `k` (`lparams`, `safety`, caches) is still an
+    earlier declaration's. Nothing is implemented yet."""
     comptime if FAST_BUG:
         return True
     return False

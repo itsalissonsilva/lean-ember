@@ -935,7 +935,7 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     var has_value = t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE
     var accepted = False
     if ld.engine != ENGINE_BASE and not t.string_prim:
-        accepted = fast_accepts(k, lps, type, value if has_value else NONE, t.kind == T_THM)
+        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, t.kind == T_THM)
         k.count_fast(accepted)
         if accepted and ld.engine == ENGINE_FAST:
             return
@@ -1244,7 +1244,8 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
         if Int(f.sh.word(at + 1)[].load()) == fail:
             var m = Int(f.sh.word(at + 2)[].load())
             if m > MSG_BYTES:
-                # too long to pass back: the check is deterministic, so repeat it here
+                # too long to pass back: the check is deterministic, so repeat it here (once the
+                # fast engine keeps values across declarations, its answer may differ)
                 _check_in_process(k, ld, ld.next_task + 1)
                 raise Error("a declaration that failed in a worker process passed when checked again")
             var bytes = List[UInt8](capacity=m)
