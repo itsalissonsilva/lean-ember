@@ -133,13 +133,18 @@ struct ExportIndices(Movable):
             self.dense.append(0)
         self.sparse = IntMap[DType.uint64]()
 
+    @always_inline
     def set(mut self, i: Int, v: UInt32, what: StaticString) raises:
+        if i == len(self.dense) and self.sparse.count == 0:
+            self.dense.append(v)
+        else:
+            self._set_sparse(i, v, what)
+
+    @no_inline
+    def _set_sparse(mut self, i: Int, v: UInt32, what: StaticString) raises:
         if i < 0:
             reject(String("negative ", what, " index #", i))
         var n = len(self.dense)
-        if i == n and self.sparse.count == 0:
-            self.dense.append(v)
-            return
         var key = UInt64(i)
         if i < n or self.sparse.get(key) != NONE:
             reject(String("duplicate ", what, " index #", i))
@@ -148,10 +153,15 @@ struct ExportIndices(Movable):
         else:
             self.sparse.put(key, v)
 
+    @always_inline
     def get(self, i: Int, what: StaticString) raises -> UInt32:
+        if 0 <= i < len(self.dense):
+            return self.dense.unsafe_get(i)
+        return self._get_sparse(i, what)
+
+    @no_inline
+    def _get_sparse(self, i: Int, what: StaticString) raises -> UInt32:
         if i >= 0:
-            if i < len(self.dense):
-                return self.dense.unsafe_get(i)
             var found = self.sparse.get(UInt64(i))
             if found != NONE:
                 return found
