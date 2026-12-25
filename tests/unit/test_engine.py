@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check `--engine` on tests/extra and the cases below: every engine gives the checker's verdict and message, and
-`both` catches the bug planted by `-D FAST_BUG`, where the fast engine accepts everything.
+"""Check `--engine` on tests/extra and the cases below: every engine gives the checker's
+verdict and message, and `both` catches the bug planted by `-D FAST_BUG`, where the fast
+engine accepts everything.
 
     python3 tests/unit/test_engine.py CHECKER BUGGY_CHECKER
 """
@@ -29,6 +30,10 @@ CASES = {
             '{"ie":2,"const":{"name":2,"us":[]}}\n'
             '{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":2}}',
 }
+# A second declaration, since workers start only when more than one is waiting.
+TAIL = """{"in":3,"str":{"pre":0,"str":"z"}}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}
+"""
 JOBS = [(), ("--jobs", "4")] if sys.platform == "linux" else [()]
 
 
@@ -63,7 +68,7 @@ def main():
     with TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
         cases = [Path(tmp) / f"{name}.ndjson" for name in CASES]
         for case, line in zip(cases, CASES.values()):
-            case.write_text(HEAD + line + "\n")
+            case.write_text(HEAD + line + "\n" + TAIL)
         tests = cases + sorted(TESTS.glob("*/*.ndjson"))
         results = list(pool.map(lambda t: check(checker, buggy, t), tests))
     failures = [f for fs, _ in results for f in fs]
