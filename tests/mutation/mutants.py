@@ -185,9 +185,11 @@ MUTANTS = [
          old="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n",
          new="    def level_params_ok(self, l: UInt32) -> Bool:\n        \"\"\"Every universe parameter in `l` is one of the current declaration's.\"\"\"\n        return True\n"),
     # -- the fast engine --
-    # Not here, since no test can tell: eta, structure eta and proof irrelevance without comparing
-    # the types, which is always done elsewhere too, reducing recursors into Prop, whose
-    # results are proofs, and Nat literals without the type Nat, whose name is reserved.
+    # Some rules have no mutant since no test can tell: eta, structure eta, proof irrelevance and
+    # unit-like types without comparing the types, which is always done elsewhere too; reducing
+    # recursors into Prop, whose results are proofs; Nat literals without the type Nat, whose name
+    # is reserved; and the type of a bound variable that is no type, since it must get a value of
+    # that type or equal one that is.
     dict(id="fast-safety-unsafe", file="fast.mojo",
          why="a safe declaration may use an unsafe one",
          old="    if c.safety == UNSAFE and k.safety != UNSAFE:",
@@ -288,4 +290,12 @@ MUTANTS = [
          why="Nat.succ x is equal to any successor",
          old="    return LTRUE if is_def_eq(k, tp, sp) else LFALSE",
          new="    return LTRUE"),
+    dict(id="fast-no-projections", file="fast.mojo",
+         why="a type without projections can be projected (rules of Lean 4.38)",
+         old="    if k.lean_438_rules and not k.env.consts[i].has_projections:",
+         new="    if False:"),
+    dict(id="fast-string-primitives", file="fast.mojo",
+         why="String literals do not need their primitives",
+         old="        if not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):",
+         new="        if False:"),
 ]

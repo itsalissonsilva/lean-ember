@@ -107,7 +107,7 @@ struct Interner(Movable):
 
 struct ValueStore(Movable):
     var cells: Interner
-    # one more than the largest level of a variable in the value, 0 if it has none
+    # more than the level of any variable in the value; 0 only if it has none
     var depth_of: List[UInt32]
     # memos, EMPTY32 if not computed: `whnf_core`, the same with `cheap`, `whnf` and `value_type`
     var core: List[UInt32]
