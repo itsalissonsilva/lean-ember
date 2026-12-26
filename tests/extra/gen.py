@@ -1215,7 +1215,8 @@ def read_variable(bad, unread, inner):
 
 def far_variable(bad, inner):
     """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
-    `Q a`. Checking them does not look into the function."""
+    `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
+    missing variable is noticed."""
     x = Export()
     n, z = x.name, x.name("z")
     x.axiom(n("A"), x.sort(x.lnum(1)))
