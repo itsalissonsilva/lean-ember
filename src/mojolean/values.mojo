@@ -185,6 +185,7 @@ struct ValueStore(Movable):
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
     var depth: Int  # of recursion
+    var counted: Int  # values and environments already counted as steps
     # the last declaration: what decides which terms are well typed, and the constants it could see
     var lparams: List[UInt32]
     var safety: UInt8
@@ -208,6 +209,7 @@ struct ValueStore(Movable):
         self.stack = List[UInt32]()
         self.pending = List[UInt32]()
         self.depth = 0
+        self.counted = 0
         self.eager = False
         self.lparams = List[UInt32]()
         self.safety = 0
@@ -228,6 +230,12 @@ struct ValueStore(Movable):
             self.lparams = lparams.copy()
             self.safety = safety
         self.limit = limit
+        self.counted = self.size()
+
+    @always_inline
+    def size(self) -> Int:
+        """How many values and environments there are."""
+        return self.cells.size() + self.envs.size()
 
     def clear(mut self):
         """Drop every value."""
