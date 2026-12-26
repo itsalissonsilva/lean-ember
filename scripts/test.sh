@@ -129,7 +129,7 @@ print(d["tarball_url"])')
   # (-D TASK_BATCH), so declarations are checked against the environment before them, not the
   # environment as read so far. Its low step bound for inductives read while declarations wait
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
-  # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 7/8.
+  # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 15/16.
   echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
   mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
     -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -I src src/main.mojo -o build/mojolean-checked
