@@ -120,13 +120,13 @@ class Export:
         self.rows.append({"thm": {"all": [name], "levelParams": list(lps), "name": name, "type": type_,
                                   "value": value}})
 
-    def write(self, path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as out:
-            for r in self.rows:
-                if not isinstance(r, bytes):  # a record written as it is
-                    r = json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode()
-                out.write(r + b"\n" if r else b"")
+    def data(self):
+        out = b""
+        for r in self.rows:
+            if not isinstance(r, bytes):  # else a record written as it is
+                r = json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode()
+            out += r + b"\n"
+        return out
 
     # -- importing declarations from another export ------------------------------------
 
@@ -1059,56 +1059,63 @@ def applied_projection_nat_ops(bad, prelude):
 
 
 # -- malformed records -------------------------------------------------------------------
-# Each test is a small export with one record that is well formed in the good test. A record with
-# a member the fast decoder (`fast_record`) does not know, here "z", takes the general one.
+# Each bad test has one malformed record. The good test has well-formed records of the same kinds.
+# A record with a member the fast decoder (`fast_record`) does not know, here "z", takes the
+# general one; leanchecker's parser rejects those and repeated members, so they are in another file.
 
-def _name_record(value, extra=b""):
-    return b'{"in":2,' + extra + b'"str":{"pre":0,"str":"' + value + b'"}}'
-
-
-def _parent_record(pre, extra=b""):
-    return b'{"in":2,' + extra + b'"str":{"pre":' + pre + b',"str":"y"}}'
+def _name_record(value, extra=b"", index=2):
+    return b'{"in":%d,%b"str":{"pre":0,"str":"%b"}}' % (index, extra, value)
 
 
-RECORDS = {  # name: (good record, bad record), after name 1, level 1 and expression 0
-    "json-escape": (_name_record(rb"\n"), _name_record(rb"\q")),
-    "json-control-character": (_name_record(rb"\t"), _name_record(b"\t")),
-    "json-hex-digit": (_name_record(rb"\u00e9"), _name_record(rb"\u00g9")),
-    "json-low-surrogate-first": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\udc00\udc00")),
-    "json-high-surrogate-alone": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\ud83d\u0041")),
-    "json-utf8-lead": (_name_record(b"\xc3\xa9"), _name_record(b"\xc0\xa9")),
-    "json-utf8-continuation": (_name_record(b"\xc3\xa9"), _name_record(b"\xc3x")),
-    "json-escape-at-end": (_name_record(rb"\n"), b'{"in":2,"str":{"pre":0,"str":"\\'),
-    "json-utf8-at-end": (_name_record(b"\xc3\xa9"), b'{"in":2,"str":{"pre":0,"str":"\xc3'),
-    "json-utf8-overlong": (_name_record(b"\xe0\xa0\x80"), _name_record(b"\xe0\x80\x80")),
-    "integer-uint64": (_parent_record(b"0"), _parent_record(b"18446744073709551616")),
-    "integer-uint64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"18446744073709551616", b'"z":0,')),
-    "integer-int64": (_parent_record(b'0,"pre":0'), _parent_record(b'9223372036854775808,"pre":0')),
-    "integer-int64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"9223372036854775808", b'"z":0,')),
-    "integer-negative": (_parent_record(b"0"), _parent_record(b"-1")),
-    "integer-negative-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"-1", b'"z":0,')),
-    "bvar-range": (b'{"ie":1,"bvar":0}', b'{"ie":1,"bvar":4294967295}'),
-    "duplicate-index": (b'{"in":2,"str":{"pre":0,"str":"y"}}', b'{"in":1,"str":{"pre":0,"str":"y"}}'),
-    "undefined-index": (_parent_record(b"1"), _parent_record(b"7")),
-    "two-indices-ie": (b'{"ie":1,"bvar":0}', b'{"in":2,"ie":1,"bvar":0}'),
-    "two-indices-in": (_name_record(b"y"), _name_record(b"y", b'"ie":1,').replace(b'"in":2,"ie":1,', b'"ie":1,"in":2,')),
-    "two-indices-il": (b'{"il":2,"succ":1}', b'{"ie":1,"il":2,"succ":1}'),
-    "two-indices-general": (_name_record(b"y", b'"z":0,'), _name_record(b"y", b'"z":0,"ie":1,')),
-    "level-operands": (b'{"il":2,"z":0,"max":[0,1]}', b'{"il":2,"z":0,"max":[0,1,0]}'),
-    "metadata-twice": (b"", json.dumps(META).encode()),
+def _parent_record(pre, extra=b"", index=2):
+    return b'{"in":%d,%b"str":{"pre":%b,"str":"y"}}' % (index, extra, pre)
+
+
+GOOD_RECORDS = [  # after name 1, level 1 and expression 0
+    _name_record(rb"\n", index=2), _name_record(rb"\u00e9", index=3), _name_record(rb"\ud83d\ude00", index=4),
+    _name_record(b"\xc3\xa9", index=5), _name_record(b"\xe0\xa0\x80", index=6), _parent_record(b"1", index=7),
+    b'{"ie":1,"bvar":0}', b'{"il":2,"succ":1}',
+]
+GOOD_GENERAL_RECORDS = [
+    _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+]
+BAD_RECORDS = {
+    "json-escape": _name_record(rb"\q"),
+    "json-control-character": _name_record(b"\t"),
+    "json-hex-digit": _name_record(rb"\u00g9"),
+    "json-low-surrogate-first": _name_record(rb"\udc00\udc00"),
+    "json-high-surrogate-alone": _name_record(rb"\ud83d\u0041"),
+    "json-utf8-lead": _name_record(b"\xc0\xa9"),
+    "json-utf8-continuation": _name_record(b"\xc3x"),
+    "json-escape-at-end": b'{"in":2,"str":{"pre":0,"str":"\\',
+    "json-utf8-at-end": b'{"in":2,"str":{"pre":0,"str":"\xc3',
+    "json-utf8-overlong": _name_record(b"\xe0\x80\x80"),
+    "integer-uint64": _parent_record(b"18446744073709551616"),
+    "integer-uint64-general": _parent_record(b"18446744073709551616", b'"z":0,'),
+    "integer-int64": _parent_record(b'9223372036854775808,"pre":0'),
+    "integer-int64-general": _parent_record(b"9223372036854775808", b'"z":0,'),
+    "integer-negative": _parent_record(b"-1"),
+    "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
+    "bvar-range": b'{"ie":1,"bvar":4294967295}',
+    "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
+    "undefined-index": _parent_record(b"7"),
+    "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',
+    "two-indices-in": b'{"ie":1,"in":2,"str":{"pre":0,"str":"y"}}',
+    "two-indices-il": b'{"ie":1,"il":2,"succ":1}',
+    "two-indices-general": _name_record(b"y", b'"z":0,"ie":1,'),
+    "level-operands": b'{"il":2,"z":0,"max":[0,1,0]}',
+    "metadata-twice": json.dumps(META).encode(),
 }
 
 
-def record_test(name):
-    def make(bad, prelude):
-        x = Export()
-        x.name("x")
-        x.lnum(1)
-        x.sort(0)
-        x.rows.append(RECORDS[name][bad])
-        x.axiom(x.name("x"), x.sort(0))
-        return x
-    return make
+def records(*rows):
+    x = Export()
+    x.name("x")
+    x.lnum(1)
+    x.sort(0)
+    x.rows += rows
+    x.axiom(x.name("x"), x.sort(0))
+    return x
 
 
 def quot_kind(bad, prelude):
@@ -1206,6 +1213,81 @@ def structure_flags(bad, good, wrong, sort=1):
     x.axiom(x.name("A"), x.sort(x.lnum(sort)))
     flags = wrong if bad else good
     structure(x, "S", [x.const(x.name("A"))], x.lnum(sort), large=flags.get("hasLargeElim", True), **flags)
+    return x
+
+
+def impredicative_large(bad):
+    """A type in Prop declared impredicative cannot eliminate into every universe, even without fields."""
+    x = Export(META_438)
+    structure(x, "S", [], 0, isK=True, hasEta=False, hasProjections=False, isImpredicative=bad)
+    return x
+
+
+def stuck_type(relevant):
+    """An export with `T : W → Sort`, for a structure `W : Prop` with a proof `a : A`, that unfolds to a type
+    `R` on `W.mk a` but is stuck on the axiom `h : W`. By proof irrelevance `T h` and `T (W.mk a)` are equal,
+    and so are `T (W.mk a)` and `R`, but not `T h` and `R`: the checker, like Lean, does not find that. So
+    two terms of different types get compared. `R` is a proposition `Q` with a proof `q`, or with `relevant`
+    a structure `U` without fields. Returns the export, `R`, its element, `T (W.mk a)` and `T h`."""
+    x = Export()
+    b, prop, one = x.name("x"), x.sort(0), x.lnum(1)
+    names = {n: x.name(n) for n in ("A", "a", "h", "Q", "q", "T")}
+
+    def axiom(n, type_):
+        x.axiom(names[n], type_)
+        return x.const(names[n])
+
+    A = axiom("A", prop)
+    a = axiom("a", A)
+    W, mk = structure(x, "W", [A], 0)
+    h = axiom("h", W)
+    if relevant:
+        R, r = structure(x, "U", [], one)
+    else:
+        R = axiom("Q", prop)
+        r = axiom("q", R)
+    sort = x.sort(one if relevant else 0)
+    rec = x.const(x.name("W", "rec"), x.lnum(2 if relevant else 1))
+    x.defn(names["T"], x.pi(b, W, sort), x.lam(b, W, x.app(rec, x.lam(b, W, sort), x.lam(b, A, R), x.bvar(0))))
+    x.rows[-1]["def"]["hints"] = {"regular": 1}
+    T = x.const(names["T"])
+    return x, R, r, x.app(T, x.app(mk, a)), x.app(T, h)
+
+
+def compared_types(bad, relevant):
+    """Terms of different types are not equal by proof irrelevance, by structure eta or because their type has one
+    element. The bad test proves `c s` with a proof of `c r`, where `s : T h` and `r : R` (see stuck_type)."""
+    x, R, r, T_mk, T_h = stuck_type(relevant)
+    b, prop = x.name("x"), x.sort(0)
+    x.axiom(x.name("c"), x.pi(b, T_mk, prop))
+    x.axiom(x.name("s"), T_h if bad else T_mk)
+    c = x.const(x.name("c"))
+    x.axiom(x.name("w"), x.app(c, r))
+    x.thm(x.name("bad" if bad else "good"), x.app(c, x.const(x.name("s"))), x.const(x.name("w")))
+    return x
+
+
+def inferred_then_checked(bad):
+    """A term whose type was inferred without checking it must still be checked. In the bad test `g y`, with
+    `g : U → N` and `y : T h` (see stuck_type), is only inferred when the type of `m` is compared, and is then an
+    argument of `F`."""
+    x, R, _, T_mk, T_h = stuck_type(True)
+    b = x.name("x")
+
+    def axiom(n, type_):
+        x.axiom(x.name(n), type_)
+        return x.const(x.name(n))
+
+    N = axiom("N", x.sort(x.lnum(1)))
+    g, y = axiom("g", x.pi(b, R, N)), axiom("y", T_h)
+    unfolded = x.lam(b, T_mk, x.app(g, x.bvar(0)))
+    x.defn(x.name("G"), x.pi(b, T_mk, N), unfolded)
+    x.rows[-1]["def"]["hints"] = {"regular": 1}
+    folded = x.app(x.const(x.name("G")), y)
+    C = axiom("C", x.pi(b, N, x.sort(0)))
+    F = axiom("F", x.pi(b, x.app(C, x.app(unfolded, y)), x.pi(b, N, N)))
+    m = axiom("m", x.app(C, folded))
+    x.defn(x.name("bad" if bad else "good"), N, x.app(F, m, x.app(g, y) if bad else folded))
     return x
 
 
@@ -1333,8 +1415,13 @@ TESTS = {
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
     "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
     "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
-    **{name: record_test(name) for name in RECORDS},
+    "records": lambda bad, prelude: None if bad else records(*GOOD_RECORDS),
+    "records-general": lambda bad, prelude: None if bad else records(*GOOD_GENERAL_RECORDS),
+    **{name: (lambda bad, prelude, row=row: records(row) if bad else None) for name, row in BAD_RECORDS.items()},
     "quot-kind": quot_kind,
+    "proof-of-other-proposition": lambda bad, prelude: compared_types(bad, False),
+    "unit-like-of-other-type": lambda bad, prelude: compared_types(bad, True),
+    "inferred-then-checked": lambda bad, prelude: inferred_then_checked(bad),
     "is-rec-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isRec", True),
     "is-reflexive-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isReflexive", True),
     "missing-flag": lambda bad, prelude: inductive_flag(bad, prelude, "hasEta", None, META_438),
@@ -1346,9 +1433,8 @@ TESTS = {
     "flag-eta": lambda bad, prelude: structure_flags(bad, {}, {"hasEta": True, "hasProjections": False}),
     "flag-projections": lambda bad, prelude: inductive_flag(bad, prelude, "hasProjections", True, META_438),
     "flag-impredicative-type": lambda bad, prelude: structure_flags(
-        bad, {}, {"isImpredicative": True, "hasLargeElim": False}),
-    "flag-impredicative-large": lambda bad, prelude: structure_flags(
-        bad, _PROP_FLAGS, {**_PROP_FLAGS, "isImpredicative": True, "hasLargeElim": True}, 0),
+        bad, {"hasLargeElim": False}, {"hasLargeElim": False, "isImpredicative": True}),
+    "flag-impredicative-large": lambda bad, prelude: impredicative_large(bad),
     "flag-large-elim": lambda bad, prelude: structure_flags(
         bad, _PROP_FLAGS, {**_PROP_FLAGS, "hasLargeElim": True}, 0),
     "flag-k": lambda bad, prelude: structure_flags(bad, _PROP_FLAGS, {**_PROP_FLAGS, "isK": True}, 0),
@@ -1375,11 +1461,8 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
 
 # Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
 # array literals and Prop recursors without rules are newer.
-OFFICIAL_REJECTS = {"integer-uint64-general", "integer-negative-general", "integer-int64",
-                    "integer-int64-general", "byte-array-missing", "byte-array-not-text",
-                    "two-indices-general", "level-operands",
-                    "byte-array-digits", "byte-array-odd", "byte-array-type",
-                    "flag-impredicative-large", "flag-large-elim", "flag-k"}
+OFFICIAL_REJECTS = {"records-general", "byte-array-digits", "flag-impredicative-type",
+                    "flag-large-elim"}
 
 
 def check_official(leanchecker):
@@ -1388,6 +1471,8 @@ def check_official(leanchecker):
     for name in TESTS:
         for bad in (False, True):
             path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            if not path.exists():  # see main
+                continue
             code = subprocess.run([leanchecker, "--from-export", str(path)], capture_output=True).returncode
             if code not in (0, 1):
                 sys.exit(f"leanchecker exited with {code} on {path.relative_to(HERE)}")
@@ -1405,10 +1490,17 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     prelude = Path(sys.argv[1])
+    good = {}  # contents: test, so that bad tests with the same good one share its file
     for name, make in TESTS.items():
         for bad in (False, True):
             path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
-            make(bad, prelude).write(path)
+            export = make(bad, prelude)
+            data = export.data() if export else None
+            path.unlink(missing_ok=True)
+            if data is None or (not bad and good.setdefault(data, name) != name):
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
             print(f"wrote {path.relative_to(HERE)}")
 
 
