@@ -6,7 +6,7 @@ with checks, `value_type` is `infer` without them, and the names of the other fu
 Raising, like answering False, only means that the declaration is left.
 """
 
-from std.bit import count_trailing_zeros
+from std.bit import count_leading_zeros, count_trailing_zeros
 from std.sys import is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
@@ -18,7 +18,7 @@ from mojolean.env import (
 )
 from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import (
-    V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_NONE, pair
+    V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_CELL, ENV_NONE, pair
 )
 from mojolean.tc import (
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
@@ -149,6 +149,40 @@ def under_binder(mask: UInt32) -> UInt32:
     return (mask >> 1) | (mask & (1 << 31))
 
 
+def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
+    """`env`, the `scope` of `e`, without the values of variables that `e` does not read. Equal
+    terms are then more often the same value, and the variables that comparing them creates do
+    not depend on where they were found."""
+    if not k.exprs.has_loose(e):
+        return env
+    var mask = reads_mask(k, e)
+    var n = 32 - Int(count_leading_zeros(mask))  # the cells to look at
+    var full = n == 32
+    if full:
+        n = 31  # keep the others
+    var base = len(k.vals.stack)
+    var at = env
+    var same = True
+    for i in range(n):
+        if k.vals.envs.at(at).kind != ENV_CELL:
+            break
+        var v = k.vals.envs.at(at).a
+        if (mask >> UInt32(i)) & 1 == 0 and v != UNREAD:
+            v = UNREAD
+            same = False
+        k.vals.stack.append(v)
+        at = k.vals.envs.at(at).b
+    if not full and k.vals.envs.at(at).kind == ENV_CELL:
+        at = k.vals.env_root(env)
+        same = False
+    if same:
+        k.vals.stack.shrink(base)
+        return env
+    while len(k.vals.stack) > base:
+        at = k.vals.push(at, k.vals.stack.pop())
+    return at
+
+
 @always_inline
 def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     """The key of what is known about `e` in `env`, its `scope`. It leaves out the first cells of
@@ -208,9 +242,9 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     debug_assert(k.exprs.temp_mark() < 0 or Int(e) < k.exprs.temp_mark(), "a value holds a temporary expression")
     var env = scope(k, e, env0)
     if kind == E_LAM:
-        return k.vals.closure(V_LAM, e, env)
+        return k.vals.closure(V_LAM, e, trim(k, e, env))
     if kind == E_PI:
-        return k.vals.closure(V_PI, e, env)
+        return k.vals.closure(V_PI, e, trim(k, e, env))
     var key = memo_key(k, e, env)
     var slot = k.vals.eval_slot(key)
     if k.vals.eval_keys.unsafe_get(slot) == key:
@@ -489,7 +523,7 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         var d = eval(k, k.exprs.ga(e), env)
         var x = k.vals.local(k.vals.env_depth(env), d)
         _ = check(k, k.exprs.gb(e), k.vals.push(env, x))
-        r = k.vals.closure(V_LAM_TYPE, e, env)
+        r = k.vals.closure(V_LAM_TYPE, e, trim(k, e, env))
     elif kind == E_PI:
         var u = check_sort(k, k.exprs.ga(e), env)
         var d = eval(k, k.exprs.ga(e), env)
@@ -609,7 +643,7 @@ def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
             var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
             check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
             k.vals.depth -= 1
-            remember_type(k, e, env, k.vals.closure(V_LAM_TYPE, e, env))
+            remember_type(k, e, env, k.vals.closure(V_LAM_TYPE, e, trim(k, e, env)))
             return
     elif kind == E_LET:
         enter(k)
