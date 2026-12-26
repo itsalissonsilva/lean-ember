@@ -26,12 +26,9 @@ with a nonzero status when the checker accepts a bad test.
 
 [The extra tests](../tests/extra/) cover rules that the Arena’s bad tests leave
 unexercised. Each bad input has a good twin that differs at the point under test,
-with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
-and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
-accepted by the official C++ kernel. The official `leanchecker --from-export` also accepts
-two of the bad `missing-level-*` tests, since it skips unsafe declarations. It agrees with the
-other extra tests. The generator records the exceptions in
-`OFFICIAL_ACCEPTS`.
+with exceptions documented in the generator; bad inputs with the same twin share its file.
+The generator also records where the official `leanchecker --from-export` gives another
+verdict, and why, in `OFFICIAL_ACCEPTS` and `OFFICIAL_REJECTS`.
 
 ```sh
 python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson
@@ -71,10 +68,15 @@ run.
 
 ## Continuous integration
 
-`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
-It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, pinned Arena and extra tests. The `-D ASSERT=all` build also checks bounds for
-`unsafe_get` and `unsafe_set` in the hot paths.
+`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml),
+which runs each part (`--part`) on its own machine:
+
+| Part | Runs |
+| --- | --- |
+| `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
+| `checked` | the hash map, streaming, Nat primitive, pinned Arena and extra tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
+| `workers` | the checked build with `--jobs 4` |
+| `compare` | after the others: `workers` must give the verdicts and diagnostics of `checked` |
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression

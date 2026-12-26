@@ -161,11 +161,10 @@ struct ExportIndices(Movable):
 
     @no_inline
     def _get_sparse(self, i: Int, what: StaticString) raises -> UInt32:
-        if i >= 0:
-            var found = self.sparse.get(UInt64(i))
-            if found != NONE:
-                return found
-        raise Error("REJECT: reference to undefined ", what, " #", i)
+        var found = self.sparse.get(UInt64(i)) if i >= 0 else NONE
+        if found == NONE:
+            raise Error("REJECT: reference to undefined ", what, " #", i)
+        return found
 
 
 struct Loader(Movable):
@@ -676,9 +675,9 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 def _hex_digit(c: UInt8) raises -> UInt64:
     if c >= 48 and c <= 57:
         return UInt64(c - 48)
-    if c >= 97 and c <= 102:
-        return UInt64(c - 87)
-    raise Error("REJECT: byte array literals require lowercase hexadecimal digits")
+    if c < 97 or c > 102:
+        reject("byte array literals require lowercase hexadecimal digits")
+    return UInt64(c - 87)
 
 
 def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:

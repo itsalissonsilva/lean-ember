@@ -1,8 +1,4 @@
 {
- "check-uses-infer-only-cache": {
-  "status": "masked",
-  "why": "checking reuses results computed without checking"
- },
  "drop-reject:inductive:_check_constructors:constructor-does-not-match-inductive-datatype-parameters": {
   "status": "masked",
   "why": "inductive.mojo _check_constructors: removes reject(\"constructor does not match inductive datatype parameters\")"
@@ -11,10 +7,6 @@
   "status": "masked",
   "why": "inductive.mojo _check_constructors: removes reject(\"duplicate constructor name\")"
  },
- "drop-reject:inductive:_check_inductive_types:exported-number-of-indices-disagrees-with-the-derived-one": {
-  "status": "survived",
-  "why": "inductive.mojo _check_inductive_types: removes reject(\"exported number of indices disagrees with the derived one\")"
- },
  "drop-reject:inductive:_check_constructors:invalid-return-type-for-constructor": {
   "status": "survived",
   "why": "inductive.mojo _check_constructors: removes reject(\"invalid return type for constructor\")"
@@ -22,6 +14,18 @@
  "drop-reject:inductive:_check_constructors:invalid-return-type-for-constructor#2": {
   "status": "crashes",
   "why": "inductive.mojo _check_constructors: removes reject(\"invalid return type for constructor\")"
+ },
+ "drop-reject:inductive:_check_constructors:universe-level-of-constructor-argument-is-too-big-for-the-in": {
+  "status": "masked",
+  "why": "inductive.mojo _check_constructors: removes reject(\"universe level of constructor argument is too big for the inductive datatype\")"
+ },
+ "drop-reject:inductive:_check_derived_recursors:generated-recursor-rule-does-not-preserve-the-type": {
+  "status": "survived",
+  "why": "checks the rules this checker derives, not the export. No export found that makes it derive a wrong one"
+ },
+ "drop-reject:inductive:_check_inductive_types:exported-number-of-indices-disagrees-with-the-derived-one": {
+  "status": "survived",
+  "why": "inductive.mojo _check_inductive_types: removes reject(\"exported number of indices disagrees with the derived one\")"
  },
  "drop-reject:inductive:_check_inductive_types:mutually-inductive-types-must-live-in-the-same-universe": {
   "status": "survived",
@@ -35,9 +39,21 @@
   "status": "survived",
   "why": "inductive.mojo _check_inductive_types: removes reject(\"parameters of all inductive datatypes must match\")"
  },
- "drop-reject:inductive:_check_constructors:universe-level-of-constructor-argument-is-too-big-for-the-in": {
+ "drop-reject:inductive:_check_uniform_occurrences:inductive-occurrence-does-not-use-the-declared-parameters": {
+  "status": "crashes",
+  "why": "inductive.mojo _check_uniform_occurrences: removes reject(\"inductive occurrence does not use the declared parameters\")"
+ },
+ "drop-reject:inductive:_check_uniform_occurrences:inductive-occurrence-does-not-use-the-declared-parameters#2": {
   "status": "masked",
-  "why": "inductive.mojo _check_constructors: removes reject(\"universe level of constructor argument is too big for the inductive datatype\")"
+  "why": "inductive.mojo _check_uniform_occurrences: removes reject(\"inductive occurrence does not use the declared parameters\")"
+ },
+ "drop-reject:inductive:_check_uniform_occurrences:inductive-occurrence-does-not-use-the-declared-universes": {
+  "status": "crashes",
+  "why": "inductive.mojo _check_uniform_occurrences: removes reject(\"inductive occurrence does not use the declared universes\")"
+ },
+ "drop-reject:inductive:_check_uniform_occurrences:inductive-occurrence-does-not-use-the-declared-universes#2": {
+  "status": "masked",
+  "why": "inductive.mojo _check_uniform_occurrences: removes reject(\"inductive occurrence does not use the declared universes\")"
  },
  "drop-reject:inductive:_compare_rec:recursor-metadata-disagrees-with-the-derived-recursor": {
   "status": "masked",
@@ -74,6 +90,10 @@
  "drop-reject:inductive:_replace_if_nested:invalid-nested-inductive-datatype": {
   "status": "survived",
   "why": "inductive.mojo _replace_if_nested: removes reject(\"invalid nested inductive datatype\")"
+ },
+ "drop-reject:inductive:_replace_if_nested:invalid-nested-inductive-datatype-incorrect-number-of-univer": {
+  "status": "crashes",
+  "why": "inductive.mojo _replace_if_nested: removes reject(\"invalid nested inductive datatype, incorrect number of universe levels\")"
  },
  "drop-reject:inductive:add_inductive:exported-numnested-disagrees-with-the-derived-value": {
   "status": "survived",
@@ -119,9 +139,45 @@
   "status": "survived",
   "why": "inductive.mojo check_positivity: removes reject(\"non valid occurrence of the datatypes being declared\")"
  },
- "drop-reject:loader:get:reference-to-undefined": {
+ "drop-reject:json:_scan_string:incomplete-json-string-escape": {
+  "status": "masked",
+  "why": "json.mojo _scan_string: removes raise Error(\"REJECT: incomplete JSON string escape\")"
+ },
+ "drop-reject:json:_scan_string:unescaped-control-character-in-json-string": {
+  "status": "crashes",
+  "why": "json.mojo _scan_string: removes raise Error(\"REJECT: unescaped control character in JSON string\")"
+ },
+ "drop-reject:json:_utf8_char_end:incomplete-utf-8-in-json-string": {
+  "status": "masked",
+  "why": "json.mojo _utf8_char_end: removes raise Error(\"REJECT: incomplete UTF-8 in JSON string\")"
+ },
+ "drop-reject:json:c_uint:expected-a-nonnegative-integer-in-export": {
+  "status": "crashes",
+  "why": "json.mojo c_uint: removes raise Error(\"REJECT: expected a nonnegative integer in export\")"
+ },
+ "drop-reject:json:int_of:export-integer-exceeds-the-signed-64-bit-range": {
+  "status": "masked",
+  "why": "json.mojo int_of: removes raise Error(\"REJECT: export integer exceeds the signed 64-bit range\")"
+ },
+ "drop-reject:json:uint_of:expected-a-nonnegative-integer-in-export": {
+  "status": "crashes",
+  "why": "json.mojo uint_of: removes raise Error(\"REJECT: expected a nonnegative integer in export\")"
+ },
+ "drop-reject:json:uint_of:export-integer-exceeds-the-unsigned-64-bit-range": {
+  "status": "crashes",
+  "why": "json.mojo uint_of: removes raise Error(\"REJECT: export integer exceeds the unsigned 64-bit range\")"
+ },
+ "drop-reject:loader:_read_byte_array:byte-array-literal-requires-the-bytearray-structure": {
+  "status": "crashes",
+  "why": "loader.mojo _read_byte_array: removes reject(\"byte array literal requires the ByteArray structure\")"
+ },
+ "drop-reject:loader:_required_bool:missing-or-invalid-inductive-flag": {
+  "status": "crashes",
+  "why": "loader.mojo _required_bool: removes reject(\"missing or invalid inductive flag: \" + String(key))"
+ },
+ "drop-reject:loader:_set_sparse:negative": {
   "status": "survived",
-  "why": "loader.mojo get: removes raise Error(\"REJECT: reference to undefined \" + what + \" #\" + String(i))"
+  "why": "the JSON reader rejects negative and overflowing indices first"
  },
  "drop-reject:loader:check_header_names:invalid-declaration-for-nat-primitive": {
   "status": "survived",
@@ -130,6 +186,10 @@
  "drop-reject:loader:process_line:export-record-is-not-an-object": {
   "status": "survived",
   "why": "loader.mojo process_line: removes reject(\"export record is not an object\")"
+ },
+ "drop-reject:loader:read_expr:bytearrayval-must-be-a-hexadecimal-string": {
+  "status": "crashes",
+  "why": "loader.mojo read_expr: removes reject(\"byteArrayVal must be a hexadecimal string\")"
  },
  "drop-reject:loader:read_expr:natval-must-be-a-string": {
   "status": "survived",
@@ -158,10 +218,6 @@
  "drop-reject:loader:read_inductive:exported-constructor-metadata-disagrees-with-the-derived-val": {
   "status": "masked",
   "why": "loader.mojo read_inductive: removes reject(\"exported constructor metadata disagrees with the derived value\")"
- },
- "drop-reject:loader:read_inductive:exported-isrec-isreflexive-disagrees-with-the-derived-value": {
-  "status": "survived",
-  "why": "loader.mojo read_inductive: removes reject(\"exported isRec/isReflexive disagrees with the derived value\")"
  },
  "drop-reject:loader:read_inductive:inconsistent-inductive-declaration-block": {
   "status": "survived",
@@ -223,6 +279,10 @@
   "status": "survived",
   "why": "tc.mojo infer_proj: removes reject(\"invalid projection\")"
  },
+ "drop-reject:tc:infer_proj:invalid-projection-incorrect-number-of-universe-levels": {
+  "status": "crashes",
+  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: incorrect number of universe levels\")"
+ },
  "drop-reject:tc:infer_proj:invalid-projection-index-out-of-range": {
   "status": "survived",
   "why": "tc.mojo infer_proj: removes reject(\"invalid projection: index out of range\")"
@@ -230,6 +290,10 @@
  "drop-reject:tc:infer_proj:invalid-projection-index-out-of-range#2": {
   "status": "masked",
   "why": "tc.mojo infer_proj: removes reject(\"invalid projection: index out of range\")"
+ },
+ "drop-reject:tc:infer_proj:invalid-projection-not-a-structure": {
+  "status": "survived",
+  "why": "the structure's type is that constant, so inferring it has already rejected an undeclared one"
  },
  "drop-reject:tc:infer_proj:invalid-projection-structure-type-mismatch": {
   "status": "masked",
@@ -247,10 +311,6 @@
   "status": "survived",
   "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
  },
- "eta-struct-skip-type": {
-  "status": "masked",
-  "why": "structure eta without checking that both sides have the same type"
- },
  "lambda-domain-unchecked": {
   "status": "masked",
   "why": "lambda binder domains are not checked to be types"
@@ -258,9 +318,5 @@
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"
- },
- "unit-like-skip-type": {
-  "status": "masked",
-  "why": "unit-like equality without checking the other side's type"
  }
 }
