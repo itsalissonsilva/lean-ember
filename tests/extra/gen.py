@@ -14,8 +14,9 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives, and
-leanchecker skips unsafe and partial declarations. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel does not check those primitives, and
+leanchecker skips unsafe and partial declarations, invalid UTF-8 and some flags) and the good ones
+in OFFICIAL_REJECTS. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -121,9 +122,11 @@ class Export:
 
     def write(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as out:
+        with path.open("wb") as out:
             for r in self.rows:
-                out.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+                if not isinstance(r, bytes):  # a record written as it is
+                    r = json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode()
+                out.write(r + b"\n" if r else b"")
 
     # -- importing declarations from another export ------------------------------------
 
@@ -1055,6 +1058,170 @@ def applied_projection_nat_ops(bad, prelude):
     return x
 
 
+# -- malformed records -------------------------------------------------------------------
+# Each test is a small export with one record that is well formed in the good test. A record with
+# a member the fast decoder (`fast_record`) does not know, here "z", takes the general one.
+
+def _name_record(value, extra=b""):
+    return b'{"in":2,' + extra + b'"str":{"pre":0,"str":"' + value + b'"}}'
+
+
+def _parent_record(pre, extra=b""):
+    return b'{"in":2,' + extra + b'"str":{"pre":' + pre + b',"str":"y"}}'
+
+
+RECORDS = {  # name: (good record, bad record), after name 1, level 1 and expression 0
+    "json-escape": (_name_record(rb"\n"), _name_record(rb"\q")),
+    "json-control-character": (_name_record(rb"\t"), _name_record(b"\t")),
+    "json-hex-digit": (_name_record(rb"\u00e9"), _name_record(rb"\u00g9")),
+    "json-low-surrogate-first": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\udc00\udc00")),
+    "json-high-surrogate-alone": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\ud83d\u0041")),
+    "json-utf8-lead": (_name_record(b"\xc3\xa9"), _name_record(b"\xff\xa9")),
+    "json-utf8-continuation": (_name_record(b"\xc3\xa9"), _name_record(b"\xc3x")),
+    "json-utf8-overlong": (_name_record(b"\xe0\xa0\x80"), _name_record(b"\xe0\x80\x80")),
+    "integer-uint64": (_parent_record(b"0"), _parent_record(b"18446744073709551616")),
+    "integer-uint64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"18446744073709551616", b'"z":0,')),
+    "integer-int64": (_parent_record(b'0,"pre":0'), _parent_record(b'9223372036854775808,"pre":0')),
+    "integer-negative": (_parent_record(b"0"), _parent_record(b"-1")),
+    "integer-negative-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"-1", b'"z":0,')),
+    "bvar-range": (b'{"ie":1,"bvar":0}', b'{"ie":1,"bvar":4294967295}'),
+    "duplicate-index": (b'{"in":2,"str":{"pre":0,"str":"y"}}', b'{"in":1,"str":{"pre":0,"str":"y"}}'),
+    "undefined-index": (_parent_record(b"1"), _parent_record(b"7")),
+    "two-indices-ie": (b'{"ie":1,"bvar":0}', b'{"in":2,"ie":1,"bvar":0}'),
+    "two-indices-in": (_name_record(b"y"), _name_record(b"y", b'"ie":1,').replace(b'"in":2,"ie":1,', b'"ie":1,"in":2,')),
+    "two-indices-il": (b'{"il":2,"succ":1}', b'{"ie":1,"il":2,"succ":1}'),
+    "two-indices-general": (_name_record(b"y", b'"z":0,'), _name_record(b"y", b'"z":0,"ie":1,')),
+    "level-operands": (b'{"il":2,"z":0,"max":[0,1]}', b'{"il":2,"z":0,"max":[0,1,0]}'),
+    "metadata-twice": (b"", json.dumps(META).encode()),
+}
+
+
+def record_test(name):
+    def make(bad, prelude):
+        x = Export()
+        x.name("x")
+        x.lnum(1)
+        x.sort(0)
+        x.rows.append(RECORDS[name][bad])
+        x.axiom(x.name("x"), x.sort(0))
+        return x
+    return make
+
+
+def quot_kind(bad, prelude):
+    """A quotient declaration has one of four kinds."""
+    x = Export()
+    x.import_closure(prelude, [("Quot",)])
+    if bad:
+        for r in x.rows:
+            if "quot" in r and r["quot"]["kind"] == "type":
+                r["quot"]["kind"] = "other"
+    return x
+
+
+def inductive_flag(bad, prelude, flag, value, meta=META):
+    """The export of Bool with one flag of the type changed, or left out if `value` is None."""
+    x = Export(meta)
+
+    def patch(rec):
+        for t in rec.get("inductive", {"types": []})["types"]:
+            t.update(hasEta=False, hasLargeElim=True, hasProjections=False, isImpredicative=False, isK=False)
+            if bad:
+                t[flag] = value
+                if value is None:
+                    del t[flag]
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    return x
+
+
+def structure(x, name, fields, sort, levels=(), large=True):
+    """Declare `inductive name.{levels} : Sort sort` with a constructor `mk` with the given fields
+    (`levels` must not have a `u`: Lean names the recursor's own level so).
+    With `large`, its recursor eliminates into every universe, otherwise into Prop."""
+    b, v, n = x.name("x"), x.bvar, len(fields)
+    ind, mk, rec, w = x.name(name), x.name(name, "mk"), x.name(name, "rec"), x.name("u")
+    us = [x.lparam(u) for u in levels]
+    I = x.const(ind, *us)
+
+    def over_fields(binder, body):
+        for dom in reversed(fields):
+            body = binder(b, dom, body)
+        return body
+
+    vars_ = [v(k) for k in reversed(range(n))]
+    motive = x.pi(b, I, x.sort(x.lparam(w) if large else 0))
+    minor = over_fields(x.pi, x.app(v(n), x.app(x.const(mk, *us), *vars_)))
+    rule = x.lam(b, motive, x.lam(b, minor, over_fields(x.lam, x.app(v(n), *vars_))))
+    shared = {"isUnsafe": False, "numParams": 0}
+    eta = large and x.rows[0] is META_438
+    x.rows.append({"inductive": {
+        "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [*levels], "name": mk, "numFields": n,
+                   "type": over_fields(x.pi, I)}],
+        "recs": [{**shared, "all": [ind], "k": False, "levelParams": [w, *levels] if large else [*levels],
+                  "name": rec, "numIndices": 0, "numMinors": 1, "numMotives": 1,
+                  "rules": [{"ctor": mk, "nfields": n, "rhs": rule}],
+                  "type": x.pi(b, motive, x.pi(b, minor, x.pi(b, I, x.app(v(2), v(0)))))}],
+        "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": eta, "hasLargeElim": large,
+                   "hasProjections": eta, "isImpredicative": False, "isK": False, "isRec": False,
+                   "isReflexive": False, "levelParams": [*levels], "name": ind, "numIndices": 0, "numNested": 0,
+                   "type": x.sort(sort)}]}})
+    return I, x.const(mk, *us)
+
+
+def byte_array(bad, digits=b"0aff", field_is_array=True):
+    """A byte array literal is hexadecimal and needs `structure ByteArray (data : Array UInt8)`."""
+    x = Export(META_438)
+    one, byte, array = x.lnum(1), x.name("UInt8"), x.name("Array")
+    x.axiom(byte, x.sort(one))
+    x.axiom(array, x.pi(x.name("x"), x.sort(x.lsucc(x.lparam(x.name("v")))), x.sort(one)))
+    x.rows[-1]["axiom"]["levelParams"] = [x.name("v")]
+    bytes_ = x.const(byte)
+    structure(x, "ByteArray", [x.app(x.const(array, 0), bytes_) if field_is_array or not bad else bytes_], one)
+    x.rows.append(b'{"ie":%d,"byteArrayVal":"%s"}' % (len(x.exprs), digits if bad else b"0aff"))
+    return x
+
+
+def occurrence_levels(bad):
+    """A constructor must use the type it declares, `S.{v}`, with its universe parameters."""
+    x = Export(META_438)
+    one, v = x.lnum(1), x.name("v")
+    x.axiom(x.name("A"), x.sort(one))
+    structure(x, "S", [x.const(x.name("S")) if bad else x.const(x.name("A"))], one, (v,))
+    return x
+
+
+def proj_of_proof(bad, idx):
+    """With the rules before Lean 4.38, a proof of `S : Prop`, with fields `a : A` and `h : P a`, can
+    only be projected to proofs: neither to `a` nor to `h`, which depends on it, if `A : Type`."""
+    x = Export()
+    b, prop, one = x.name("x"), x.sort(0), x.lnum(1)
+    A, P, c, p = (x.name(n) for n in "APcp")
+    x.axiom(A, x.sort(one) if bad else prop)
+    x.axiom(P, x.pi(b, x.const(A), prop))
+    x.axiom(c, x.const(A))
+    x.axiom(p, x.app(x.const(P), x.const(c)))
+    _, mk = structure(x, "S", [x.const(A), x.app(x.const(P), x.bvar(0))], 0, large=not bad)
+    struct = {"typeName": x.name("S"), "idx": idx, "struct": x.app(mk, x.const(c), x.const(p))}
+    x.defn(x.name("bad" if bad else "good"), x.app(x.const(P), x.const(c)) if idx else x.const(A),
+           x._expr(("proj", *struct.values()), {"proj": struct}))
+    return x
+
+
+def proj_two_constructors(bad, prelude):
+    """Only a type with one constructor has projections: `And a b` has, `Or a b` does not."""
+    x = Export()
+    name = "Or" if bad else "And"
+    x.import_closure(prelude, [(name,)])
+    b, v, prop = x.name("x"), x.bvar, x.sort(0)
+    struct = {"typeName": x.name(name), "idx": 0, "struct": v(0)}
+    stmt, value = v(2), x._expr(("proj", *struct.values()), {"proj": struct})
+    for dom in (x.app(x.const(x.name(name)), v(1), v(0)), prop, prop):
+        stmt, value = x.pi(b, dom, stmt), x.lam(b, dom, value)
+    x.defn(x.name("bad" if bad else "good"), stmt, value)
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -1087,11 +1254,32 @@ TESTS = {
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
     "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
     "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
+    **{name: record_test(name) for name in RECORDS},
+    "quot-kind": quot_kind,
+    "is-rec-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isRec", True),
+    "is-reflexive-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isReflexive", True),
+    "missing-flag": lambda bad, prelude: inductive_flag(bad, prelude, "hasEta", None, META_438),
+    "byte-array-digits": lambda bad, prelude: byte_array(bad, b"0aFf"),
+    "byte-array-odd": lambda bad, prelude: byte_array(bad, b"0af"),
+    "byte-array-type": lambda bad, prelude: byte_array(bad, field_is_array=False),
+    "occurrence-levels": lambda bad, prelude: occurrence_levels(bad),
+    "proj-data-of-proof": lambda bad, prelude: proj_of_proof(bad, 0),
+    "proj-dependent-of-proof": lambda bad, prelude: proj_of_proof(bad, 1),
+    "proj-two-constructors": proj_two_constructors,
 }
 
 # Bad tests that leanchecker accepts (see above).
 OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
-                    "missing-level-projection", "missing-level-unit-like"}
+                    "missing-level-projection", "missing-level-unit-like",
+                    "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
+                    "json-utf8-continuation", "json-utf8-overlong",
+                    "is-rec-flag", "is-reflexive-flag", "missing-flag"}
+
+# Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
+# array literals are newer.
+OFFICIAL_REJECTS = {"integer-uint64-general", "integer-negative-general", "integer-int64",
+                    "two-indices-general", "level-operands",
+                    "byte-array-digits", "byte-array-odd", "byte-array-type"}
 
 
 def check_official(leanchecker):
@@ -1104,7 +1292,7 @@ def check_official(leanchecker):
             if code not in (0, 1):
                 sys.exit(f"leanchecker exited with {code} on {path.relative_to(HERE)}")
             accepts = code == 0
-            if accepts != (not bad or name in OFFICIAL_ACCEPTS):
+            if accepts != (name in OFFICIAL_ACCEPTS if bad else name not in OFFICIAL_REJECTS):
                 wrong.append(str(path.relative_to(HERE)))
             print(f"{'accept' if accepts else 'reject'}  {path.relative_to(HERE)}")
     if wrong:
