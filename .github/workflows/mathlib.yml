@@ -1,4 +1,4 @@
-# Large Lean 4.38.0-rc1 exports with both engines.
+# Large Lean 4.38.0-rc1 exports: the reader of #101 against the one before it, and four worker processes.
 # This branch only runs the measurement; it is not meant to be merged.
 name: Full Mathlib
 
@@ -14,6 +14,7 @@ defaults:
     shell: bash
 
 env:
+  BEFORE: 3444fc5e4d5dd9457a17614a9602205961bce1ce
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
   EXPORT_SHA256: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
 
@@ -28,13 +29,13 @@ jobs:
         include:
           - name: mathlib
             tests: mathlib
-            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
+            rev: d4f5f1128e993baad73192e1a28b7ac381c5fedb
           - name: cslib
             tests: cslib
-            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
+            rev: d4f5f1128e993baad73192e1a28b7ac381c5fedb
           - name: small
             tests: init std
-            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
+            rev: d4f5f1128e993baad73192e1a28b7ac381c5fedb
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,6 +57,8 @@ jobs:
           git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
           git -C "$scratch/arena" checkout --detach FETCH_HEAD
           git archive "${{ matrix.rev }}" | tar -xf - -C "$scratch/checker"
+          mkdir "$scratch/checker/before"
+          git archive "$BEFORE" src | tar -xf - -C "$scratch/checker/before"
           printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
             "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results" >> "$GITHUB_ENV"
           df -h "$scratch"
@@ -66,7 +69,8 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
           mkdir -p build
-          .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
+          .venv/bin/mojo build -I src src/main.mojo -o build/after
+          .venv/bin/mojo build -I before/src before/src/main.mojo -o build/before
           {
             echo "${{ matrix.tests }}: ${{ matrix.rev }}"
             .venv/bin/mojo --version
@@ -81,16 +85,17 @@ jobs:
             nix develop --no-write-lock-file -c python3 -u lka.py -v build-test $t
             sha256sum _build/tests/$t.ndjson | tee -a "$OUTPUT/summary.txt"
           done
-      - name: Check them with both engines, one after the other
+      - name: Check them, one run after the other
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for e in fast base; do
+          for t in ${{ matrix.tests }}; do for e in "after 1" "before 1" "after 4"; do
+            read -r b j <<< "$e"
             status=0
             /usr/bin/time -o "$OUTPUT/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
-              timeout -k 5s 4120s "$CHECKER_PATH/build/mojolean" --engine $e \
-              "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/$t-$e.log" 2>&1 || status=$?
-            { echo "== $t $e: exit $status"; cat "$OUTPUT/time.txt"; tail -n 1 "$OUTPUT/$t-$e.log"; } | tee -a "$OUTPUT/summary.txt"
+              timeout -k 5s 4120s "$CHECKER_PATH/build/$b" --jobs $j \
+              "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/$t-$b-$j.log" 2>&1 || status=$?
+            { echo "== $t $e: exit $status"; cat "$OUTPUT/time.txt"; tail -n 1 "$OUTPUT/$t-$b-$j.log"; } | tee -a "$OUTPUT/summary.txt"
             [ "$status" = 0 ] || failed=1
           done; done
           { echo '```'; cat "$OUTPUT/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
