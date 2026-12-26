@@ -1707,6 +1707,34 @@ def untaken_levels(bad, prelude):
     return x
 
 
+def untaken_level_arguments(bad, prelude):
+    """The same with `H D.{0} D.{1} …` and `H E.{0} E.{1} …`, where `D.{v}` and `E.{v}` are `K.{l}`: `l` has
+    few nodes, but is a large tree, which each `D.{i}` instantiates."""
+    if bad:
+        return None
+    x = Export()
+    select = _select(x, prelude)
+    b, v, n = x.name("x"), x.bvar, x.name
+    A, c = x.const(n("A")), x.const(n("c"))
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    x.axiom(n("c"), A)
+    x.axiom(n("K"), A, (n("v"),))
+    l = u = x.lparam(n("v"))
+    for _ in range(19):
+        l = x._level(("imax", l, x.lsucc(l)), {"imax": [l, x.lsucc(l)]})
+    for name in "DE":
+        x.defn(n(name), A, x.const(n("K"), x._level(("imax", l, u), {"imax": [l, u]})), (n("v"),))
+        x.rows[-1]["def"]["hints"] = {"regular": 1}
+    H, count = A, 400
+    for _ in range(count):
+        H = x.pi(b, A, H)
+    x.axiom(n("H"), H)
+    D, E = (x.app(x.const(n("H")), *(x.const(n(name), x.lnum(i)) for i in range(count))) for name in "DE")
+    P, hyp = x.pi(b, A, x.sort(0)), x.app(v(0), select(A, c, D))
+    x.thm(n("good"), x.pi(b, P, x.pi(b, hyp, x.app(v(1), select(A, c, E)))), x.lam(b, P, x.lam(b, hyp, v(0))))
+    return x
+
+
 def untaken_endless_type(bad, prelude):
     """The same with two variables of type `T`, where `unsafe def T : Type := A → T` is checked at the end of the
     file: whether all values of `T` are equal is asked of `A → A → …`."""
@@ -1788,6 +1816,7 @@ TESTS = {
     "records-general": lambda bad, prelude: None if bad else records(*GOOD_GENERAL_RECORDS),
     **{name: (lambda bad, prelude, row=row: records(row) if bad else None) for name, row in BAD_RECORDS.items()},
     "untaken-levels": untaken_levels,
+    "untaken-level-arguments": untaken_level_arguments,
     "untaken-endless-type": untaken_endless_type,
     "quot-kind": quot_kind,
     "proof-of-other-proposition": lambda bad, prelude: compared_types(bad, False),
@@ -1837,13 +1866,17 @@ OFFICIAL_REJECTS = {"records-general", "byte-array-digits", "flag-impredicative-
                     "flag-large-elim"}
 
 
+# leanchecker takes minutes: it instantiates each level as a tree
+OFFICIAL_SLOW = {"untaken-level-arguments"}
+
+
 def check_official(leanchecker):
     """Run leanchecker on every test; exit non-zero if a verdict is not the documented one."""
     wrong = []
     for name in TESTS:
         for bad in (False, True):
             path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
-            if not path.exists():  # see main
+            if not path.exists() or name in OFFICIAL_SLOW:  # see main
                 continue
             code = subprocess.run([leanchecker, "--from-export", str(path)], capture_output=True).returncode
             if code not in (0, 1):

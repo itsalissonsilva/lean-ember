@@ -12,7 +12,8 @@ from std.sys import is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
 from mojolean.store import (
-    NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_NAT, E_STR, E_PROJ
+    NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_NAT, E_STR, E_PROJ,
+    L_PARAM, L_SUCC, L_MAX
 )
 from mojolean.env import (
     C_DEFN, C_INDUCT, C_CTOR, C_REC, C_QUOT, H_REGULAR, SAFE, UNSAFE, PARTIAL
@@ -22,6 +23,7 @@ from mojolean.values import (
     V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_CELL, ENV_NONE, pair
 )
 from mojolean.tc import (
+    ATTEMPT_STEPS,
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
     hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
 )
@@ -193,8 +195,9 @@ def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     return pair(e, k.vals.drop(env, Int(count_trailing_zeros(reads_mask(k, e)))))
 
 
-def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
-    """Level `l` with the universe arguments of `env`."""
+def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
+    """Level `l` with the universe arguments of `env`, as `LevelStore.instantiate`, but visiting a
+    level shared by several others once."""
     var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.levels.has_param(l):
         return l
@@ -202,13 +205,28 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
     var hit = k.vals.level.get(key)
     if hit != EMPTY32:
         return hit
-    var vals = k.lls.get(k.vals.envs.at(root).b)
-    var r = k.levels.instantiate(l, k.env.consts[Int(k.vals.envs.at(root).a)].lparams, vals)
+    enter(k)
+    var kind = k.levels.k(l)
+    var a = k.levels.ga(l)
+    var r = l
+    if kind == L_PARAM:
+        ref lparams = k.env.consts[Int(k.vals.envs.at(root).a)].lparams
+        for i in range(len(lparams)):
+            if lparams[i] == a:
+                r = k.lls.at(k.vals.envs.at(root).b, i)
+                break
+    elif kind == L_SUCC:
+        r = k.levels.succ(level_in(k, a, root))
+    else:
+        var x = level_in(k, a, root)
+        var y = level_in(k, k.levels.gb(l), root)
+        r = k.levels.max_simp(x, y) if kind == L_MAX else k.levels.imax_simp(x, y)
+    k.vals.depth -= 1
     k.vals.level.put(key, r)
     return r
 
 
-def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) -> UInt32:
+def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
     """`level_in` for a list of levels."""
     var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.lls.has_param(ll):
@@ -676,9 +694,11 @@ def is_name(k: Kernel, v: UInt32, name: UInt32) -> Bool:
     return k.vals.k(v) == V_CONST and k.env.consts[Int(k.vals.ga(v))].name == name
 
 
-def nat_pred(mut k: Kernel, v: UInt32) -> UInt32:
+def nat_pred(mut k: Kernel, v: UInt32) raises -> UInt32:
     """The predecessor of a Nat literal, which must not be zero."""
-    return k.vals.nat(k.intern_nat(nat_sub(k.nat_at(k.vals.ga(v)), BigNat.from_u64(1))))
+    var n = k.nat_at(k.vals.ga(v))
+    k.charge(n.bit_length() // 64)
+    return k.vals.nat(k.intern_nat(nat_sub(n, BigNat.from_u64(1))))
 
 
 def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
@@ -942,7 +962,9 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
         var n = nat_index(k, whnf(k, k.vals.gb(v)))
         if n == NONE:
             return NONE
-        return k.vals.nat(k.intern_nat(nat_add(k.nat_at(n), BigNat.from_u64(1))))
+        var pred = k.nat_at(n)
+        k.charge(pred.bit_length() // 64)
+        return k.vals.nat(k.intern_nat(nat_add(pred, BigNat.from_u64(1))))
     var op = native_nat_op(k, v)
     if op == NONE:
         return NONE
@@ -1019,7 +1041,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if (tk == V_LAM and sk == V_LAM) or (k.vals.is_pi(t) and k.vals.is_pi(s)):
         return LTRUE if is_def_eq_binding(k, t, s) else LFALSE
     if tk == V_SORT and sk == V_SORT:
-        return LTRUE if levels_equiv_counted(k, k.vals.ga(t), k.vals.ga(s)) else LFALSE
+        return LTRUE if level_equiv(k, k.vals.ga(t), k.vals.ga(s)) else LFALSE
     if (tk == V_NAT and sk == V_NAT) or (tk == V_STR and sk == V_STR):
         return LFALSE
     return LUNDEF
@@ -1046,6 +1068,14 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.vals.k(t) != V_APP and k.vals.k(s) != V_APP
 
 
+def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    if x == y:
+        return True
+    var visits = min(k.levels.visits[Int(x)] + k.levels.visits[Int(y)], 16 * ATTEMPT_STEPS)
+    k.charge(visits * visits // 256)  # to normalize a level may take the square of its size
+    return levels_equiv_counted(k, x, y)
+
+
 def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
     """Whether two lists of levels are equivalent."""
     if a == b:
@@ -1055,7 +1085,7 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
     for i in range(k.lls.size(a)):
         var x = k.lls.at(a, i)
         var y = k.lls.at(b, i)
-        if x != y and not levels_equiv_counted(k, x, y):
+        if not level_equiv(k, x, y):
             return False
     return True
 
@@ -1124,7 +1154,7 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
     return RS_TRUE if q == LTRUE else RS_FALSE
 
 
-def nat_succ_of(mut k: Kernel, v: UInt32) -> UInt32:
+def nat_succ_of(mut k: Kernel, v: UInt32) raises -> UInt32:
     """The Nat that `v` is the successor of, or NONE."""
     if k.vals.k(v) == V_NAT:
         return NONE if k.nat_is_zero(k.vals.ga(v)) else nat_pred(k, v)
