@@ -51,7 +51,10 @@ fails to check and does not terminate. Two rules keep this from changing the ver
   operations charge their work in 64-bit limbs, and String literal expansion one step per 8
   bytes, so one step stays short. Past the bound the inductive is rolled back, the waiting
   tasks are checked, and the inductive runs again without the bound. No inductive in `init`
-  or `std` reaches it (`--stats` of a `-D STATS` build counts rollbacks).
+  or `std` reaches it (`--stats` of a `-D STATS` build counts rollbacks). While workers check
+  a batch, reading does not wait for it, nor counts a rollback, if a forked process first
+  accepts the inductive without the bound within 0.5 s (`_ends_alone`). 16 inductives in a
+  2.9 GB Mathlib prefix pass the bound, and all end within 0.08 s.
 - With workers, the first failure is final once every task before it is checked; the
   workers still running are then killed. A worker that dies (a stack overflow, for
   instance) fails only the task it was checking.

@@ -32,7 +32,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
-from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
+from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
 from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
@@ -56,6 +56,11 @@ comptime T_OPAQUE: UInt8 = 4
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
 # `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
 comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+
+# How long a process that tries such a declaration without the bound may take (`_ends_alone`).
+# Those of a Mathlib prefix take at most 0.08 s.
+comptime TRIAL_US = 500_000
+
 comptime MATCH_SIZE_LIMIT: Int = 4096
 
 # Queued declarations are checked once this many are waiting, while their expressions are
@@ -175,7 +180,7 @@ struct Loader(Movable):
     var pending: List[Pending]
     var tasks: List[Task]  # declarations read but not yet checked, in file order
     var next_task: Int  # the first of `tasks` not yet checked
-    var rollbacks: Int  # declarations `_read_bounded` rolled back
+    var rollbacks: Int  # declarations for which `_read_bounded` checked the queued ones first
     var failed: Bool  # a queued declaration failed; it is the verdict
     var nat_refs: List[NatReference]
     var decls: Int
@@ -630,7 +635,7 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
     fails, so a non-terminating one could stall it. It runs with a bound on reduction steps,
     which also bounds the recursion depth; past it, the declaration is rolled back, the queued
     declarations are checked (the first failure is the verdict), and it runs again without
-    the bound."""
+    the bound. If workers are checking a batch, it need not end first if `_ends_alone`."""
     var mark_env = k.env.size()
     var quot_added = k.env.quot_added
     var quot_init = k.env.quot_init
@@ -644,16 +649,45 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
         k.exprs.rollback()
         if String(err) != SOFT_LIMIT:
             raise err^
-        ld.rollbacks += 1
         k.env.truncate(mark_env)
         k.env.quot_added = quot_added
         k.env.quot_init = quot_init
         k.lc_truncate(mark_lc)
-        drain(k, ld)
+        if len(ld.flight) == 0 or not _ends_alone(k, ld, j, root):
+            ld.rollbacks += 1
+            drain(k, ld)
         read_decl(k, ld, j, root)
         return
     k.exprs.commit_temps()
     k.step_limit = NO_LIMIT
+
+
+def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, root: Int) -> Bool:
+    """Whether a forked process accepts the declaration within TRIAL_US. Then so does this one,
+    which is in the same state. If the check does not terminate, or runs out of stack, only
+    that process does."""
+    default_sigchld()
+    var pid = fork_worker()
+    if pid == 0:
+        crash_quietly()
+        try:
+            read_decl(k, ld, j, root)
+        except:
+            exit_now(1)
+        exit_now(0)
+    if pid < 0:
+        return False
+    var end = perf_counter_ns() + TRIAL_US * 1000
+    var status = Int32(0)
+    while True:
+        var ended = reap(pid, status, False)
+        if ended != 0:
+            return ended == pid and exited_normally(status)
+        if perf_counter_ns() > end:
+            kill(pid, SIGKILL)
+            _ = reap(pid, status, True)
+            return False
+        sleep_us(200)
 
 
 def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
