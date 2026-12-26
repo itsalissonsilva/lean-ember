@@ -1076,8 +1076,10 @@ RECORDS = {  # name: (good record, bad record), after name 1, level 1 and expres
     "json-hex-digit": (_name_record(rb"\u00e9"), _name_record(rb"\u00g9")),
     "json-low-surrogate-first": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\udc00\udc00")),
     "json-high-surrogate-alone": (_name_record(rb"\ud83d\ude00"), _name_record(rb"\ud83d\u0041")),
-    "json-utf8-lead": (_name_record(b"\xc3\xa9"), _name_record(b"\xff\xa9")),
+    "json-utf8-lead": (_name_record(b"\xc3\xa9"), _name_record(b"\xc0\xa9")),
     "json-utf8-continuation": (_name_record(b"\xc3\xa9"), _name_record(b"\xc3x")),
+    "json-escape-at-end": (_name_record(rb"\n"), b'{"in":2,"str":{"pre":0,"str":"\\'),
+    "json-utf8-at-end": (_name_record(b"\xc3\xa9"), b'{"in":2,"str":{"pre":0,"str":"\xc3'),
     "json-utf8-overlong": (_name_record(b"\xe0\xa0\x80"), _name_record(b"\xe0\x80\x80")),
     "integer-uint64": (_parent_record(b"0"), _parent_record(b"18446744073709551616")),
     "integer-uint64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"18446744073709551616", b'"z":0,')),
@@ -1173,6 +1175,30 @@ def structure(x, name, fields, sort, levels=(), large=True, **flags):
     return I, x.const(mk, *us)
 
 
+def uniform_occurrence(bad, prelude, part):
+    """Inside `Option.{u} α`, the type occurs only with its own level and parameter. The bad tests
+    replace the field `α` of `some`."""
+    x = Export(META_438)
+    b, u = x.name("x"), x.name("u")
+    lu = x.lparam(u)
+    type_u, option = x.sort(x.lsucc(lu)), x.const(x.name("Option"), lu)
+    B, P = x.name("B"), x.name("P")
+    for name, type_ in ((B, type_u), (P, x.pi(b, x.pi(b, type_u, type_u), type_u))):
+        x.axiom(name, type_)
+        x.rows[-1]["axiom"]["levelParams"] = [u]
+    field = {"missing": x.app(x.const(P, lu), option), "parameter": x.app(option, x.const(B, lu)),
+             "level": x.app(x.const(x.name("Option"), x.lsucc(lu)), x.bvar(0))}[part]
+
+    def patch(rec):
+        for t in rec["inductive"]["types"]:
+            t.update(hasEta=False, hasLargeElim=True, hasProjections=False, isImpredicative=False, isK=False)
+        if bad:
+            rec["inductive"]["ctors"][1]["type"] = x.pi(b, type_u, x.pi(b, field, x.app(option, x.bvar(1))))
+
+    x.import_closure(prelude, [("Option",)], patch)
+    return x
+
+
 def structure_flags(bad, good, wrong, sort=1):
     """The flags Lean 4.38 exports for an inductive type are checked. `S : Sort sort` has one field,
     `A : Sort sort`, and is declared with the flags `good` or `wrong`."""
@@ -1217,7 +1243,7 @@ def proj_flag(bad):
     return x
 
 
-def byte_array(bad, digits=b"0aff", field_is_array=True, declared=True):
+def byte_array(bad, digits=b"0aff", field_is_array=True, declared=True, text=True):
     """A byte array literal is hexadecimal and needs `structure ByteArray (data : Array UInt8)`."""
     x = Export(META_438)
     one, byte, array = x.lnum(1), x.name("UInt8"), x.name("Array")
@@ -1228,6 +1254,8 @@ def byte_array(bad, digits=b"0aff", field_is_array=True, declared=True):
     if declared or not bad:
         structure(x, "ByteArray", [x.app(x.const(array, 0), bytes_) if field_is_array or not bad else bytes_], one)
     x.rows.append(b'{"ie":%d,"byteArrayVal":"%s"}' % (len(x.exprs), digits if bad else b"0aff"))
+    if bad and not text:
+        x.rows[-1] = x.rows[-1].replace(b'"0aff"', b"[]")
     return x
 
 
@@ -1314,6 +1342,7 @@ TESTS = {
     "byte-array-odd": lambda bad, prelude: byte_array(bad, b"0af"),
     "byte-array-type": lambda bad, prelude: byte_array(bad, field_is_array=False),
     "byte-array-missing": lambda bad, prelude: byte_array(bad, declared=False),
+    "byte-array-not-text": lambda bad, prelude: byte_array(bad, text=False),
     "flag-eta": lambda bad, prelude: structure_flags(bad, {}, {"hasEta": True, "hasProjections": False}),
     "flag-projections": lambda bad, prelude: inductive_flag(bad, prelude, "hasProjections", True, META_438),
     "flag-impredicative-type": lambda bad, prelude: structure_flags(
@@ -1326,6 +1355,9 @@ TESTS = {
     "flag-mutual-impredicative": lambda bad, prelude: mutual_flags(bad, "isImpredicative"),
     "flag-mutual-k": lambda bad, prelude: mutual_flags(bad, "isK"),
     "flag-no-projections": lambda bad, prelude: proj_flag(bad),
+    "occurrence-parameter": lambda bad, prelude: uniform_occurrence(bad, prelude, "parameter"),
+    "occurrence-parameter-missing": lambda bad, prelude: uniform_occurrence(bad, prelude, "missing"),
+    "occurrence-other-level": lambda bad, prelude: uniform_occurrence(bad, prelude, "level"),
     "occurrence-levels": lambda bad, prelude: occurrence_levels(bad),
     "proj-data-of-proof": lambda bad, prelude: proj_of_proof(bad, 0),
     "proj-dependent-of-proof": lambda bad, prelude: proj_of_proof(bad, 1),
@@ -1338,12 +1370,13 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
                     "json-utf8-continuation", "json-utf8-overlong",
                     "is-rec-flag", "is-reflexive-flag", "missing-flag", "flag-eta", "flag-projections",
-                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k"}
+                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k",
+                    "flag-impredicative-large", "flag-large-elim"}
 
 # Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
-# array literals are newer.
+# array literals and Prop recursors without rules are newer.
 OFFICIAL_REJECTS = {"integer-uint64-general", "integer-negative-general", "integer-int64",
-                    "integer-int64-general", "byte-array-missing",
+                    "integer-int64-general", "byte-array-missing", "byte-array-not-text",
                     "two-indices-general", "level-operands",
                     "byte-array-digits", "byte-array-odd", "byte-array-type",
                     "flag-impredicative-large", "flag-large-elim", "flag-k"}
