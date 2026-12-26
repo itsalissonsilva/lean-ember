@@ -14,17 +14,18 @@ COPIES = 100  # each one could double the count, and NO_LIMIT is 2^62
 
 def main(checker, export):
     rows = [json.loads(line) for line in Path(export).read_text(encoding="utf-8").splitlines()]
-    last = [row["thm"] for row in rows if "thm" in row][-1]
+    names = {row["in"]: row["str"]["str"] for row in rows if "str" in row}
+    source = next(row["thm"] for row in rows if "thm" in row and names.get(row["thm"]["name"]) == "natShiftLeftZeroHuge")
     name = max(row["in"] for row in rows if "in" in row) + 1
 
     def theorem(i, value):
         return [{"in": name + i, "str": {"pre": 0, "str": f"copy{i}"}},
-                {"thm": {**last, "all": [name + i], "name": name + i, "value": value}}]
+                {"thm": {**source, "all": [name + i], "name": name + i, "value": value}}]
 
     for i in range(COPIES):
-        rows += theorem(i, last["value"])
+        rows += theorem(i, source["value"])
     with TemporaryDirectory() as tmp:
-        for value, code in ((last["value"], 0), (last["type"], 1)):
+        for value, code in ((source["value"], 0), (source["type"], 1)):
             path = Path(tmp) / f"{code}.ndjson"
             path.write_text("".join(json.dumps(row) + "\n" for row in rows + theorem(COPIES, value)), encoding="utf-8")
             for engine in ("base", "fast", "both"):
