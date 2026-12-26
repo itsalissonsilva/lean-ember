@@ -3,6 +3,7 @@ tc.mojo, which decides from scratch, so every rejection and every message comes 
 
 It follows tc.mojo rule by rule, on values (values.mojo) instead of expressions: `check` is `infer`
 with checks, `value_type` is `infer` without them, and the names of the other functions are the same.
+It has none of tc.mojo's bounded attempts (`attempting`), which only save work.
 Raising, like answering False, only means that the declaration is left.
 """
 
@@ -22,7 +23,7 @@ from mojolean.values import (
 )
 from mojolean.tc import (
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
-    hint_lt, is_nat_bin_op, is_non_rec_structure, nat_bin_op,
+    hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
 )
 
 # `--engine`: which engine checks a queued declaration.
@@ -1018,7 +1019,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if (tk == V_LAM and sk == V_LAM) or (k.vals.is_pi(t) and k.vals.is_pi(s)):
         return LTRUE if is_def_eq_binding(k, t, s) else LFALSE
     if tk == V_SORT and sk == V_SORT:
-        return LTRUE if k.levels.is_equiv(k.vals.ga(t), k.vals.ga(s)) else LFALSE
+        return LTRUE if levels_equiv_counted(k, k.vals.ga(t), k.vals.ga(s)) else LFALSE
     if (tk == V_NAT and sk == V_NAT) or (tk == V_STR and sk == V_STR):
         return LFALSE
     return LUNDEF
@@ -1052,7 +1053,9 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
     if k.lls.size(a) != k.lls.size(b):
         return False
     for i in range(k.lls.size(a)):
-        if not k.levels.is_equiv(k.lls.at(a, i), k.lls.at(b, i)):
+        var x = k.lls.at(a, i)
+        var y = k.lls.at(b, i)
+        if x != y and not levels_equiv_counted(k, x, y):
             return False
     return True
 
@@ -1280,6 +1283,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     var type = whnf(k, type0)
     if k.lean_438_rules:
         while k.vals.is_pi(type):
+            k.tick()  # `T := A → T`, unsafe, is not checked yet
             type = whnf(k, open(k, type, k.vals.local(k.vals.dep(type), domain(k, type))))
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].kind != C_INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
@@ -1296,6 +1300,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
         fields = open(k, whnf_pi(k, fields), args[j])
     fields = whnf(k, fields)
     while k.vals.is_pi(fields):
+        k.tick()
         var d = domain(k, fields)
         if not is_prop(k, d) and not is_unit_like(k, d):
             return False
