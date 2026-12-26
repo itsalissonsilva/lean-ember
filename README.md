@@ -97,7 +97,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
 - [x] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), as a separate engine that can only accept ([#76](https://github.com/itsalissonsilva/lean-ember/issues/76)). It is on by default; `--engine base` turns it off. See [the results](docs/RESULTS.md#lean-4380-rc1-fast-engine) and [the design](docs/NBE.md).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): with the base engine, `std` takes 11.3 s with 4 jobs, 38.8 s with one. See [PARALLEL.md](docs/PARALLEL.md).
-- [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16%.
+- [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%.
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
 

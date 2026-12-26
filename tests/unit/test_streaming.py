@@ -122,6 +122,8 @@ def main(checker, options):
         ("binder with swapped operands", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
          b'"body":0,"name":0,"type":1},"ie"'), 1, "loose bound variable"),
         ("binder missing body", binders.replace(b'"body":1', b'"body":9'), 1, "reference to undefined expression #9"),
+        ("binder missing both", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
+         b'"body":9,"name":0,"type":8},"ie"'), 1, "reference to undefined expression #8"),
         ("binder duplicate", binders.replace(b'"ie":3,"lam"', b'"ie":2,"lam"'), 1, "duplicate expression index #2"),
         ("binder overflow", binders.replace(b'"type":0},"ie"', b'"type":18446744073709551616},"ie"'),
          1, "export integer exceeds the unsigned 64-bit range"),
