@@ -90,6 +90,10 @@ def main(checker, options):
     before = b"\n".join((*GOOD[:-1], b'{"ie":3,"lam":{"type":0,"body":1}}')) + b"\n"
     app = b'{"app":{"arg":2,"fn":3},"ie":4}'
     after = b"\n" + GOOD[-1].replace(b'"value":2', b'"value":4')
+    # The layouts leanexport writes for binders, which the reader matches whole.
+    pi = b'{"forallE":{"binderInfo":"default","body":1,"name":0,"type":0},"ie":2}'
+    lam = b'{"ie":3,"lam":{"binderInfo":"instImplicit","body":1,"name":0,"type":0}}'
+    binders = b"\n".join((*GOOD[:3], pi, lam, app)) + after
     cases = (
         ("empty", b"", 0, "accepted 0 declarations"),
         ("blank and CRLF", b"\n" + b"\r\n".join(GOOD), 0, "accepted 1 declarations"),
@@ -111,6 +115,22 @@ def main(checker, options):
          "reference to undefined expression #-1"),
         ("application overflow", before + app.replace(b'"fn":3', b'"fn":18446744073709551616'),
          1, "export integer exceeds the unsigned 64-bit range"),
+        ("binders", binders, 0, "accepted 1 declarations"),
+        ("binders split", metadata(BUFFER_SIZE - binders.index(pi) - 40) + binders, 0, "accepted 1 declarations"),
+        ("binder with unused fields of other kinds", binders.replace(b'"name":0,"type"', b'"name":-1,"type"')
+         .replace(b'"default"', b'"defaults"').replace(b'"instImplicit"', b"null"), 0, "accepted 1 declarations"),
+        ("binder with swapped operands", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
+         b'"body":0,"name":0,"type":1},"ie"'), 1, "loose bound variable"),
+        ("binder missing body", binders.replace(b'"body":1', b'"body":9'), 1, "reference to undefined expression #9"),
+        ("binder duplicate", binders.replace(b'"ie":3,"lam"', b'"ie":2,"lam"'), 1, "duplicate expression index #2"),
+        ("binder overflow", binders.replace(b'"type":0},"ie"', b'"type":18446744073709551616},"ie"'),
+         1, "export integer exceeds the unsigned 64-bit range"),
+        ("largest unsigned index", binders.replace(b'"type":0},"ie"', b'"type":18446744073709551615},"ie"'),
+         1, "export integer exceeds the signed 64-bit range"),
+        ("largest signed index", binders.replace(b'"type":0},"ie"', b'"type":9223372036854775807},"ie"'),
+         1, "reference to undefined expression #9223372036854775807"),
+        ("leading zeros", binders.replace(b'"type":0},"ie"', b'"type":' + b"0" * 30 + b'},"ie"'),
+         0, "accepted 1 declarations"),
         ("rejection line", split_utf8 + b"\n".join(BAD[:-1]) + b"\n\n" + BAD[-1],
          1, "rejected: cafÃ© (line 7): REJECT: declaration type mismatch"),
         ("truncated levels", metadata(BUFFER_SIZE) + b'{"ie":0,"const":{"name":0,"us":[',
