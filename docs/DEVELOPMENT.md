@@ -64,8 +64,8 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 
 | Value | Meaning |
 | --- | --- |
-| `base` (default) | `tc.mojo` |
-| `fast` | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
+| `base` | `tc.mojo` |
+| `fast` (default) | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
 | `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
 
 `tests/unit/test_engine.py` requires the same output from all three, and `both` must catch

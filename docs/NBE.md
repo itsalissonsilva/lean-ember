@@ -4,7 +4,7 @@
 
 Status: restarted as a separate engine that can only accept
 ([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)), in `fast.mojo`
-and `values.mojo`, selected with `--engine` (see [Development](DEVELOPMENT.md#fast-engine)).
+and `values.mojo`, on by default (`--engine`; see [Development](DEVELOPMENT.md#fast-engine)).
 It checks declarations on values.
 
 Values and memos are kept from one declaration to the next, in *sessions*. What they say stays

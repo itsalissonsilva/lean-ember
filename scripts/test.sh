@@ -138,7 +138,7 @@ print(d["tarball_url"])')
   mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
     -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
     -I src src/main.mojo -o build/mojolean-checked
-  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats --engine base)
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"

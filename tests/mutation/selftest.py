@@ -12,7 +12,7 @@ Mutants:
     run fails if the source has a rejection in any other form, so none is missed silently;
   * the hand-written mutants in tests/mutation/mutants.py, which weaken rules that are
     not a single rejection (definitional equality, reduction, universe levels). Those of the
-    fast engine run with `--engine fast`.
+    fast engine run with `--engine fast`, the others with `--engine base`.
 
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
 tests listed in tests/mutation/quick-good.txt and the good tests in tests/extra. The tests in
@@ -266,7 +266,7 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
         res["status"] = "control"
     else:
         stop = not args.all_killers
-        options = ("--engine", "fast") if mutant["file"] in FAST_FILES else ()
+        options = ("--engine", "fast" if mutant["file"] in FAST_FILES else "base")
         for kind, tests in (("bad", bad), ("good", good)):
             if kind == "good" and res["killers"] and stop:
                 break
