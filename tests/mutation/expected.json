@@ -263,17 +263,9 @@
   "status": "survived",
   "why": "tc.mojo infer: removes reject(\"unexpected expression\")"
  },
- "drop-reject:tc:infer_constant:invalid-reference-to-undefined-universe-level-parameter": {
-  "status": "survived",
-  "why": "tc.mojo infer_constant: removes reject(\"invalid reference to undefined universe level parameter\")"
- },
  "drop-reject:tc:infer_constant:unknown-constant": {
   "status": "crashes",
   "why": "tc.mojo infer_constant: removes reject(\"unknown constant '\" + k.name_str(name) + \"'\")"
- },
- "drop-reject:tc:infer_let:let-value-type-mismatch": {
-  "status": "masked",
-  "why": "tc.mojo infer_let: removes reject(\"let value type mismatch\")"
  },
  "drop-reject:tc:infer_proj:invalid-projection": {
   "status": "survived",
@@ -295,10 +287,6 @@
   "status": "survived",
   "why": "the structure's type is that constant, so inferring it has already rejected an undeclared one"
  },
- "drop-reject:tc:infer_proj:invalid-projection-structure-type-mismatch": {
-  "status": "masked",
-  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: structure type mismatch\")"
- },
  "drop-reject:tc:infer_proj:invalid-projection-unknown-constructor": {
   "status": "survived",
   "why": "tc.mojo infer_proj: removes reject(\"invalid projection: unknown constructor\")"
@@ -311,12 +299,12 @@
   "status": "survived",
   "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
  },
- "lambda-domain-unchecked": {
-  "status": "masked",
-  "why": "lambda binder domains are not checked to be types"
- },
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"
+ },
+ "fast-loose-variables": {
+  "status": "masked",
+  "why": "a loose variable has the value of whatever is past its environment"
  }
 }

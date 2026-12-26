@@ -19,9 +19,6 @@ from mojolean.store import (
     E_NAT,
     E_STR,
     E_PROJ,
-    L_SUCC,
-    L_MAX,
-    L_IMAX,
 )
 from mojolean.env import (
     C_DEFN,
@@ -37,6 +34,7 @@ from mojolean.env import (
 )
 from mojolean.kernel import (
     Kernel,
+    SOFT_LIMIT,
     D_SAME,
     D_QUICK,
     D_BOOL_TRUE,
@@ -971,8 +969,11 @@ def reduce_bin_nat(mut k: Kernel, op: UInt32, a: UInt32, b: UInt32) raises -> UI
     var lb = nat_lit_ext(k, whnf(k, b))
     if lb == NONE:
         return NONE
-    var x = k.nat_val(la)
-    var y = k.nat_val(lb)
+    return nat_bin_op(k, op, k.nat_val(la), k.nat_val(lb))
+
+
+def nat_bin_op(mut k: Kernel, op: UInt32, x: BigNat, y: BigNat) raises -> UInt32:
+    """The Nat literal or Bool constant `op x y` reduces to."""
     # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
@@ -1177,24 +1178,14 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return k.exprs.k(t) != E_APP and k.exprs.k(s) != E_APP
 
 
-def _levels_equiv_in_attempt(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+def levels_equiv_counted(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
     """`LevelStore.is_equiv`, counting 16 visited levels as a step. It walks both levels as trees:
     once to normalize them, and in `leq` for two cases per parameter on the right of an `imax`,
-    which it visits twice."""
-    var todo: List[UInt32] = [x, y]
-    var visits = 0
-    while len(todo) > 0 and visits <= 16 * ATTEMPT_STEPS:
-        var l = todo.pop()
-        visits += 1
-        var kind = k.levels.kind[Int(l)]
-        if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
-            todo.append(k.levels.ga(l))
-        if kind == L_MAX or kind == L_IMAX:
-            todo.append(k.levels.gb(l))
-        if kind == L_IMAX:
-            todo.append(k.levels.gb(l))
-    if len(todo) > 0:
+    which it visits twice. Raises if the levels are too large to walk."""
+    var visits = k.levels.visits[Int(x)] + k.levels.visits[Int(y)]
+    if visits > 16 * ATTEMPT_STEPS + 1:
         k.charge(ATTEMPT_STEPS + 1)
+        raise Error(SOFT_LIMIT)
     k.charge(visits // 16)
     if k.levels.normalize(x) == k.levels.normalize(y):
         return True
@@ -1207,7 +1198,7 @@ def _levels_equiv_in_attempt(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool
 
 def levels_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
     if k.attempting and x != y:
-        return _levels_equiv_in_attempt(k, x, y)
+        return levels_equiv_counted(k, x, y)
     return k.levels.is_equiv(x, y)
 
 

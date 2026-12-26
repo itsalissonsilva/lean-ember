@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [release, checked, workers]
+        part: [release, checked, base, both, workers]
     steps:
       - uses: actions/checkout@v7
 

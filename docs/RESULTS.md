@@ -1,5 +1,26 @@
 # Results
 
+## Lean 4.38.0-rc1 fast engine
+
+The [fast engine](NBE.md) checks full Mathlib in under half the time of the base engine
+(`--engine base`), with the same peak memory. Smaller exports gain less time and take up to
+0.32 GiB more. Both engines accept every declaration of the four exports.
+
+| Export | Declarations | Base | Fast | Base peak RSS | Fast peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mathlib | 820,355 | 1,154 s | 565 s | 5.09 GiB | 5.04 GiB |
+| CSLib | 476,170 | 214 s | 141 s | 2.27 GiB | 2.36 GiB |
+| Std | 120,898 | 33.6 s | 29.2 s | 0.73 GiB | 1.04 GiB |
+| Init | 68,493 | 18.2 s | 15.6 s | 0.41 GiB | 0.73 GiB |
+
+Each engine ran once per export with revision `4b6ca10`, Mojo 1.3.0 and one job, one after the
+other on the same GitHub runner (16 GB, AMD EPYC 9V74). The exports come from the Arena's scripts. The runners have no instruction counter; on the
+Lean 4.36.0 exports, on a laptop, instructions fall from 83.1 to 47.4 billion on `init` and from
+141.3 to 86.9 billion on `std` with revision `7548354`.
+
+On the Arena's 492 small tests of 26 December 2026 both engines give 491 correct verdicts and
+decline `bad/bugs/nat-pow-huge`. Their total time is about 4% higher with the fast engine.
+
 ## Lean 4.38.0-rc1 full Mathlib on `d22832c`
 
 Lean Ember accepted all **820,355 declarations** in the Arena Mathlib export.

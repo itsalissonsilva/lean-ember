@@ -2,7 +2,28 @@
 
 [Lean Ember](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md)
 
-Status: paused. Phases 1a to 1c are implemented on the
+Status: restarted as a separate engine that can only accept
+([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)), in `fast.mojo`
+and `values.mojo`, on by default (`--engine`; see [Development](DEVELOPMENT.md#fast-engine)).
+It checks declarations on values.
+
+Values and memos are kept from one declaration to the next, in *sessions*. What they say stays
+true, since later declarations see more constants, never fewer. The exception is which terms are
+well typed: that also depends on the declaration's universe parameters and on whether it is
+safe, so only closed terms without universe parameters, checked in a safe declaration, are
+remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
+values (2 million, 0.7 GB on `init`). Each `--jobs` worker has its own.
+
+A memo about a term in an environment leaves out the first variables of the environment that the
+term does not read (`memo_key`). Before, over half of the applications evaluated on `std` gave a
+value that was already there.
+
+A closure forgets the variables that its term does not read (`trim`), except those after the first
+31 if it reads one of them. The variables that a comparison creates are numbered after those in its
+two sides, so unread ones raised those numbers and the same comparison was repeated with new ones,
+exponentially often in the Arena test `fueled-chain`.
+
+The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
 [Progress](#progress).
 
@@ -244,8 +265,7 @@ declarations. They need no new representation and can land before or alongside p
 The "Algorithmic foundation" and "Binding" rows of the decisions table in
 [ARCHITECTURE.md](ARCHITECTURE.md) change once phase 3 lands: conversion and inference work
 on values with environments, and locally nameless syntax remains only for the export, the
-declaration checks and readback. ARCHITECTURE.md already names Gruszka, another NbE checker,
-as a source of planned techniques.
+declaration checks and readback.
 
 ## Risks
 

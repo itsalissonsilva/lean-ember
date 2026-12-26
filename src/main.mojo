@@ -1,6 +1,6 @@
 """Command-line entry point of mojolean.
 
-    mojolean [--jobs N] [--stats] [--] FILE.ndjson
+    mojolean [--engine E] [--jobs N] [--stats] [--] FILE.ndjson
 
 Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
@@ -10,6 +10,7 @@ from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.stats import STATS
+from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINE_BOTH
 from mojolean.loader import Loader, process_line, finish, drain
 from mojolean.json import Json
 from mojolean.procs import WORKERS_SUPPORTED
@@ -81,6 +82,8 @@ def main():
     var show_stats = False
     var jobs = 1
     var expect_jobs = False
+    var engine = ENGINE_FAST
+    var expect_engine = False
     for i in range(1, len(args)):
         var arg = String(args[i])
         if expect_jobs:
@@ -95,9 +98,22 @@ def main():
                 if jobs > 1:
                     usage_error("--jobs above 1 needs Linux")
             continue
+        if expect_engine:
+            expect_engine = False
+            if arg == "base":
+                engine = ENGINE_BASE
+            elif arg == "fast":
+                engine = ENGINE_FAST
+            elif arg == "both":
+                engine = ENGINE_BOTH
+            else:
+                usage_error(String("--engine expects base, fast or both, got ", arg))
+            continue
         if options and (arg == "--help" or arg == "-h"):
-            print("usage: mojolean [--jobs N] [--stats] [--] FILE.ndjson")
+            print("usage: mojolean [--engine E] [--jobs N] [--stats] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
+            print("  --engine E   fast (default; base checks what it does not accept), base,")
+            print("               or both (fails if only fast accepts).")
             print("  --jobs N     Check declarations in N worker processes (default 1: none; Linux).")
             print("  --stats      Print work counters when built with -D STATS.")
             print("  --           Treat subsequent arguments as paths.")
@@ -108,6 +124,9 @@ def main():
             continue
         if options and arg == "--jobs":
             expect_jobs = True
+            continue
+        if options and arg == "--engine":
+            expect_engine = True
             continue
         if options and arg == "--stats":
             show_stats = True
@@ -120,12 +139,15 @@ def main():
         have_path = True
     if expect_jobs:
         usage_error("--jobs expects a number")
+    if expect_engine:
+        usage_error("--engine expects base, fast or both")
     if not have_path or path == "":
         usage_error("expected an input NDJSON file")
 
     var k = Kernel()
     var ld = Loader()
     ld.jobs = jobs
+    ld.engine = engine
     var t0 = perf_counter_ns()
     try:
         run(k, ld, path)
@@ -166,7 +188,7 @@ def main():
                 "stats: infer", k.n_infer, "whnf", k.n_whnf, "whnf_core", k.n_whnf_core,
                 "defeq", k.n_defeq, "interns", k.exprs.n_intern, "nodes", k.exprs.size(),
                 "levels", len(k.levels.kind), "names", len(k.names.kind), "closed_hits", k.n_closed_hits,
-                "rollbacks", ld.rollbacks,
+                "rollbacks", ld.rollbacks, "fast", k.n_fast, "fast_left", k.n_fast_left,
             )
             var settled = String("stats: defeq settled by")
             comptime for b in range(D_COUNT):
