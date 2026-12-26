@@ -317,6 +317,7 @@ def main(argv=None) -> int:
     ap.add_argument("--list", action="store_true", help="list the mutants and exit")
     ap.add_argument("--keep", action="store_true", help="keep the mutant builds")
     ap.add_argument("--workdir", default=str(ROOT / "build" / "mutants"))
+    ap.add_argument("--shard", default="0/1", help="I/N: every Nth mutant from the Ith")
     ap.add_argument("--expected", default=str(HERE / "expected.json"))
     ap.add_argument("--json", default=str(ROOT / "build" / "mutation-report.json"))
     args = ap.parse_args(argv)
@@ -333,6 +334,8 @@ def main(argv=None) -> int:
         print(f"{len(muts)} mutants")
         return 0
     selected = [m for m in muts if args.filter in m["id"]]
+    shard, shards = map(int, args.shard.split("/"))
+    selected = selected[shard::shards]
     if not selected:
         print(f"selftest: FAIL: no mutant matches {args.filter!r}")
         return 1
@@ -410,7 +413,7 @@ def main(argv=None) -> int:
             print(f"  {r['status']:<11} {r['id']}\n              {r['why']}")
             for name, msg in list(r["changed"].items())[:3]:
                 print(f"              {name}: {msg[:140]}")
-    scoped = {k: v for k, v in expected.items() if args.filter in k}
+    scoped = {k: v for k, v in expected.items() if k in {m["id"] for m in selected}}
     problems = compare(results, scoped)
     if stale:
         problems += [f"{s}: listed in expected.json but no such mutant exists" for s in stale]

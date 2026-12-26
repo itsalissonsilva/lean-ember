@@ -1,0 +1,51 @@
+# The full mutation selftest, split across runners.
+# This branch only runs the check; it is not meant to be merged.
+name: Full mutation selftest
+
+on:
+  push:
+    branches: [main-mutation-run]
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    name: mutants ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Pinned Arena suite hash
+        id: pin
+        run: echo "sha=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["suite_sha256"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: build/arena-pinned/lean-arena-tests.tar.gz
+          key: arena-tests-${{ steps.pin.outputs.sha }}
+      - run: bash scripts/setup.sh
+      - name: Extract and verify the pinned suite
+        run: |
+          P=build/arena-pinned; mkdir -p $P/suite
+          url=$(python3 -c 'import json; print(json.load(open("tests/arena-baseline.json"))["tarball_url"])')
+          [ -f $P/lean-arena-tests.tar.gz ] || curl -fsSL -o $P/lean-arena-tests.tar.gz "$url"
+          tar -xzf $P/lean-arena-tests.tar.gz -C $P/suite --no-same-owner
+          python3 tests/check_ratchet.py --verify-suite $P/suite
+      - name: Run the mutants
+        shell: bash
+        run: |
+          source scripts/env.sh
+          ulimit -s unlimited
+          mkdir -p build
+          python3 -u tests/mutation/selftest.py --tests build/arena-pinned/suite --jobs 2 --shard ${{ matrix.shard }}/10 --json build/mutants.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: build/mutants.json
+          if-no-files-found: warn
