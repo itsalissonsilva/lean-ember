@@ -6,7 +6,7 @@
 Each bad test targets a kernel rule that no Arena bad test exercised (see
 tests/mutation/expected.json), and has a good twin that differs only in the point under test
 (prop-structure-eta needs a different major premise in its twin; see there), so a rejection of
-the bad test can only come from that rule. Tests that need Nat, Eq or And
+the bad test can only come from that rule. Bad tests with the same twin share its file. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
 The tests of the Bool, Char.ofNat and String.ofList primitives follow Lean4Lean, which checks

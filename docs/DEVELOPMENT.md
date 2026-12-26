@@ -26,12 +26,9 @@ with a nonzero status when the checker accepts a bad test.
 
 [The extra tests](../tests/extra/) cover rules that the Arena’s bad tests leave
 unexercised. Each bad input has a good twin that differs at the point under test,
-with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
-and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
-accepted by the official C++ kernel. The official `leanchecker --from-export` also accepts
-two of the bad `missing-level-*` tests, since it skips unsafe declarations. It agrees with the
-other extra tests. The generator records the exceptions in
-`OFFICIAL_ACCEPTS`.
+with exceptions documented in the generator; bad inputs with the same twin share its file.
+The generator also records where the official `leanchecker --from-export` gives another
+verdict, and why, in `OFFICIAL_ACCEPTS` and `OFFICIAL_REJECTS`.
 
 ```sh
 python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson
