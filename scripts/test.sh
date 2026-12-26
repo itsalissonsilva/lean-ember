@@ -153,7 +153,8 @@ print(d["tarball_url"])')
 
   # The fast engine must not change a verdict or a diagnostic. In this build its sessions are
   # short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
-  echo "== both engines: Arena suite and extra tests"
+  echo "== both engines: step count, Arena suite and extra tests"
+  python3 tests/unit/test_engine_steps.py build/mojolean-checked "$PIN/suite/good/bugs/nat-shift-huge.ndjson"
   rm -f build/arena-results-both.json build/arena-extra-both.json
   python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=both \
     --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-both.json || true

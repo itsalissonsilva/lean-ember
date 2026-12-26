@@ -67,6 +67,7 @@ def fast_accepts(
     except err:
         comptime if FAST_WHY:
             print("left", k.name_str(k.env.consts[k.env.limit].name), err)
+    k.steps = min(k.steps, k.step_limit)  # an operation too large to start is charged all at once
     k.step_limit = limit
     return accepted
 
