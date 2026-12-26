@@ -1213,6 +1213,27 @@ def read_variable(bad, unread, inner):
     return x
 
 
+def far_variable(bad, inner):
+    """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
+    `Q a`. Checking them does not look into the function."""
+    x = Export()
+    n, z = x.name, x.name("z")
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    A = x.const(n("A"))
+    x.axiom(n("a"), A)
+    x.axiom(n("b"), A)
+    x.axiom(n("P"), x.pi(z, A, x.sort(0)))
+    fun, body = A, x.bvar(inner)
+    for _ in range(inner):
+        fun, body = x.pi(z, A, fun), x.lam(z, A, body)
+    x.axiom(n("H"), x.pi(z, fun, A))
+    x.defn(n("Q"), x.pi(z, A, x.sort(0)), x.lam(z, A, x.app(x.const(n("P")), x.app(x.const(n("H")), body))))
+    Q, a, b = (x.const(n(c)) for c in "Qab")
+    x.axiom(n("qa"), x.app(Q, a))
+    x.thm(n("bad" if bad else "good"), x.app(Q, b if bad else a), x.const(n("qa")))
+    return x
+
+
 def closure_variables(bad, left, right):
     """`∀ …, P (H fun z => l) → P (H fun z => r)` by the identity, with `H : (A → A) → A`. `l` is
     bound variable `left`; `r` is `right` in the bad test. 0 is `z`, which comparing the lambdas
@@ -1358,6 +1379,7 @@ TESTS = {
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
     "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),
+    "far-variable": lambda bad, prelude: far_variable(bad, 33),
     "closure-variable": lambda bad, prelude: closure_variables(bad, 6, 5),
     "closure-new-variable": lambda bad, prelude: closure_variables(bad, 0, 1),
     "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
