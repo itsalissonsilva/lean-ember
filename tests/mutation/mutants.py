@@ -328,7 +328,7 @@ MUTANTS = [
          old="        if (mask >> UInt32(i)) & 1 == 0 and v != UNREAD:",
          new="        if (i >= 3 or (mask >> UInt32(i)) & 1 == 0) and v != UNREAD:"),
     dict(id="fast-binding-level", file="fast.mojo",
-         why="the variable that comparing two lambdas creates may be one that a side reads",
+         why="the variable that comparing two binders creates may be one that a side reads",
          old="    var x = k.vals.local(max(k.vals.dep(t), k.vals.dep(s)), d)\n    var tb",
          new="    var x = k.vals.local(k.vals.dep(s), d)\n    var tb"),
     dict(id="fast-no-projections", file="fast.mojo",
