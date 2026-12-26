@@ -38,8 +38,9 @@ comptime FAST_BUG = is_defined["FAST_BUG"]()
 # With `-D FAST_WHY`, print why each declaration is left.
 comptime FAST_WHY = is_defined["FAST_WHY"]()
 
-# The work of one declaration, and its recursion, which must fit in the default 8 MiB stack.
-comptime MAX_STEPS = 1 << 21
+# The work of one declaration, and its recursion, which must fit in the default 8 MiB stack. A lower
+# limit leaves large proofs to tc.mojo, where they cost more; a higher one wastes more on the rest.
+comptime MAX_STEPS = 1 << 23
 comptime MAX_DEPTH = 1000
 
 # The value of a variable that is not read: the first one of a session, a sort.
