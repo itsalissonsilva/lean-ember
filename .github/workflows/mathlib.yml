@@ -1,0 +1,100 @@
+# Full Lean 4.38.0-rc1 Mathlib with the base engine of main and with the fast engine.
+# This branch only runs the measurement; it is not meant to be merged.
+name: Full Mathlib
+
+on:
+  push:
+    branches: [fast-mathlib-run]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
+  EXPORT_SHA256: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
+
+jobs:
+  mathlib:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            rev: 24c9bd6739eec69cf6bcf6e115fadf574be9891c
+            build: ""
+            args: ""
+          - name: fast
+            rev: af364ee93
+            build: "-D FAST_WHY"
+            args: "--engine fast"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare the sources and scratch space
+        run: |
+          available_kib() { df -Pk "$1" | awk 'NR == 2 {print $4}'; }
+          scratch="$RUNNER_TEMP/mathlib"
+          if (( $(available_kib /mnt) > $(available_kib "$RUNNER_TEMP") )); then
+            scratch="/mnt/mathlib-$GITHUB_RUN_ID"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$scratch"
+          fi
+          mkdir -p "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results"
+          if (( $(available_kib "$scratch") < 32 * 1024 * 1024 )); then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          git -C "$scratch/arena" init -q
+          git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
+          git -C "$scratch/arena" checkout --detach FETCH_HEAD
+          git archive "${{ matrix.rev }}" | tar -xf - -C "$scratch/checker"
+          printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
+            "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+          df -h "$scratch"
+      - uses: cachix/install-nix-action@v31
+      - name: Build the checker
+        run: |
+          cd "$CHECKER_PATH"
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
+          mkdir -p build
+          .venv/bin/mojo build -I src ${{ matrix.build }} src/main.mojo -o build/mojolean
+          {
+            echo "${{ matrix.name }}: ${{ matrix.rev }} ${{ matrix.build }} ${{ matrix.args }}"
+            .venv/bin/mojo --version
+            lscpu | grep '^Model name:'
+            head -1 /proc/meminfo
+          } | tee "$OUTPUT/summary.txt"
+      - name: Generate the Mathlib export
+        run: |
+          cd "$ARENA_PATH"
+          export XDG_CACHE_HOME="$ARENA_PATH/.cache"
+          nix develop --no-write-lock-file -c python3 -u lka.py -v build-test mathlib
+          echo "$EXPORT_SHA256  _build/tests/mathlib.ndjson" | sha256sum -c -
+      - name: Check Mathlib within the Arena's time limit
+        run: |
+          ulimit -s unlimited
+          status=0
+          /usr/bin/time -o "$OUTPUT/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M\nuser_seconds=%U\nsys_seconds=%S' \
+            timeout -k 5s 4120s "$CHECKER_PATH/build/mojolean" ${{ matrix.args }} \
+            "$ARENA_PATH/_build/tests/mathlib.ndjson" > "$OUTPUT/checker.log" 2>&1 || status=$?
+          {
+            echo "exit $status"
+            cat "$OUTPUT/time.txt"
+            echo "declarations left to the base engine: $(grep -c '^left ' "$OUTPUT/checker.log" || true)"
+            tail -n 40 "$OUTPUT/checker.log"
+          } | tee -a "$OUTPUT/summary.txt"
+          { echo '```'; cat "$OUTPUT/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mathlib-${{ matrix.name }}
+          path: ${{ runner.temp }}/results/
