@@ -28,10 +28,13 @@ jobs:
         include:
           - name: mathlib
             tests: mathlib
-            rev: 03ee8aadf26453076ccc7870148bfea5962f6f8b
-          - name: others
-            tests: init std cslib
-            rev: 03ee8aadf26453076ccc7870148bfea5962f6f8b
+            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
+          - name: cslib
+            tests: cslib
+            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
+          - name: small
+            tests: init std
+            rev: 4b6ca107878bafaeea6a72b647d691fb906b0357
     steps:
       - uses: actions/checkout@v7
         with:
