@@ -5,7 +5,8 @@
 `--jobs N` checks declarations in N worker processes while the export is read. The verdict
 and diagnostic are the same as with one job. It needs Linux; elsewhere `--jobs` above 1 is a
 usage error. The default is 1 job (no workers), because the Arena ranks by instruction
-count, not wall time (see [The Arena](#the-arena)).
+count, not wall time (see [The Arena](#the-arena)). The measurements on this page are of the base
+engine (`--engine base`).
 
 ## Reading and checking
 

@@ -3,6 +3,7 @@ tc.mojo, which decides from scratch, so every rejection and every message comes 
 
 It follows tc.mojo rule by rule, on values (values.mojo) instead of expressions: `check` is `infer`
 with checks, `value_type` is `infer` without them, and the names of the other functions are the same.
+It has none of tc.mojo's bounded attempts (`attempting`), which only save work.
 Raising, like answering False, only means that the declaration is left.
 """
 
@@ -11,7 +12,8 @@ from std.sys import is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
 from mojolean.store import (
-    NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_NAT, E_STR, E_PROJ
+    NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_NAT, E_STR, E_PROJ,
+    L_PARAM, L_SUCC, L_MAX
 )
 from mojolean.env import (
     C_DEFN, C_INDUCT, C_CTOR, C_REC, C_QUOT, H_REGULAR, SAFE, UNSAFE, PARTIAL
@@ -21,8 +23,9 @@ from mojolean.values import (
     V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_CELL, ENV_NONE, pair
 )
 from mojolean.tc import (
+    ATTEMPT_STEPS,
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
-    hint_lt, is_nat_bin_op, is_non_rec_structure, nat_bin_op,
+    hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
 )
 
 # `--engine`: which engine checks a queued declaration.
@@ -83,8 +86,11 @@ def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool)
 
 @always_inline
 def enter(mut k: Kernel) raises:
-    """Count a step and a level of recursion. The caller subtracts the level when it returns."""
-    k.tick()
+    """Count a step, the values made since the last one, and a level of recursion. The caller
+    subtracts the level when it returns."""
+    var size = k.vals.size()
+    k.charge(1 + size - k.vals.counted)
+    k.vals.counted = size
     k.vals.depth += 1
     if k.vals.depth > MAX_DEPTH:
         raise Error("too deep")
@@ -192,8 +198,9 @@ def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     return pair(e, k.vals.drop(env, Int(count_trailing_zeros(reads_mask(k, e)))))
 
 
-def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
-    """Level `l` with the universe arguments of `env`."""
+def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
+    """Level `l` with the universe arguments of `env`, as `LevelStore.instantiate`, but visiting a
+    level shared by several others once."""
     var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.levels.has_param(l):
         return l
@@ -201,13 +208,28 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) -> UInt32:
     var hit = k.vals.level.get(key)
     if hit != EMPTY32:
         return hit
-    var vals = k.lls.get(k.vals.envs.at(root).b)
-    var r = k.levels.instantiate(l, k.env.consts[Int(k.vals.envs.at(root).a)].lparams, vals)
+    enter(k)
+    var kind = k.levels.k(l)
+    var a = k.levels.ga(l)
+    var r = l
+    if kind == L_PARAM:
+        ref lparams = k.env.consts[Int(k.vals.envs.at(root).a)].lparams
+        for i in range(len(lparams)):
+            if lparams[i] == a:
+                r = k.lls.at(k.vals.envs.at(root).b, i)
+                break
+    elif kind == L_SUCC:
+        r = k.levels.succ(level_in(k, a, root))
+    else:
+        var x = level_in(k, a, root)
+        var y = level_in(k, k.levels.gb(l), root)
+        r = k.levels.max_simp(x, y) if kind == L_MAX else k.levels.imax_simp(x, y)
+    k.vals.depth -= 1
     k.vals.level.put(key, r)
     return r
 
 
-def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) -> UInt32:
+def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
     """`level_in` for a list of levels."""
     var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.lls.has_param(ll):
@@ -298,12 +320,13 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
     return f
 
 
-def push_args(mut k: Kernel, v: UInt32) -> UInt32:
+def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
     """Put the arguments of `v` on the stack, and return its head."""
     var f = v
     while k.vals.k(f) == V_APP:
         k.vals.stack.append(k.vals.gb(f))
         f = k.vals.ga(f)
+    k.charge(len(k.vals.stack) // 16)
     return f
 
 
@@ -344,12 +367,13 @@ def head_const(k: Kernel, v: UInt32) -> Int:
     return Int(k.vals.ga(f)) if k.vals.k(f) == V_CONST else -1
 
 
-def args_of(k: Kernel, v: UInt32) -> List[UInt32]:
+def args_of(mut k: Kernel, v: UInt32) raises -> List[UInt32]:
     var n = 0
     var f = v
     while k.vals.k(f) == V_APP:
         n += 1
         f = k.vals.ga(f)
+    k.charge(n // 16)
     var args = List[UInt32](length=n, fill=0)
     f = v
     while n > 0:
@@ -675,9 +699,11 @@ def is_name(k: Kernel, v: UInt32, name: UInt32) -> Bool:
     return k.vals.k(v) == V_CONST and k.env.consts[Int(k.vals.ga(v))].name == name
 
 
-def nat_pred(mut k: Kernel, v: UInt32) -> UInt32:
+def nat_pred(mut k: Kernel, v: UInt32) raises -> UInt32:
     """The predecessor of a Nat literal, which must not be zero."""
-    return k.vals.nat(k.intern_nat(nat_sub(k.nat_at(k.vals.ga(v)), BigNat.from_u64(1))))
+    var n = k.nat_at(k.vals.ga(v))
+    k.charge(n.bit_length() // 64)
+    return k.vals.nat(k.intern_nat(nat_sub(n, BigNat.from_u64(1))))
 
 
 def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
@@ -688,7 +714,7 @@ def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
     var s = k.str_at(k.vals.ga(v))
-    k.charge(s.byte_length())
+    k.charge(8 * s.byte_length())  # each character makes several values
     var levels: List[UInt32] = [k.levels.zero()]
     var ll = k.lls.intern(levels, k.levels)
     var char = constant(k, k.n_Char, 0)
@@ -782,8 +808,8 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
     for j in range(len(r.rule_ctor)):
         if r.rule_ctor[j] != k.env.consts[c].name:
             continue
-        var fields = args_of(k, major)
         var nfields = r.rule_nfields[j]
+        var fields = args_of(k, major)
         if nfields > len(fields):
             return NONE
         var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), k.vals.gb(head(k, v))))
@@ -894,8 +920,8 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     for j in range(len(rec.rule_ctor)):
         if rec.rule_ctor[j] != k.env.consts[c].name:
             continue
-        var fields = args_of(k, major)
         var nfields = rec.rule_nfields[j]
+        var fields = args_of(k, major)
         if len(fields) < nfields:
             return NONE
         var minor = args[k.env.consts[i].cases_minors[j]]
@@ -941,7 +967,9 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
         var n = nat_index(k, whnf(k, k.vals.gb(v)))
         if n == NONE:
             return NONE
-        return k.vals.nat(k.intern_nat(nat_add(k.nat_at(n), BigNat.from_u64(1))))
+        var pred = k.nat_at(n)
+        k.charge(pred.bit_length() // 64)
+        return k.vals.nat(k.intern_nat(nat_add(pred, BigNat.from_u64(1))))
     var op = native_nat_op(k, v)
     if op == NONE:
         return NONE
@@ -1018,7 +1046,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if (tk == V_LAM and sk == V_LAM) or (k.vals.is_pi(t) and k.vals.is_pi(s)):
         return LTRUE if is_def_eq_binding(k, t, s) else LFALSE
     if tk == V_SORT and sk == V_SORT:
-        return LTRUE if k.levels.is_equiv(k.vals.ga(t), k.vals.ga(s)) else LFALSE
+        return LTRUE if level_equiv(k, k.vals.ga(t), k.vals.ga(s)) else LFALSE
     if (tk == V_NAT and sk == V_NAT) or (tk == V_STR and sk == V_STR):
         return LFALSE
     return LUNDEF
@@ -1037,12 +1065,24 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     """Whether two applications have the same number of arguments, and equal ones."""
     var t = t0
     var s = s0
+    var n = 0
     while k.vals.k(t) == V_APP and k.vals.k(s) == V_APP:
+        n += 1
+        if n % 16 == 0:
+            k.tick()
         if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):
             return False
         t = k.vals.ga(t)
         s = k.vals.ga(s)
     return k.vals.k(t) != V_APP and k.vals.k(s) != V_APP
+
+
+def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+    if x == y:
+        return True
+    var visits = min(k.levels.visits[Int(x)] + k.levels.visits[Int(y)], 16 * ATTEMPT_STEPS)
+    k.charge(visits * visits // 256)  # to normalize a level may take the square of its size
+    return levels_equiv_counted(k, x, y)
 
 
 def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
@@ -1052,7 +1092,9 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
     if k.lls.size(a) != k.lls.size(b):
         return False
     for i in range(k.lls.size(a)):
-        if not k.levels.is_equiv(k.lls.at(a, i), k.lls.at(b, i)):
+        var x = k.lls.at(a, i)
+        var y = k.lls.at(b, i)
+        if not level_equiv(k, x, y):
             return False
     return True
 
@@ -1121,7 +1163,7 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
     return RS_TRUE if q == LTRUE else RS_FALSE
 
 
-def nat_succ_of(mut k: Kernel, v: UInt32) -> UInt32:
+def nat_succ_of(mut k: Kernel, v: UInt32) raises -> UInt32:
     """The Nat that `v` is the successor of, or NONE."""
     if k.vals.k(v) == V_NAT:
         return NONE if k.nat_is_zero(k.vals.ga(v)) else nat_pred(k, v)
@@ -1280,6 +1322,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     var type = whnf(k, type0)
     if k.lean_438_rules:
         while k.vals.is_pi(type):
+            k.tick()  # `T := A → T`, unsafe, is not checked yet
             type = whnf(k, open(k, type, k.vals.local(k.vals.dep(type), domain(k, type))))
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].kind != C_INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
@@ -1288,14 +1331,16 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     ref ctor = k.env.consts[Int(k.vals.ga(c))]
     if not k.lean_438_rules:
         return ctor.num_fields == 0
+    var num_params = ctor.num_params
     var args = args_of(k, type)
-    if len(args) != ctor.num_params:
+    if len(args) != num_params:
         return False
     var fields = value_type(k, c)
     for j in range(len(args)):
         fields = open(k, whnf_pi(k, fields), args[j])
     fields = whnf(k, fields)
     while k.vals.is_pi(fields):
+        k.tick()
         var d = domain(k, fields)
         if not is_prop(k, d) and not is_unit_like(k, d):
             return False

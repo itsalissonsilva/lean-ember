@@ -206,7 +206,7 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
-        self.engine = ENGINE_BASE
+        self.engine = ENGINE_FAST
         self.jobs = 1
         self.flight = List[Flight]()
         self.launched = 0
@@ -678,9 +678,9 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 def _hex_digit(c: UInt8) raises -> UInt64:
     if c >= 48 and c <= 57:
         return UInt64(c - 48)
-    if c >= 97 and c <= 102:
-        return UInt64(c - 87)
-    raise Error("REJECT: byte array literals require lowercase hexadecimal digits")
+    if c < 97 or c > 102:
+        reject("byte array literals require lowercase hexadecimal digits")
+    return UInt64(c - 87)
 
 
 def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:

@@ -4,7 +4,7 @@
 
 Status: restarted as a separate engine that can only accept
 ([plan and steps](https://github.com/itsalissonsilva/lean-ember/issues/76)), in `fast.mojo`
-and `values.mojo`, selected with `--engine` (see [Development](DEVELOPMENT.md#fast-engine)).
+and `values.mojo`, on by default (`--engine`; see [Development](DEVELOPMENT.md#fast-engine)).
 It checks declarations on values.
 
 Values and memos are kept from one declaration to the next, in *sessions*. What they say stays
@@ -265,8 +265,7 @@ declarations. They need no new representation and can land before or alongside p
 The "Algorithmic foundation" and "Binding" rows of the decisions table in
 [ARCHITECTURE.md](ARCHITECTURE.md) change once phase 3 lands: conversion and inference work
 on values with environments, and locally nameless syntax remains only for the export, the
-declaration checks and readback. ARCHITECTURE.md already names Gruszka, another NbE checker,
-as a source of planned techniques.
+declaration checks and readback.
 
 ## Risks
 

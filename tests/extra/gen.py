@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate the extra Arena-style tests in tests/extra/{good,bad}/.
 
-    python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson
+    python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson [OUTPUT_DIRECTORY]
 
 Each bad test targets a kernel rule that no Arena bad test exercised (see
 tests/mutation/expected.json), and has a good twin that differs only in the point under test
 (prop-structure-eta needs a different major premise in its twin, and proj-no-projections a type
 in another universe; see there), so a rejection of
-the bad test can only come from that rule. Tests that need Nat, Eq or And
+the bad test can only come from that rule. Bad tests with the same twin share its file. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
 The tests of the Bool, Char.ofNat and String.ofList primitives follow Lean4Lean, which checks
@@ -15,8 +15,9 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS: the C++ kernel does not check those primitives, and
-leanchecker skips unsafe and partial declarations. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel does not check those primitives, and
+leanchecker skips unsafe and partial declarations, invalid UTF-8 and some flags) and the good ones
+in OFFICIAL_REJECTS. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -120,11 +121,13 @@ class Export:
         self.rows.append({"thm": {"all": [name], "levelParams": list(lps), "name": name, "type": type_,
                                   "value": value}})
 
-    def write(self, path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as out:
-            for r in self.rows:
-                out.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+    def data(self):
+        out = b""
+        for r in self.rows:
+            if not isinstance(r, bytes):  # else a record written as it is
+                r = json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode()
+            out += r + b"\n"
+        return out
 
     # -- importing declarations from another export ------------------------------------
 
@@ -1213,6 +1216,28 @@ def read_variable(bad, unread, inner):
     return x
 
 
+def far_variable(bad, inner):
+    """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
+    `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
+    missing variable is noticed."""
+    x = Export()
+    n, z = x.name, x.name("z")
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    A = x.const(n("A"))
+    x.axiom(n("a"), A)
+    x.axiom(n("b"), A)
+    x.axiom(n("P"), x.pi(z, A, x.sort(0)))
+    fun, body = A, x.bvar(inner)
+    for _ in range(inner):
+        fun, body = x.pi(z, A, fun), x.lam(z, A, body)
+    x.axiom(n("H"), x.pi(z, fun, A))
+    x.defn(n("Q"), x.pi(z, A, x.sort(0)), x.lam(z, A, x.app(x.const(n("P")), x.app(x.const(n("H")), body))))
+    Q, a, b = (x.const(n(c)) for c in "Qab")
+    x.axiom(n("qa"), x.app(Q, a))
+    x.thm(n("bad" if bad else "good"), x.app(Q, b if bad else a), x.const(n("qa")))
+    return x
+
+
 def closure_variables(bad, left, right):
     """`∀ …, P (H fun z => l) → P (H fun z => r)` by the identity, with `H : (A → A) → A`. `l` is
     bound variable `left`; `r` is `right` in the bad test. 0 is `z`, which comparing the lambdas
@@ -1312,6 +1337,425 @@ def proj_no_projections(bad):
     return x
 
 
+# -- malformed records -------------------------------------------------------------------
+# Each bad test has one malformed record. The good test has well-formed records of the same kinds.
+# A record with a member the fast decoder (`fast_record`) does not know, here "z", takes the
+# general one; leanchecker's parser rejects those and repeated members, so they are in another file.
+
+def _name_record(value, extra=b"", index=2):
+    return b'{"in":%d,%b"str":{"pre":0,"str":"%b"}}' % (index, extra, value)
+
+
+def _parent_record(pre, extra=b"", index=2):
+    return b'{"in":%d,%b"str":{"pre":%b,"str":"y"}}' % (index, extra, pre)
+
+
+GOOD_RECORDS = [  # after name 1, level 1 and expression 0
+    _name_record(rb"\n", index=2), _name_record(rb"\u00e9", index=3), _name_record(rb"\ud83d\ude00", index=4),
+    _name_record(b"\xc3\xa9", index=5), _name_record(b"\xe0\xa0\x80", index=6), _parent_record(b"1", index=7),
+    b'{"ie":1,"bvar":0}', b'{"il":2,"succ":1}',
+]
+GOOD_GENERAL_RECORDS = [
+    _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+]
+BAD_RECORDS = {
+    "json-escape": _name_record(rb"\q"),
+    "json-control-character": _name_record(b"\t"),
+    "json-hex-digit": _name_record(rb"\u00g9"),
+    "json-low-surrogate-first": _name_record(rb"\udc00\udc00"),
+    "json-high-surrogate-alone": _name_record(rb"\ud83d\u0041"),
+    "json-utf8-lead": _name_record(b"\xc0\xa9"),
+    "json-utf8-continuation": _name_record(b"\xc3x"),
+    "json-escape-at-end": b'{"in":2,"str":{"pre":0,"str":"\\',
+    "json-utf8-at-end": b'{"in":2,"str":{"pre":0,"str":"\xc3',
+    "json-utf8-overlong": _name_record(b"\xe0\x80\x80"),
+    "integer-uint64": _parent_record(b"18446744073709551616"),
+    "integer-uint64-general": _parent_record(b"18446744073709551616", b'"z":0,'),
+    "integer-int64": _parent_record(b'9223372036854775808,"pre":0'),
+    "integer-int64-general": _parent_record(b"9223372036854775808", b'"z":0,'),
+    "integer-negative": _parent_record(b"-1"),
+    "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
+    "bvar-range": b'{"ie":1,"bvar":4294967295}',
+    "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
+    "undefined-index": _parent_record(b"7"),
+    "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',
+    "two-indices-in": b'{"ie":1,"in":2,"str":{"pre":0,"str":"y"}}',
+    "two-indices-il": b'{"ie":1,"il":2,"succ":1}',
+    "two-indices-general": _name_record(b"y", b'"z":0,"ie":1,'),
+    "level-operands": b'{"il":2,"z":0,"max":[0,1,0]}',
+    "metadata-twice": json.dumps(META).encode(),
+}
+
+
+def records(*rows):
+    x = Export()
+    x.name("x")
+    x.lnum(1)
+    x.sort(0)
+    x.rows += rows
+    x.axiom(x.name("x"), x.sort(0))
+    return x
+
+
+def quot_kind(bad, prelude):
+    """A quotient declaration has one of four kinds."""
+    x = Export()
+    x.import_closure(prelude, [("Quot",)])
+    if bad:
+        for r in x.rows:
+            if "quot" in r and r["quot"]["kind"] == "type":
+                r["quot"]["kind"] = "other"
+    return x
+
+
+def inductive_flag(bad, prelude, flag, value, meta=META):
+    """The export of Bool with one flag of the type changed, or left out if `value` is None."""
+    x = Export(meta)
+
+    def patch(rec):
+        for t in rec.get("inductive", {"types": []})["types"]:
+            t.update(hasEta=False, hasLargeElim=True, hasProjections=False, isImpredicative=False, isK=False)
+            if bad:
+                t[flag] = value
+                if value is None:
+                    del t[flag]
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    return x
+
+
+def structure(x, name, fields, sort, levels=(), large=True, **flags):
+    """Declare `inductive name.{levels} : Sort sort` with a constructor `mk` with the given fields
+    (`levels` must not have a `u`: Lean names the recursor's own level so). `flags` replace those
+    of the type.
+    With `large`, its recursor eliminates into every universe, otherwise into Prop."""
+    b, v, n = x.name("x"), x.bvar, len(fields)
+    ind, mk, rec, w = x.name(name), x.name(name, "mk"), x.name(name, "rec"), x.name("u")
+    us = [x.lparam(u) for u in levels]
+    I = x.const(ind, *us)
+
+    def over_fields(binder, body):
+        for dom in reversed(fields):
+            body = binder(b, dom, body)
+        return body
+
+    vars_ = [v(k) for k in reversed(range(n))]
+    motive = x.pi(b, I, x.sort(x.lparam(w) if large else 0))
+    minor = over_fields(x.pi, x.app(v(n), x.app(x.const(mk, *us), *vars_)))
+    rule = x.lam(b, motive, x.lam(b, minor, over_fields(x.lam, x.app(v(n), *vars_))))
+    shared = {"isUnsafe": False, "numParams": 0}
+    new = x.rows[0] is META_438
+    eta = large and new
+    x.rows.append({"inductive": {
+        "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [*levels], "name": mk, "numFields": n,
+                   "type": over_fields(x.pi, I)}],
+        "recs": [{**shared, "all": [ind], "k": flags.get("isK", False), "levelParams": [w, *levels] if large else [*levels],
+                  "name": rec, "numIndices": 0, "numMinors": 1, "numMotives": 1,
+                  # since Lean 4.38, only recursors into every universe have rules
+                  "rules": [{"ctor": mk, "nfields": n, "rhs": rule}] if large or not new else [],
+                  "type": x.pi(b, motive, x.pi(b, minor, x.pi(b, I, x.app(v(2), v(0)))))}],
+        "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": eta, "hasLargeElim": large,
+                   "hasProjections": eta, "isImpredicative": False, "isK": False, "isRec": False,
+                   "isReflexive": False, "levelParams": [*levels], "name": ind, "numIndices": 0, "numNested": 0,
+                   "type": x.sort(sort), **flags}]}})
+    return I, x.const(mk, *us)
+
+
+def uniform_occurrence(bad, prelude, part):
+    """Inside `Option.{u} α`, the type occurs only with its own level and parameter. The bad tests
+    replace the field `α` of `some`."""
+    x = Export(META_438)
+    b, u = x.name("x"), x.name("u")
+    lu = x.lparam(u)
+    type_u, option = x.sort(x.lsucc(lu)), x.const(x.name("Option"), lu)
+    B, P = x.name("B"), x.name("P")
+    for name, type_ in ((B, type_u), (P, x.pi(b, x.pi(b, type_u, type_u), type_u))):
+        x.axiom(name, type_)
+        x.rows[-1]["axiom"]["levelParams"] = [u]
+    field = {"missing": x.app(x.const(P, lu), option), "parameter": x.app(option, x.const(B, lu)),
+             "level": x.app(x.const(x.name("Option"), x.lsucc(lu)), x.bvar(0))}[part]
+
+    def patch(rec):
+        for t in rec["inductive"]["types"]:
+            t.update(hasEta=False, hasLargeElim=True, hasProjections=False, isImpredicative=False, isK=False)
+        if bad:
+            rec["inductive"]["ctors"][1]["type"] = x.pi(b, type_u, x.pi(b, field, x.app(option, x.bvar(1))))
+
+    x.import_closure(prelude, [("Option",)], patch)
+    return x
+
+
+def structure_flags(bad, good, wrong, sort=1):
+    """The flags Lean 4.38 exports for an inductive type are checked. `S : Sort sort` has one field,
+    `A : Sort sort`, and is declared with the flags `good` or `wrong`."""
+    x = Export(META_438)
+    x.axiom(x.name("A"), x.sort(x.lnum(sort)))
+    flags = wrong if bad else good
+    structure(x, "S", [x.const(x.name("A"))], x.lnum(sort), large=flags.get("hasLargeElim", True), **flags)
+    return x
+
+
+def impredicative_large(bad):
+    """A type in Prop declared impredicative cannot eliminate into every universe, even without fields."""
+    x = Export(META_438)
+    structure(x, "S", [], 0, isK=True, hasEta=False, hasProjections=False, isImpredicative=bad)
+    return x
+
+
+def stuck_type(relevant):
+    """An export with `T : W → Sort`, for a structure `W : Prop` with a proof `a : A`, that unfolds to a type
+    `R` on `W.mk a` but is stuck on the axiom `h : W`. By proof irrelevance `T h` and `T (W.mk a)` are equal,
+    and so are `T (W.mk a)` and `R`, but not `T h` and `R`: the checker, like Lean, does not find that. So
+    two terms of different types get compared. `R` is a proposition `Q` with a proof `q`, or with `relevant`
+    a structure `U` without fields. Returns the export, `R`, its element, `T (W.mk a)` and `T h`."""
+    x = Export()
+    b, prop, one = x.name("x"), x.sort(0), x.lnum(1)
+    names = {n: x.name(n) for n in ("A", "a", "h", "Q", "q", "T")}
+
+    def axiom(n, type_):
+        x.axiom(names[n], type_)
+        return x.const(names[n])
+
+    A = axiom("A", prop)
+    a = axiom("a", A)
+    W, mk = structure(x, "W", [A], 0)
+    h = axiom("h", W)
+    if relevant:
+        R, r = structure(x, "U", [], one)
+    else:
+        R = axiom("Q", prop)
+        r = axiom("q", R)
+    sort = x.sort(one if relevant else 0)
+    rec = x.const(x.name("W", "rec"), x.lnum(2 if relevant else 1))
+    x.defn(names["T"], x.pi(b, W, sort), x.lam(b, W, x.app(rec, x.lam(b, W, sort), x.lam(b, A, R), x.bvar(0))))
+    x.rows[-1]["def"]["hints"] = {"regular": 1}
+    T = x.const(names["T"])
+    return x, R, r, x.app(T, x.app(mk, a)), x.app(T, h)
+
+
+def compared_types(bad, relevant):
+    """Terms of different types are not equal by proof irrelevance, by structure eta or because their type has one
+    element. The bad test proves `c s` with a proof of `c r`, where `s : T h` and `r : R` (see stuck_type)."""
+    x, R, r, T_mk, T_h = stuck_type(relevant)
+    b, prop = x.name("x"), x.sort(0)
+    x.axiom(x.name("c"), x.pi(b, T_mk, prop))
+    x.axiom(x.name("s"), T_h if bad else T_mk)
+    c = x.const(x.name("c"))
+    x.axiom(x.name("w"), x.app(c, r))
+    x.thm(x.name("bad" if bad else "good"), x.app(c, x.const(x.name("s"))), x.const(x.name("w")))
+    return x
+
+
+def inferred_then_checked(bad):
+    """A term whose type was inferred without checking it must still be checked. In the bad test `g y`, with
+    `g : U → N` and `y : T h` (see stuck_type), is only inferred when the type of `m` is compared, and is then an
+    argument of `F`."""
+    x, R, _, T_mk, T_h = stuck_type(True)
+    b = x.name("x")
+
+    def axiom(n, type_):
+        x.axiom(x.name(n), type_)
+        return x.const(x.name(n))
+
+    N = axiom("N", x.sort(x.lnum(1)))
+    g, y = axiom("g", x.pi(b, R, N)), axiom("y", T_h)
+    unfolded = x.lam(b, T_mk, x.app(g, x.bvar(0)))
+    x.defn(x.name("G"), x.pi(b, T_mk, N), unfolded)
+    x.rows[-1]["def"]["hints"] = {"regular": 1}
+    folded = x.app(x.const(x.name("G")), y)
+    C = axiom("C", x.pi(b, N, x.sort(0)))
+    F = axiom("F", x.pi(b, x.app(C, x.app(unfolded, y)), x.pi(b, N, N)))
+    m = axiom("m", x.app(C, folded))
+    x.defn(x.name("bad" if bad else "good"), N, x.app(F, m, x.app(g, y) if bad else folded))
+    return x
+
+
+def mutual_flags(bad, flag):
+    """Mutual inductive types, here two empty ones, must agree on some flags."""
+    x = Export(META_438)
+    b, v, u, type_ = x.name("x"), x.bvar, x.name("u"), x.sort(x.lnum(1))
+    names = [x.name("A"), x.name("B")]
+    recs, types = [], []
+    for i, n in enumerate(names):
+        rec_type = x.pi(b, x.const(n), x.app(v(2 - i), v(0)))
+        for m in reversed(names):
+            rec_type = x.pi(b, x.pi(b, x.const(m), x.sort(x.lparam(u))), rec_type)
+        shared = {"all": names, "isUnsafe": False, "numIndices": 0, "numParams": 0}
+        recs.append({**shared, "k": False, "levelParams": [u], "name": x.name("AB"[i], "rec"), "numMinors": 0,
+                     "numMotives": 2, "rules": [], "type": rec_type})
+        types.append({**shared, "ctors": [], "hasEta": False, "hasLargeElim": True, "hasProjections": False,
+                      "isImpredicative": False, "isK": False, "isRec": False, "isReflexive": False, "levelParams": [], "name": n,
+                      "numNested": 0, "type": type_})
+    if bad:
+        types[1][flag] = True
+    x.rows.append({"inductive": {"ctors": [], "recs": recs, "types": types}})
+    return x
+
+
+def proj_flag(bad):
+    """A type declared without projections has none."""
+    x = Export(META_438)
+    A, S, a = x.const(x.name("A")), x.name("S"), x.name("a")
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    x.axiom(a, A)
+    _, mk = structure(x, "S", [A], x.lnum(1), hasProjections=not bad, hasEta=False)
+    struct = {"typeName": S, "idx": 0, "struct": x.app(mk, x.const(a))}
+    x.defn(x.name("bad" if bad else "good"), A, x._expr(("proj", *struct.values()), {"proj": struct}))
+    return x
+
+
+def byte_array(bad, digits=b"0aff", field_is_array=True, declared=True, text=True):
+    """A byte array literal is hexadecimal and needs `structure ByteArray (data : Array UInt8)`."""
+    x = Export(META_438)
+    one, byte, array = x.lnum(1), x.name("UInt8"), x.name("Array")
+    x.axiom(byte, x.sort(one))
+    x.axiom(array, x.pi(x.name("x"), x.sort(x.lsucc(x.lparam(x.name("v")))), x.sort(one)))
+    x.rows[-1]["axiom"]["levelParams"] = [x.name("v")]
+    bytes_ = x.const(byte)
+    if declared or not bad:
+        structure(x, "ByteArray", [x.app(x.const(array, 0), bytes_) if field_is_array or not bad else bytes_], one)
+    x.rows.append(b'{"ie":%d,"byteArrayVal":"%s"}' % (len(x.exprs), digits if bad else b"0aff"))
+    if bad and not text:
+        x.rows[-1] = x.rows[-1].replace(b'"0aff"', b"[]")
+    return x
+
+
+def occurrence_levels(bad):
+    """A constructor must use the type it declares, `S.{v}`, with its universe parameters."""
+    x = Export(META_438)
+    one, v = x.lnum(1), x.name("v")
+    x.axiom(x.name("A"), x.sort(one))
+    structure(x, "S", [x.const(x.name("S")) if bad else x.const(x.name("A"))], one, (v,))
+    return x
+
+
+def proj_of_proof(bad, idx):
+    """With the rules before Lean 4.38, a proof of `S : Prop`, with fields `a : A` and `h : P a`, can
+    only be projected to proofs: neither to `a` nor to `h`, which depends on it, if `A : Type`."""
+    x = Export()
+    b, prop, one = x.name("x"), x.sort(0), x.lnum(1)
+    A, P, c, p = (x.name(n) for n in "APcp")
+    x.axiom(A, x.sort(one) if bad else prop)
+    x.axiom(P, x.pi(b, x.const(A), prop))
+    x.axiom(c, x.const(A))
+    x.axiom(p, x.app(x.const(P), x.const(c)))
+    _, mk = structure(x, "S", [x.const(A), x.app(x.const(P), x.bvar(0))], 0, large=not bad)
+    struct = {"typeName": x.name("S"), "idx": idx, "struct": x.app(mk, x.const(c), x.const(p))}
+    x.defn(x.name("bad" if bad else "good"), x.app(x.const(P), x.const(c)) if idx else x.const(A),
+           x._expr(("proj", *struct.values()), {"proj": struct}))
+    return x
+
+
+def proj_two_constructors(bad, prelude):
+    """Only a type with one constructor has projections: `And a b` has, `Or a b` does not."""
+    x = Export()
+    name = "Or" if bad else "And"
+    x.import_closure(prelude, [(name,)])
+    b, v, prop = x.name("x"), x.bvar, x.sort(0)
+    struct = {"typeName": x.name(name), "idx": 0, "struct": v(0)}
+    stmt, value = v(2), x._expr(("proj", *struct.values()), {"proj": struct})
+    for dom in (x.app(x.const(x.name(name)), v(1), v(0)), prop, prop):
+        stmt, value = x.pi(b, dom, stmt), x.lam(b, dom, value)
+    x.defn(x.name("bad" if bad else "good"), stmt, value)
+    return x
+
+
+_PROP_FLAGS = {"hasLargeElim": False, "hasEta": False, "hasProjections": False, "isImpredicative": False}
+
+def _select(x, prelude):
+    """`select : ∀ α : Type, α → Bool → α → α` returns its second argument if the third is true."""
+    def patch(rec):
+        for t in rec["inductive"]["types"]:
+            t.update(hasEta=False, hasLargeElim=True, hasProjections=False, isImpredicative=False, isK=False)
+
+    x.import_closure(prelude, [("Bool",)], patch)
+    b, v, type_, Bool = x.name("x"), x.bvar, x.sort(x.lnum(1)), x.const(x.name("Bool"))
+    value = x.app(x.const(x.name("Bool", "rec"), x.lnum(1)), x.lam(b, Bool, v(4)), v(0), v(2), v(1))
+    x.defn(x.name("select"), x.pi(b, type_, x.pi(b, v(0), x.pi(b, Bool, x.pi(b, v(2), v(3))))),
+           x.lam(b, type_, x.lam(b, v(0), x.lam(b, Bool, x.lam(b, v(2), value)))))
+    x.rows[-1]["def"]["hints"] = {"regular": 1}
+    select, true = x.const(x.name("select")), x.const(x.name("Bool", "true"))
+    return lambda type_, chosen, other: x.app(select, type_, chosen, true, other)
+
+
+def untaken_levels(bad, prelude):
+    """`P (select A c true K.{l}) → P (select A c true K.{l'})`, with levels that take very long to compare.
+    The branch taken settles it. An engine that compares the arguments first has to give up on the levels."""
+    if bad:
+        return None
+    x = Export()
+    select = _select(x, prelude)
+    b, v, n = x.name("x"), x.bvar, x.name
+    A, c = x.const(n("A")), x.const(n("c"))
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    x.axiom(n("c"), A)
+    x.axiom(n("K"), A, (n("v"),))
+    params = [n(f"u{i}") for i in range(16)]
+    u = [x.lparam(p) for p in params]
+    pair = lambda kind, l, r: x._level((kind, l, r), {kind: [l, r]})
+
+    def level(l):
+        for i in range(20):
+            l = pair("imax", l, pair("imax", l, u[i % 16]))
+        return x.const(n("K"), l)
+
+    left = level(pair("imax", u[0], pair("imax", u[1], u[2])))
+    right = level(pair("imax", pair("max", u[0], u[1]), u[2]))
+    P, hyp = x.pi(b, A, x.sort(0)), x.app(v(0), select(A, c, left))
+    x.thm(n("good"), x.pi(b, P, x.pi(b, hyp, x.app(v(1), select(A, c, right)))), x.lam(b, P, x.lam(b, hyp, v(0))),
+          params)
+    return x
+
+
+def untaken_level_arguments(bad, prelude):
+    """The same with `H D.{0} D.{1} …` and `H E.{0} E.{1} …`, where `D.{v}` and `E.{v}` are `K.{l}`: `l` has
+    few nodes, but is a large tree, which each `D.{i}` instantiates."""
+    if bad:
+        return None
+    x = Export()
+    select = _select(x, prelude)
+    b, v, n = x.name("x"), x.bvar, x.name
+    A, c = x.const(n("A")), x.const(n("c"))
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    x.axiom(n("c"), A)
+    x.axiom(n("K"), A, (n("v"),))
+    l = u = x.lparam(n("v"))
+    for _ in range(19):
+        l = x._level(("imax", l, x.lsucc(l)), {"imax": [l, x.lsucc(l)]})
+    for name in "DE":
+        x.defn(n(name), A, x.const(n("K"), x._level(("imax", l, u), {"imax": [l, u]})), (n("v"),))
+        x.rows[-1]["def"]["hints"] = {"regular": 1}
+    H, count = A, 400
+    for _ in range(count):
+        H = x.pi(b, A, H)
+    x.axiom(n("H"), H)
+    D, E = (x.app(x.const(n("H")), *(x.const(n(name), x.lnum(i)) for i in range(count))) for name in "DE")
+    P, hyp = x.pi(b, A, x.sort(0)), x.app(v(0), select(A, c, D))
+    x.thm(n("good"), x.pi(b, P, x.pi(b, hyp, x.app(v(1), select(A, c, E)))), x.lam(b, P, x.lam(b, hyp, v(0))))
+    return x
+
+
+def untaken_endless_type(bad, prelude):
+    """The same with two variables of type `T`, where `unsafe def T : Type := A → T` is checked at the end of the
+    file: whether all values of `T` are equal is asked of `A → A → …`."""
+    if bad:
+        return None
+    x = Export(META_438)
+    select = _select(x, prelude)
+    b, v, n, type_ = x.name("x"), x.bvar, x.name, x.sort(x.lnum(1))
+    x.axiom(n("A"), type_)
+    T = x.const(n("T"))
+    x.defn(n("T"), type_, x.pi(b, x.const(n("A")), T))
+    x.rows[-1]["def"]["safety"] = "unsafe"
+    hyp = x.app(v(3), select(T, v(2), v(1)))
+    stmt, proof = x.pi(b, hyp, x.app(v(4), select(T, v(3), v(1)))), x.lam(b, hyp, v(0))
+    for dom in (T, T, T, x.pi(b, T, x.sort(0))):
+        stmt, proof = x.pi(b, dom, stmt), x.lam(b, dom, proof)
+    x.rows.append({"opaque": {"all": [], "isUnsafe": True, "levelParams": [], "name": n("g"), "type": stmt,
+                              "value": proof}})
+    return x
+
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -1358,6 +1802,7 @@ TESTS = {
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
     "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),
+    "far-variable": lambda bad, prelude: far_variable(bad, 33),
     "closure-variable": lambda bad, prelude: closure_variables(bad, 6, 5),
     "closure-new-variable": lambda bad, prelude: closure_variables(bad, 0, 1),
     "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
@@ -1367,12 +1812,62 @@ TESTS = {
     "let-domain": lambda bad, prelude: let_domain(bad),
     "pi-domain": lambda bad, prelude: pi_domain(bad),
     "proj-no-projections": lambda bad, prelude: proj_no_projections(bad),
+    "records": lambda bad, prelude: None if bad else records(*GOOD_RECORDS),
+    "records-general": lambda bad, prelude: None if bad else records(*GOOD_GENERAL_RECORDS),
+    **{name: (lambda bad, prelude, row=row: records(row) if bad else None) for name, row in BAD_RECORDS.items()},
+    "untaken-levels": untaken_levels,
+    "untaken-level-arguments": untaken_level_arguments,
+    "untaken-endless-type": untaken_endless_type,
+    "quot-kind": quot_kind,
+    "proof-of-other-proposition": lambda bad, prelude: compared_types(bad, False),
+    "unit-like-of-other-type": lambda bad, prelude: compared_types(bad, True),
+    "inferred-then-checked": lambda bad, prelude: inferred_then_checked(bad),
+    "is-rec-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isRec", True),
+    "is-reflexive-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isReflexive", True),
+    "missing-flag": lambda bad, prelude: inductive_flag(bad, prelude, "hasEta", None, META_438),
+    "byte-array-digits": lambda bad, prelude: byte_array(bad, b"0aFf"),
+    "byte-array-odd": lambda bad, prelude: byte_array(bad, b"0af"),
+    "byte-array-type": lambda bad, prelude: byte_array(bad, field_is_array=False),
+    "byte-array-missing": lambda bad, prelude: byte_array(bad, declared=False),
+    "byte-array-not-text": lambda bad, prelude: byte_array(bad, text=False),
+    "flag-eta": lambda bad, prelude: structure_flags(bad, {}, {"hasEta": True, "hasProjections": False}),
+    "flag-projections": lambda bad, prelude: inductive_flag(bad, prelude, "hasProjections", True, META_438),
+    "flag-impredicative-type": lambda bad, prelude: structure_flags(
+        bad, {"hasLargeElim": False}, {"hasLargeElim": False, "isImpredicative": True}),
+    "flag-impredicative-large": lambda bad, prelude: impredicative_large(bad),
+    "flag-large-elim": lambda bad, prelude: structure_flags(
+        bad, _PROP_FLAGS, {**_PROP_FLAGS, "hasLargeElim": True}, 0),
+    "flag-k": lambda bad, prelude: structure_flags(bad, _PROP_FLAGS, {**_PROP_FLAGS, "isK": True}, 0),
+    "flag-mutual-impredicative": lambda bad, prelude: mutual_flags(bad, "isImpredicative"),
+    "flag-mutual-k": lambda bad, prelude: mutual_flags(bad, "isK"),
+    "flag-no-projections": lambda bad, prelude: proj_flag(bad),
+    "occurrence-parameter": lambda bad, prelude: uniform_occurrence(bad, prelude, "parameter"),
+    "occurrence-parameter-missing": lambda bad, prelude: uniform_occurrence(bad, prelude, "missing"),
+    "occurrence-other-level": lambda bad, prelude: uniform_occurrence(bad, prelude, "level"),
+    "occurrence-levels": lambda bad, prelude: occurrence_levels(bad),
+    "proj-data-of-proof": lambda bad, prelude: proj_of_proof(bad, 0),
+    "proj-dependent-of-proof": lambda bad, prelude: proj_of_proof(bad, 1),
+    "proj-two-constructors": proj_two_constructors,
 }
 
 # Bad tests that leanchecker accepts (see above).
 OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
                     "missing-level-projection", "missing-level-unit-like",
-                    "loose-unsafe-value", "loose-partial-value"}
+                    "loose-unsafe-value", "loose-partial-value",
+                    "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
+                    "json-utf8-continuation", "json-utf8-overlong",
+                    "is-rec-flag", "is-reflexive-flag", "missing-flag", "flag-eta", "flag-projections",
+                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k",
+                    "flag-impredicative-large", "flag-large-elim"}
+
+# Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
+# array literals and Prop recursors without rules are newer.
+OFFICIAL_REJECTS = {"records-general", "byte-array-digits", "flag-impredicative-type",
+                    "flag-large-elim"}
+
+
+# leanchecker takes minutes: it instantiates each level as a tree
+OFFICIAL_SLOW = {"untaken-level-arguments"}
 
 
 def check_official(leanchecker):
@@ -1381,11 +1876,13 @@ def check_official(leanchecker):
     for name in TESTS:
         for bad in (False, True):
             path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            if not path.exists() or name in OFFICIAL_SLOW:  # see main
+                continue
             code = subprocess.run([leanchecker, "--from-export", str(path)], capture_output=True).returncode
             if code not in (0, 1):
                 sys.exit(f"leanchecker exited with {code} on {path.relative_to(HERE)}")
             accepts = code == 0
-            if accepts != (not bad or name in OFFICIAL_ACCEPTS):
+            if accepts != (name in OFFICIAL_ACCEPTS if bad else name not in OFFICIAL_REJECTS):
                 wrong.append(str(path.relative_to(HERE)))
             print(f"{'accept' if accepts else 'reject'}  {path.relative_to(HERE)}")
     if wrong:
@@ -1395,14 +1892,22 @@ def check_official(leanchecker):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--check-official":
         return check_official(sys.argv[2])
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     prelude = Path(sys.argv[1])
+    out = Path(sys.argv[2]) if len(sys.argv) == 3 else HERE
+    good = {}  # contents: test, so that bad tests with the same good one share its file
     for name, make in TESTS.items():
         for bad in (False, True):
-            path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
-            make(bad, prelude).write(path)
-            print(f"wrote {path.relative_to(HERE)}")
+            path = out / ("bad" if bad else "good") / f"{name}.ndjson"
+            export = make(bad, prelude)
+            data = export.data() if export else None
+            path.unlink(missing_ok=True)
+            if data is None or (not bad and good.setdefault(data, name) != name):
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            print(f"wrote {path.relative_to(out)}")
 
 
 if __name__ == "__main__":

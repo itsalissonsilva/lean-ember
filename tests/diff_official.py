@@ -300,6 +300,7 @@ def main():
     ap.add_argument("export")
     ap.add_argument("--official", required=True)
     ap.add_argument("--checker", default=str(ROOT / "build" / "mojolean"))
+    ap.add_argument("--checker-option", action="append", default=[], help="pass an option to the checker (repeatable)")
     ap.add_argument("--count", type=int, default=50, help="declarations (default 50)")
     ap.add_argument("--mutants", type=int, default=5, help="mutants of each one (default 5)")
     ap.add_argument("--kind", choices=Prelude.DECL_KINDS, help="only declarations of this kind")
@@ -322,7 +323,7 @@ def main():
         with tempfile.NamedTemporaryFile("w", suffix=".ndjson", encoding="utf-8") as f:
             f.write(text)
             f.flush()
-            ours = verdict([args.checker], f.name, args.timeout, "REJECT")
+            ours = verdict([args.checker, *args.checker_option], f.name, args.timeout, "REJECT")
             official = verdict([args.official, "--from-export"], f.name, args.timeout, "rejects the solution")
         return name, text, ours, official
 

@@ -140,11 +140,22 @@ comptime L_IMAX: UInt8 = 3
 comptime L_PARAM: UInt8 = 4
 
 
+# What is known of a level for every assignment of its parameters, and where counting its nodes ends.
+comptime LEVEL_ZERO: UInt8 = 1
+comptime LEVEL_POSITIVE: UInt8 = 2
+comptime MAX_VISITS = 1 << 40
+
+
 struct LevelStore(Movable):
     var kind: List[UInt8]
     var a: List[UInt32]
     var b: List[UInt32]
     var hasp: List[Bool]
+    # What would otherwise need a walk of the level, which may be a large tree of few nodes.
+    var bases: List[UInt32]  # without its outer `succ`s
+    var offsets: List[UInt32]  # how many those are
+    var signs: List[UInt8]  # LEVEL_ZERO, LEVEL_POSITIVE or neither
+    var visits: List[Int]  # nodes of its tree, the right side of an `imax` counted twice, up to MAX_VISITS
     var index: U64Map
     var norm_cache: U32Map
 
@@ -153,6 +164,10 @@ struct LevelStore(Movable):
         self.a = List[UInt32]()
         self.b = List[UInt32]()
         self.hasp = List[Bool]()
+        self.bases = List[UInt32]()
+        self.offsets = List[UInt32]()
+        self.signs = List[UInt8]()
+        self.visits = List[Int]()
         self.index = U64Map()
         self.norm_cache = U32Map()
         _ = self.mk(L_ZERO, 0, 0)
@@ -163,17 +178,35 @@ struct LevelStore(Movable):
         if found != EMPTY32:
             return found
         var id = UInt32(len(self.kind))
-        var hp = False
-        if k == L_PARAM:
-            hp = True
-        elif k == L_SUCC:
+        var hp = k == L_PARAM
+        var base = id
+        var offset = UInt32(0)
+        var sign = LEVEL_ZERO if k == L_ZERO else UInt8(0)
+        var visits = 1
+        if k == L_SUCC:
             hp = self.hasp[Int(a)]
+            base = self.bases[Int(a)]
+            offset = self.offsets[Int(a)] + 1
+            sign = LEVEL_POSITIVE
+            visits += self.visits[Int(a)]
         elif k == L_MAX or k == L_IMAX:
             hp = self.hasp[Int(a)] or self.hasp[Int(b)]
+            var x = self.signs[Int(a)]
+            var y = self.signs[Int(b)]
+            sign = y
+            visits += self.visits[Int(a)] + self.visits[Int(b)]
+            if k == L_IMAX:
+                visits += self.visits[Int(b)]
+            elif x == LEVEL_POSITIVE or y == LEVEL_ZERO:
+                sign = x
         self.kind.append(k)
         self.a.append(a)
         self.b.append(b)
         self.hasp.append(hp)
+        self.bases.append(base)
+        self.offsets.append(offset)
+        self.signs.append(sign)
+        self.visits.append(min(visits, MAX_VISITS))
         self.index.put(key, id)
         return id
 
@@ -219,43 +252,21 @@ struct LevelStore(Movable):
         return r
 
     def base(self, l: UInt32) -> UInt32:
-        var r = l
-        while self.kind[Int(r)] == L_SUCC:
-            r = self.ga(r)
-        return r
+        return self.bases[Int(l)]
 
     def offset(self, l: UInt32) -> Int:
-        var r = l
-        var n = 0
-        while self.kind[Int(r)] == L_SUCC:
-            r = self.ga(r)
-            n += 1
-        return n
+        return Int(self.offsets[Int(l)])
 
     def is_explicit(self, l: UInt32) -> Bool:
         return self.base(l) == 0
 
     def is_not_zero(self, l: UInt32) -> Bool:
         """True if `l` is non-zero for every assignment of its parameters."""
-        var k = self.kind[Int(l)]
-        if k == L_ZERO or k == L_PARAM:
-            return False
-        if k == L_SUCC:
-            return True
-        if k == L_MAX:
-            return self.is_not_zero(self.ga(l)) or self.is_not_zero(self.gb(l))
-        return self.is_not_zero(self.gb(l))
+        return self.signs[Int(l)] == LEVEL_POSITIVE
 
     def is_always_zero(self, l: UInt32) -> Bool:
         """True if `l` is zero for every assignment of its parameters."""
-        var k = self.kind[Int(l)]
-        if k == L_ZERO:
-            return True
-        if k == L_PARAM or k == L_SUCC:
-            return False
-        if k == L_MAX:
-            return self.is_always_zero(self.ga(l)) and self.is_always_zero(self.gb(l))
-        return self.is_always_zero(self.gb(l))
+        return self.signs[Int(l)] == LEVEL_ZERO
 
     def max_simp(mut self, l1: UInt32, l2: UInt32) -> UInt32:
         """`max` with the C++ kernel's local simplifications."""
@@ -646,8 +657,8 @@ def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
 
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
-"""Slots (256 MB) from which the expression table grows when 7/8 full, not half full. Its probes are
-longer, but doubling it would take 256 MB or more."""
+"""Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
+are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 slots to 88%."""
 
 comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
 """An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
@@ -789,7 +800,7 @@ struct ExprStore(Movable):
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
         var cap = self.mask + 1
-        if cap < LARGE_TABLE or (len(self.kind) - self.frozen) * 8 > cap * 7:
+        if cap < LARGE_TABLE or (len(self.kind) - self.frozen) * 16 > cap * 15:
             self._grow()
 
     def _grow(mut self):

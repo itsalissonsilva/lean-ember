@@ -26,12 +26,9 @@ with a nonzero status when the checker accepts a bad test.
 
 [The extra tests](../tests/extra/) cover rules that the Arena’s bad tests leave
 unexercised. Each bad input has a good twin that differs at the point under test,
-with exceptions documented in the generator. The bad tests for `Bool`, `Char.ofNat`,
-and `String.ofList` follow Lean4Lean’s checks on primitive declarations and are
-accepted by the official C++ kernel. The official `leanchecker --from-export` also accepts
-the bad `loose-*-value` tests and two of the bad `missing-level-*` ones, since it skips unsafe
-and partial declarations. It agrees with the other extra tests. The generator records the exceptions in
-`OFFICIAL_ACCEPTS`.
+with exceptions documented in the generator; bad inputs with the same twin share its file.
+The generator also records where the official `leanchecker --from-export` gives another
+verdict, and why, in `OFFICIAL_ACCEPTS` and `OFFICIAL_REJECTS`.
 
 ```sh
 python3 tests/extra/gen.py tests/arena/good/init-prelude.ndjson
@@ -64,14 +61,14 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 
 | Value | Meaning |
 | --- | --- |
-| `base` (default) | `tc.mojo` |
-| `fast` | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
+| `base` | `tc.mojo` (slower on large exports, less memory on `init` and `std`) |
+| `fast` (default) | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
 | `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
 
 `tests/unit/test_engine.py` requires the same output from all three, and `both` must catch
 a build whose fast engine accepts everything (`-D FAST_BUG`). With `-D FAST_WHY`, the checker
 prints each declaration the fast engine leaves, and why. CI also runs the suite and the extra
-tests with `--engine both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
+tests with `base` and `both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
 small evaluation cache (`-D EVAL_BITS`).
 
 ## Worker processes
@@ -89,10 +86,16 @@ run.
 
 ## Continuous integration
 
-`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
-It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, pinned Arena and extra tests. The `-D ASSERT=all` build also checks bounds for
-`unsafe_get` and `unsafe_set` in the hot paths.
+`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml),
+which runs each part (`--part`) on its own machine:
+
+| Part | Runs |
+| --- | --- |
+| `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
+| `checked` | the hash map, streaming, Nat primitive, pinned Arena and extra tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
+| `workers` | the checked build with `--jobs 4` |
+| `base`, `both` | the checked build with that `--engine` |
+| `compare` | after the others: the last three must give the verdicts and diagnostics of `checked` |
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression
