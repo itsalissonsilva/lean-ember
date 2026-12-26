@@ -68,10 +68,15 @@ run.
 
 ## Continuous integration
 
-`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml).
-It runs the unit tests, builds the checker, and runs the bignum, hash map, Nat
-primitive, pinned Arena and extra tests. The `-D ASSERT=all` build also checks bounds for
-`unsafe_get` and `unsafe_set` in the hot paths.
+`scripts/test.sh --ci` runs the same checks as the [CI workflow](../.github/workflows/ci.yml),
+which runs each part (`--part`) on its own machine:
+
+| Part | Runs |
+| --- | --- |
+| `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
+| `checked` | the same tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
+| `workers` | the checked build with `--jobs 4` |
+| `compare` | after the others: `workers` must give the verdicts and diagnostics of `checked` |
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression
