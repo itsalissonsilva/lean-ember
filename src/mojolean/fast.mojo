@@ -46,6 +46,10 @@ comptime FAST_WHY = is_defined["FAST_WHY"]()
 comptime MAX_STEPS = 1 << 23
 comptime MAX_DEPTH = 1000
 
+# How many cells, arguments, fields or constructors a loop visits in the time of a step. Every loop
+# that may be long counts them: exports can make a few steps visit any number.
+comptime WALK = 16
+
 # The value of a variable that is not read: the first one of a session, a sort.
 comptime UNREAD: UInt32 = 0
 
@@ -82,6 +86,13 @@ def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool)
         raise Error("theorem type is not a proposition")
     if value != NONE:
         check_has_type(k, value, ENV_NONE, eval(k, type, ENV_NONE))
+
+
+@always_inline
+def walked(mut k: Kernel, n: Int) raises:
+    """Count a loop that visits `n` things."""
+    if n >= WALK:
+        k.charge(n // WALK)
 
 
 @always_inline
@@ -256,11 +267,19 @@ def constant(mut k: Kernel, name: UInt32, ll: UInt32) raises -> UInt32:
     return k.vals.const(UInt32(i), ll)
 
 
+@always_inline
+def variable(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+    """The value of the bound variable `e`."""
+    var i = k.exprs.ga(e)
+    walked(k, Int(i))
+    return k.vals.bound(env, i)
+
+
 def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     """The value of `e` in `env0`, with beta and `let` reduced at its head and in its arguments."""
     var kind = k.exprs.k(e)
     if kind == E_BVAR:
-        return k.vals.bound(env0, k.exprs.ga(e))
+        return variable(k, e, env0)
     debug_assert(k.exprs.temp_mark() < 0 or Int(e) < k.exprs.temp_mark(), "a value holds a temporary expression")
     var env = scope(k, e, env0)
     if kind == E_LAM:
@@ -280,6 +299,7 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
             var x = eval(k, k.exprs.gb(f), env)
             k.vals.stack.append(x)
             f = k.exprs.ga(f)
+        walked(k, len(k.vals.stack) - base)
         var fv = eval(k, f, env)
         r = apply_stack(k, fv, base)
     elif kind == E_LET:
@@ -323,10 +343,11 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
 def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
     """Put the arguments of `v` on the stack, and return its head."""
     var f = v
+    var base = len(k.vals.stack)
     while k.vals.k(f) == V_APP:
         k.vals.stack.append(k.vals.gb(f))
         f = k.vals.ga(f)
-    k.charge(len(k.vals.stack) // 16)
+    walked(k, len(k.vals.stack) - base)
     return f
 
 
@@ -338,6 +359,7 @@ def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
 
 def apply_range(mut k: Kernel, f: UInt32, args: List[UInt32], start: Int, end: Int) raises -> UInt32:
     var base = len(k.vals.stack)
+    walked(k, end - start)
     for i in range(end - 1, start - 1, -1):
         k.vals.stack.append(args[i])
     return apply_stack(k, f, base)
@@ -354,14 +376,23 @@ def domain(mut k: Kernel, v: UInt32) raises -> UInt32:
     return eval(k, k.exprs.ga(k.vals.ga(v)), k.vals.gb(v))
 
 
-def head(k: Kernel, v: UInt32) -> UInt32:
+def head(mut k: Kernel, v: UInt32) raises -> UInt32:
     var f = v
+    var n = 0
     while k.vals.k(f) == V_APP:
         f = k.vals.ga(f)
+        n += 1
+    walked(k, n)
     return f
 
 
-def head_const(k: Kernel, v: UInt32) -> Int:
+def head_levels(mut k: Kernel, v: UInt32) raises -> UInt32:
+    """The universe arguments of the constant at the head of `v`."""
+    var f = head(k, v)
+    return k.vals.gb(f)
+
+
+def head_const(mut k: Kernel, v: UInt32) raises -> Int:
     """The index in the environment of the constant at the head of `v`, or -1."""
     var f = head(k, v)
     return Int(k.vals.ga(f)) if k.vals.k(f) == V_CONST else -1
@@ -373,7 +404,7 @@ def args_of(mut k: Kernel, v: UInt32) raises -> List[UInt32]:
     while k.vals.k(f) == V_APP:
         n += 1
         f = k.vals.ga(f)
-    k.charge(n // 16)
+    walked(k, n)
     var args = List[UInt32](length=n, fill=0)
     f = v
     while n > 0:
@@ -481,8 +512,10 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
     var nparams = k.env.consts[i].num_params
     if len(args) != nparams + k.env.consts[i].num_indices:
         raise Error("invalid projection: wrong number of arguments")
-    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    var levels = head_levels(k, type)
+    var c = constant(k, k.env.consts[i].ctors[0], levels)
     var r = value_type(k, c)
+    walked(k, nparams + idx)
     for j in range(nparams):
         r = open(k, whnf_pi(k, r), args[j])
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type))
@@ -531,7 +564,7 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
     variable of its type, or its definition if a `let` binds it."""
     var kind = k.exprs.k(e)
     if kind == E_BVAR:
-        return value_type(k, k.vals.bound(env0, k.exprs.ga(e)))
+        return value_type(k, variable(k, e, env0))
     var env = scope(k, e, env0)
     var hit = checked_type(k, e, env)
     if hit != EMPTY32:
@@ -613,6 +646,7 @@ def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
         k.vals.pending.append(k.exprs.gb(f))
         f = k.exprs.ga(f)
         t = checked_type(k, f, scope(k, f, env))
+    walked(k, len(k.vals.pending) - base)
     if t == EMPTY32:
         t = check(k, f, env)
     while len(k.vals.pending) > base:
@@ -735,7 +769,7 @@ def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
 # ---------------------------------------------------------------------------
 
 
-def ctor_of(k: Kernel, v: UInt32) -> Int:
+def ctor_of(mut k: Kernel, v: UInt32) raises -> Int:
     """The index of the constructor that `v` applies, or -1."""
     var i = head_const(k, v)
     return i if i >= 0 and k.env.consts[i].kind == C_CTOR else -1
@@ -750,7 +784,8 @@ def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
     var nparams = k.env.consts[rec].num_params
     if nparams > len(args):
         return v
-    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    var levels = head_levels(k, type)
+    var c = constant(k, k.env.consts[i].ctors[0], levels)
     c = apply_range(k, c, args, 0, nparams)
     return c if is_def_eq(k, type, value_type(k, c)) else v
 
@@ -764,12 +799,14 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt
         return v
     if not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type)):
         return v
-    var r = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    var levels = head_levels(k, type)
+    var r = constant(k, k.env.consts[i].ctors[0], levels)
     ref ctor = k.env.consts[Int(k.vals.ga(r))]
     var nparams = ctor.num_params
     var nfields = ctor.num_fields
     var args = args_of(k, type)
     r = apply_range(k, r, args, 0, min(nparams, len(args)))
+    walked(k, nfields)
     for j in range(nfields):
         r = k.vals.app(r, k.vals.proj(k.vals.field(induct, UInt32(j)), v))
     return r
@@ -804,6 +841,7 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
     var c = head_const(k, major)
     if c < 0:
         return NONE
+    walked(k, len(k.env.consts[rec].rule_ctor))
     ref r = k.env.consts[rec]
     for j in range(len(r.rule_ctor)):
         if r.rule_ctor[j] != k.env.consts[c].name:
@@ -812,7 +850,8 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
         var fields = args_of(k, major)
         if nfields > len(fields):
             return NONE
-        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), k.vals.gb(head(k, v))))
+        var root_levels = head_levels(k, v)
+        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), root_levels))
         var base = len(k.vals.stack)
         for q in range(len(args) - 1, major_idx, -1):
             k.vals.stack.append(args[q])
@@ -896,7 +935,7 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
     return r
 
 
-def delta_index(k: Kernel, v: UInt32) -> Int:
+def delta_index(mut k: Kernel, v: UInt32) raises -> Int:
     """The index of the definition or theorem at the head of `v`, or -1."""
     var i = head_const(k, v)
     return i if i >= 0 and k.env.consts[i].has_delta() else -1
@@ -916,6 +955,7 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     var c = head_const(k, major)
     if c < 0:
         return NONE
+    walked(k, len(k.env.consts[k.env.consts[i].cases_rec].rule_ctor))
     ref rec = k.env.consts[k.env.consts[i].cases_rec]
     for j in range(len(rec.rule_ctor)):
         if rec.rule_ctor[j] != k.env.consts[c].name:
@@ -943,7 +983,8 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises -> UInt32:
         var branch = reduce_cases_on(k, v, i)
         if branch != NONE:
             return branch
-    var f = eval(k, k.env.consts[i].value, k.vals.root(UInt32(i), k.vals.gb(head(k, v))))
+    var root_levels = head_levels(k, v)
+    var f = eval(k, k.env.consts[i].value, k.vals.root(UInt32(i), root_levels))
     var base = len(k.vals.stack)
     _ = push_args(k, v)
     return apply_stack(k, f, base)
@@ -1068,7 +1109,7 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     var n = 0
     while k.vals.k(t) == V_APP and k.vals.k(s) == V_APP:
         n += 1
-        if n % 16 == 0:
+        if n % WALK == 0:
             k.tick()
         if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):
             return False
@@ -1091,6 +1132,7 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
         return True
     if k.lls.size(a) != k.lls.size(b):
         return False
+    walked(k, k.lls.size(a))
     for i in range(k.lls.size(a)):
         var x = k.lls.at(a, i)
         var y = k.lls.at(b, i)
@@ -1110,13 +1152,14 @@ def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises -> UInt32:
     return r if r != v else NONE
 
 
-def has_argument(k: Kernel, v: UInt32, x: UInt32) -> Bool:
+def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises -> Bool:
     var f = v
-    while k.vals.k(f) == V_APP:
-        if k.vals.gb(f) == x:
-            return True
+    var n = 0
+    while k.vals.k(f) == V_APP and k.vals.gb(f) != x:
         f = k.vals.ga(f)
-    return False
+        n += 1
+    walked(k, n)
+    return k.vals.k(f) == V_APP
 
 
 def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
@@ -1150,7 +1193,7 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
         elif i == j and k.vals.k(t) == V_APP and k.vals.k(s) == V_APP and c.hint_kind == H_REGULAR and not c.unfold_first:
             var key = unordered(t, s)
             if not k.vals.failure.contains(key):
-                if levels_equiv(k, k.vals.gb(head(k, t)), k.vals.gb(head(k, s))) and is_def_eq_args(k, t, s):
+                if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
                     return RS_TRUE
                 k.vals.failure.put(key, 1)
     if unfold_t:
@@ -1259,6 +1302,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var ta = t
     var sa = s
     var level = max(k.vals.dep(t), k.vals.dep(s))
+    walked(k, missing)
     for _ in range(missing):
         type = whnf(k, type)
         if not k.vals.is_pi(type):
@@ -1286,6 +1330,7 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     if not is_def_eq(k, value_type(k, t), type):
         return False
     var level = max(k.vals.dep(t), k.vals.dep(s))
+    walked(k, missing)
     for _ in range(missing):
         type = whnf(k, type)
         if not k.vals.is_pi(type):
@@ -1327,7 +1372,8 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].kind != C_INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
         return False
-    var c = constant(k, k.env.consts[i].ctors[0], k.vals.gb(head(k, type)))
+    var levels = head_levels(k, type)
+    var c = constant(k, k.env.consts[i].ctors[0], levels)
     ref ctor = k.env.consts[Int(k.vals.ga(c))]
     if not k.lean_438_rules:
         return ctor.num_fields == 0
