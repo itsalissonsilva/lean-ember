@@ -15,9 +15,13 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [release, checked, base, both, workers]
     steps:
       - uses: actions/checkout@v7
 
@@ -45,11 +49,11 @@ jobs:
       - name: Set up Mojo
         run: bash scripts/setup.sh
 
-      - name: Build, unit tests, Arena suite, ratchet and extra tests
-        run: bash scripts/test.sh --ci --timeout 900
+      - name: Build and test (see scripts/test.sh)
+        run: bash scripts/test.sh --ci --part ${{ matrix.part }} --timeout 900
 
       - name: Save the pinned Arena tarball
-        if: always() && steps.arena-cache.outputs.cache-hit != 'true' && hashFiles('build/arena-pinned/lean-arena-tests.tar.gz') != ''
+        if: always() && matrix.part == 'release' && steps.arena-cache.outputs.cache-hit != 'true' && hashFiles('build/arena-pinned/lean-arena-tests.tar.gz') != ''
         uses: actions/cache/save@v6
         with:
           path: build/arena-pinned/lean-arena-tests.tar.gz
@@ -59,10 +63,27 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: arena-results
-          path: |
-            build/arena-results.json
-            build/arena-results-checked.json
-            build/arena-extra.json
-            build/arena-extra-checked.json
+          name: arena-results-${{ matrix.part }}
+          path: build/arena-*.json
           if-no-files-found: warn
+
+  # Pull requests need this one job to pass.
+  check:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.test.result }}" = success
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: arena-results-*
+          path: build
+          merge-multiple: true
+
+      - name: Compare the results of the parts
+        run: bash scripts/test.sh --ci --part compare

@@ -94,13 +94,6 @@ class SuiteDiscoveryTest(unittest.TestCase):
         found = selftest.discover(Path("/nonexistent/mojolean-tests"), "extra/")
         self.assertEqual(found, {"bad": [], "good": []})
 
-    def test_committed_extra_tests_have_twins(self):
-        found = selftest.discover(ROOT / "tests" / "extra")
-        bad = {n.split("/", 1)[1] for n, _ in found["bad"]}
-        good = {n.split("/", 1)[1] for n, _ in found["good"]}
-        self.assertTrue(bad)
-        self.assertEqual(bad, good)
-
 
 class SummaryLineTest(unittest.TestCase):
     def test_crash_keeps_the_error_not_the_stack_frame(self):

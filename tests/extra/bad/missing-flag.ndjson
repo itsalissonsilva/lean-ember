@@ -1,4 +1,4 @@
-{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9","version":"4.36.0"}}}
+{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"githash":"4b0b4e960f459d46bcc702df65fcda065cba602f","version":"4.38.0-rc1"}}}
 {"in":1,"str":{"pre":0,"str":"Bool"}}
 {"in":2,"str":{"pre":1,"str":"false"}}
 {"in":3,"str":{"pre":1,"str":"true"}}
@@ -32,4 +32,4 @@
 {"ie":19,"lam":{"binderInfo":"default","body":4,"name":9,"type":9}}
 {"ie":20,"lam":{"binderInfo":"default","body":19,"name":8,"type":6}}
 {"ie":21,"lam":{"binderInfo":"default","body":20,"name":6,"type":3}}
-{"inductive":{"ctors":[{"cidx":0,"induct":1,"isUnsafe":false,"levelParams":[],"name":2,"numFields":0,"numParams":0,"type":1},{"cidx":1,"induct":1,"isUnsafe":false,"levelParams":[],"name":3,"numFields":0,"numParams":0,"type":1}],"recs":[{"all":[1],"isUnsafe":false,"k":false,"levelParams":[5],"name":4,"numIndices":0,"numMinors":2,"numMotives":1,"numParams":0,"rules":[{"ctor":2,"nfields":0,"rhs":18},{"ctor":3,"nfields":0,"rhs":21}],"type":15}],"types":[{"all":[1],"ctors":[2,3],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[],"name":1,"numIndices":0,"numNested":0,"numParams":0,"type":0}]}}
+{"inductive":{"ctors":[{"cidx":0,"induct":1,"isUnsafe":false,"levelParams":[],"name":2,"numFields":0,"numParams":0,"type":1},{"cidx":1,"induct":1,"isUnsafe":false,"levelParams":[],"name":3,"numFields":0,"numParams":0,"type":1}],"recs":[{"all":[1],"isUnsafe":false,"k":false,"levelParams":[5],"name":4,"numIndices":0,"numMinors":2,"numMotives":1,"numParams":0,"rules":[{"ctor":2,"nfields":0,"rhs":18},{"ctor":3,"nfields":0,"rhs":21}],"type":15}],"types":[{"all":[1],"ctors":[2,3],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[],"name":1,"numIndices":0,"numNested":0,"numParams":0,"type":0,"hasLargeElim":true,"hasProjections":false,"isImpredicative":false,"isK":false}]}}

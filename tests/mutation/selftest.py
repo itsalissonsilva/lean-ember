@@ -212,7 +212,8 @@ def run_test(exe: Path, test: Path, timeout: float, *options: str):
     t0 = time.perf_counter()
     try:
         p = subprocess.run(["bash", "-c", 'ulimit -c 0; ulimit -s unlimited 2>/dev/null; exec "$0" "$@"',
-                            str(exe), *options, str(test)], capture_output=True, text=True, timeout=timeout)
+                            str(exe), *options, str(test)], capture_output=True, text=True, errors="replace",
+                           timeout=timeout)
         return p.returncode, summary_line(p.stdout + p.stderr), time.perf_counter() - t0
     except subprocess.TimeoutExpired:
         return "timeout", "timeout", time.perf_counter() - t0
