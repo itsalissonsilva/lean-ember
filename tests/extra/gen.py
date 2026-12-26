@@ -1338,10 +1338,11 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
                     "json-utf8-continuation", "json-utf8-overlong",
                     "is-rec-flag", "is-reflexive-flag", "missing-flag", "flag-eta", "flag-projections",
-                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k"}
+                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k",
+                    "flag-impredicative-large", "flag-large-elim"}
 
 # Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
-# array literals are newer.
+# array literals and Prop recursors without rules are newer.
 OFFICIAL_REJECTS = {"integer-uint64-general", "integer-negative-general", "integer-int64",
                     "integer-int64-general", "byte-array-missing",
                     "two-indices-general", "level-operands",
