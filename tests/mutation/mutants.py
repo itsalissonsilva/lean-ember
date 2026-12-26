@@ -265,7 +265,7 @@ MUTANTS = [
          new="        if False:"),
     dict(id="fast-const-levels-ignored", file="fast.mojo",
          why="a constant is equal to itself at other universe levels",
-         old="        if not k.levels.is_equiv(k.lls.at(a, i), k.lls.at(b, i)):",
+         old="        if x != y and not levels_equiv_counted(k, x, y):",
          new="        if False:"),
     dict(id="fast-eta-struct-fields", file="fast.mojo",
          why="structure eta does not compare the fields",
