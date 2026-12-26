@@ -263,17 +263,9 @@
   "status": "survived",
   "why": "tc.mojo infer: removes reject(\"unexpected expression\")"
  },
- "drop-reject:tc:infer_constant:invalid-reference-to-undefined-universe-level-parameter": {
-  "status": "survived",
-  "why": "tc.mojo infer_constant: removes reject(\"invalid reference to undefined universe level parameter\")"
- },
  "drop-reject:tc:infer_constant:unknown-constant": {
   "status": "crashes",
   "why": "tc.mojo infer_constant: removes reject(\"unknown constant '\" + k.name_str(name) + \"'\")"
- },
- "drop-reject:tc:infer_let:let-value-type-mismatch": {
-  "status": "masked",
-  "why": "tc.mojo infer_let: removes reject(\"let value type mismatch\")"
  },
  "drop-reject:tc:infer_proj:invalid-projection": {
   "status": "survived",
@@ -294,10 +286,6 @@
  "drop-reject:tc:infer_proj:invalid-projection-not-a-structure": {
   "status": "survived",
   "why": "the structure's type is that constant, so inferring it has already rejected an undeclared one"
- },
- "drop-reject:tc:infer_proj:invalid-projection-structure-type-mismatch": {
-  "status": "masked",
-  "why": "tc.mojo infer_proj: removes reject(\"invalid projection: structure type mismatch\")"
  },
  "drop-reject:tc:infer_proj:invalid-projection-unknown-constructor": {
   "status": "survived",

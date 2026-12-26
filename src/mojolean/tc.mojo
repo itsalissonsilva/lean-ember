@@ -19,9 +19,6 @@ from mojolean.store import (
     E_NAT,
     E_STR,
     E_PROJ,
-    L_SUCC,
-    L_MAX,
-    L_IMAX,
 )
 from mojolean.env import (
     C_DEFN,
@@ -1185,19 +1182,8 @@ def levels_equiv_counted(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
     """`LevelStore.is_equiv`, counting 16 visited levels as a step. It walks both levels as trees:
     once to normalize them, and in `leq` for two cases per parameter on the right of an `imax`,
     which it visits twice. Raises if the levels are too large to walk."""
-    var todo: List[UInt32] = [x, y]
-    var visits = 0
-    while len(todo) > 0 and visits <= 16 * ATTEMPT_STEPS:
-        var l = todo.pop()
-        visits += 1
-        var kind = k.levels.kind[Int(l)]
-        if kind == L_SUCC or kind == L_MAX or kind == L_IMAX:
-            todo.append(k.levels.ga(l))
-        if kind == L_MAX or kind == L_IMAX:
-            todo.append(k.levels.gb(l))
-        if kind == L_IMAX:
-            todo.append(k.levels.gb(l))
-    if len(todo) > 0:
+    var visits = k.levels.visits[Int(x)] + k.levels.visits[Int(y)]
+    if visits > 16 * ATTEMPT_STEPS + 1:
         k.charge(ATTEMPT_STEPS + 1)
         raise Error(SOFT_LIMIT)
     k.charge(visits // 16)
