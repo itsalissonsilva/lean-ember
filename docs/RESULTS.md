@@ -16,7 +16,8 @@ The [fast engine](NBE.md) checks full Mathlib in under half the time of the base
 Each engine ran once per export with revision `4b6ca10`, Mojo 1.3.0 and one job, one after the
 other on the same GitHub runner (16 GB, AMD EPYC 9V74). The exports come from the Arena's scripts. The runners have no instruction counter; on the
 Lean 4.36.0 exports, on a laptop, instructions fall from 83.1 to 47.4 billion on `init` and from
-141.3 to 86.9 billion on `std` with revision `7548354`.
+141.3 to 86.9 billion on `std` with revision `7548354`. A faster reader (`7a54e71`)
+then cut them to 39.5 and 73.0 billion.
 
 On the Arena's 492 small tests of 26 December 2026 both engines give 491 correct verdicts and
 decline `bad/bugs/nat-pow-huge`. Their total time is about 4% higher with the fast engine.
