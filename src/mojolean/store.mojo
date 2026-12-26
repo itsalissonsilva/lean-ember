@@ -646,8 +646,8 @@ def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
 
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
-"""Slots (256 MB) from which the expression table grows when 7/8 full, not half full. Its probes are
-longer, but doubling it would take 256 MB or more."""
+"""Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
+are longer, but doubling it would take 256 MB or more. Mathlib fills 2^27 slots to 88%."""
 
 comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
 """An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
@@ -789,7 +789,7 @@ struct ExprStore(Movable):
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
         var cap = self.mask + 1
-        if cap < LARGE_TABLE or (len(self.kind) - self.frozen) * 8 > cap * 7:
+        if cap < LARGE_TABLE or (len(self.kind) - self.frozen) * 16 > cap * 15:
             self._grow()
 
     def _grow(mut self):
