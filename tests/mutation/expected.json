@@ -1,8 +1,4 @@
 {
- "check-uses-infer-only-cache": {
-  "status": "survived",
-  "why": "checking reuses results computed without checking. No export found where a term is inferred without checking before it is checked"
- },
  "drop-reject:inductive:_check_constructors:constructor-does-not-match-inductive-datatype-parameters": {
   "status": "masked",
   "why": "inductive.mojo _check_constructors: removes reject(\"constructor does not match inductive datatype parameters\")"
@@ -82,10 +78,6 @@
  "drop-reject:inductive:_compare_rec:recursor-universe-parameters-disagree#2": {
   "status": "masked",
   "why": "inductive.mojo _compare_rec: removes reject(\"recursor universe parameters disagree\")"
- },
- "drop-reject:inductive:_elimination_level:impredicative-inductive-types-cannot-eliminate-into-an-arbit": {
-  "status": "masked",
-  "why": "inductive.mojo _elimination_level: removes reject(\"impredicative inductive types cannot eliminate into an arbitrary universe\")"
  },
  "drop-reject:inductive:_inst_forall_params:invalid-nested-inductive-datatype-ill-formed-declaration": {
   "status": "survived",
@@ -319,10 +311,6 @@
   "status": "survived",
   "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
  },
- "eta-struct-skip-type": {
-  "status": "survived",
-  "why": "structure eta without checking that both sides have the same type. Until exported recursors had to be the derived term, and not just equal to it, tests with a forged recursor caught it. No export found that does now"
- },
  "lambda-domain-unchecked": {
   "status": "masked",
   "why": "lambda binder domains are not checked to be types"
@@ -330,13 +318,5 @@
  "level-geq-always": {
   "status": "masked",
   "why": "every universe level is >= every other"
- },
- "proof-irrel-skip-type-compare": {
-  "status": "survived",
-  "why": "two proofs are equal even when they prove different propositions. Until exported recursors had to be the derived term, and not just equal to it, tests with a forged recursor caught it. No export found that does now"
- },
- "unit-like-skip-type": {
-  "status": "survived",
-  "why": "unit-like equality without checking the other side's type. Until exported recursors had to be the derived term, and not just equal to it, tests with a forged recursor caught it. No export found that does now"
  }
 }
