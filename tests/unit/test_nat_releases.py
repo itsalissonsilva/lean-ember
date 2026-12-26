@@ -26,9 +26,9 @@ def limit_memory():
     resource.setrlimit(resource.RLIMIT_AS, (LIMIT, LIMIT))
 
 
-def main(checker):
+def main(*command):
     export = Path(__file__).parent / "data" / "nat-literals-lean-4.34.1.ndjson"
-    result = subprocess.run([checker, export], capture_output=True, text=True, timeout=20,
+    result = subprocess.run([*command, export], capture_output=True, text=True, timeout=20,
                             preexec_fn=limit_memory)
     if result.returncode != 0 or not result.stdout.startswith("accepted"):
         raise AssertionError(f"{export.name}: exit {result.returncode}\n{result.stdout}{result.stderr[-2000:]}")
@@ -36,4 +36,4 @@ def main(checker):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

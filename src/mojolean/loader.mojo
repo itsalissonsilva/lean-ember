@@ -206,7 +206,7 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
-        self.engine = ENGINE_BASE
+        self.engine = ENGINE_FAST
         self.jobs = 1
         self.flight = List[Flight]()
         self.launched = 0

@@ -44,13 +44,13 @@ def run(checker, test, *options):
 
 def check(checker, buggy, test):
     """The failures on `test`, and whether the planted bug changed what `fast` answers."""
-    base = run(checker, test)
+    base = run(checker, test, "--engine", "base")
     failures, planted = [], False
     for jobs in JOBS:
-        for engine in ("base", "fast", "both"):
-            got = run(checker, test, "--engine", engine, *jobs)
+        for engine in ((), ("--engine", "base"), ("--engine", "both")):
+            got = run(checker, test, *engine, *jobs)
             if got != base:
-                failures.append(f"{test.name} --engine {engine} {jobs}: {got}, expected {base}")
+                failures.append(f"{test.name} {engine} {jobs}: {got}, expected {base}")
         fast = run(buggy, test, "--engine", "fast", *jobs)
         both = run(buggy, test, "--engine", "both", *jobs)
         if fast == base:
