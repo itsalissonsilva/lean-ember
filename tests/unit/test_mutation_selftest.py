@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "mutation"))
+sys.path.insert(0, str(ROOT / "tests" / "extra"))
+import gen  # noqa: E402
 import selftest  # noqa: E402
 
 SRC = '''def reject(msg: String) raises:
@@ -94,13 +96,13 @@ class SuiteDiscoveryTest(unittest.TestCase):
         found = selftest.discover(Path("/nonexistent/mojolean-tests"), "extra/")
         self.assertEqual(found, {"bad": [], "good": []})
 
-    def test_committed_extra_tests_have_twins(self):
-        found = selftest.discover(ROOT / "tests" / "extra")
-        bad = {n.split("/", 1)[1] for n, _ in found["bad"]}
-        good = {n.split("/", 1)[1] for n, _ in found["good"]}
-        self.assertTrue(bad)
-        self.assertEqual(bad, good)
-
+    def test_committed_extra_tests_are_the_generated_ones(self):
+        extra = selftest.discover(ROOT / "tests" / "extra")
+        bad, good = ({path.stem for _, path in extra[kind]} for kind in ("bad", "good"))
+        only_good = {"records", "records-general"}
+        self.assertEqual(bad, gen.TESTS.keys() - only_good)
+        self.assertLessEqual(only_good, good)
+        self.assertLessEqual(good, gen.TESTS.keys())
 
 class SummaryLineTest(unittest.TestCase):
     def test_crash_keeps_the_error_not_the_stack_frame(self):
