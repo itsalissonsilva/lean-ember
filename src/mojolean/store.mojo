@@ -647,7 +647,7 @@ def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
 """Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
-are longer, but doubling it would take 256 MB or more. Mathlib fills 2^27 slots to 88%."""
+are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 slots to 88%."""
 
 comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
 """An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
