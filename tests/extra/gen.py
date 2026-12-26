@@ -1082,6 +1082,7 @@ RECORDS = {  # name: (good record, bad record), after name 1, level 1 and expres
     "integer-uint64": (_parent_record(b"0"), _parent_record(b"18446744073709551616")),
     "integer-uint64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"18446744073709551616", b'"z":0,')),
     "integer-int64": (_parent_record(b'0,"pre":0'), _parent_record(b'9223372036854775808,"pre":0')),
+    "integer-int64-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"9223372036854775808", b'"z":0,')),
     "integer-negative": (_parent_record(b"0"), _parent_record(b"-1")),
     "integer-negative-general": (_parent_record(b"0", b'"z":0,'), _parent_record(b"-1", b'"z":0,')),
     "bvar-range": (b'{"ie":1,"bvar":0}', b'{"ie":1,"bvar":4294967295}'),
@@ -1135,9 +1136,10 @@ def inductive_flag(bad, prelude, flag, value, meta=META):
     return x
 
 
-def structure(x, name, fields, sort, levels=(), large=True):
+def structure(x, name, fields, sort, levels=(), large=True, **flags):
     """Declare `inductive name.{levels} : Sort sort` with a constructor `mk` with the given fields
-    (`levels` must not have a `u`: Lean names the recursor's own level so).
+    (`levels` must not have a `u`: Lean names the recursor's own level so). `flags` replace those
+    of the type.
     With `large`, its recursor eliminates into every universe, otherwise into Prop."""
     b, v, n = x.name("x"), x.bvar, len(fields)
     ind, mk, rec, w = x.name(name), x.name(name, "mk"), x.name(name, "rec"), x.name("u")
@@ -1154,22 +1156,68 @@ def structure(x, name, fields, sort, levels=(), large=True):
     minor = over_fields(x.pi, x.app(v(n), x.app(x.const(mk, *us), *vars_)))
     rule = x.lam(b, motive, x.lam(b, minor, over_fields(x.lam, x.app(v(n), *vars_))))
     shared = {"isUnsafe": False, "numParams": 0}
-    eta = large and x.rows[0] is META_438
+    new = x.rows[0] is META_438
+    eta = large and new
     x.rows.append({"inductive": {
         "ctors": [{**shared, "cidx": 0, "induct": ind, "levelParams": [*levels], "name": mk, "numFields": n,
                    "type": over_fields(x.pi, I)}],
-        "recs": [{**shared, "all": [ind], "k": False, "levelParams": [w, *levels] if large else [*levels],
+        "recs": [{**shared, "all": [ind], "k": flags.get("isK", False), "levelParams": [w, *levels] if large else [*levels],
                   "name": rec, "numIndices": 0, "numMinors": 1, "numMotives": 1,
-                  "rules": [{"ctor": mk, "nfields": n, "rhs": rule}],
+                  # since Lean 4.38, only recursors into every universe have rules
+                  "rules": [{"ctor": mk, "nfields": n, "rhs": rule}] if large or not new else [],
                   "type": x.pi(b, motive, x.pi(b, minor, x.pi(b, I, x.app(v(2), v(0)))))}],
         "types": [{**shared, "all": [ind], "ctors": [mk], "hasEta": eta, "hasLargeElim": large,
                    "hasProjections": eta, "isImpredicative": False, "isK": False, "isRec": False,
                    "isReflexive": False, "levelParams": [*levels], "name": ind, "numIndices": 0, "numNested": 0,
-                   "type": x.sort(sort)}]}})
+                   "type": x.sort(sort), **flags}]}})
     return I, x.const(mk, *us)
 
 
-def byte_array(bad, digits=b"0aff", field_is_array=True):
+def structure_flags(bad, good, wrong, sort=1):
+    """The flags Lean 4.38 exports for an inductive type are checked. `S : Sort sort` has one field,
+    `A : Sort sort`, and is declared with the flags `good` or `wrong`."""
+    x = Export(META_438)
+    x.axiom(x.name("A"), x.sort(x.lnum(sort)))
+    flags = wrong if bad else good
+    structure(x, "S", [x.const(x.name("A"))], x.lnum(sort), large=flags.get("hasLargeElim", True), **flags)
+    return x
+
+
+def mutual_flags(bad, flag):
+    """Mutual inductive types, here two empty ones, must agree on some flags."""
+    x = Export(META_438)
+    b, v, u, type_ = x.name("x"), x.bvar, x.name("u"), x.sort(x.lnum(1))
+    names = [x.name("A"), x.name("B")]
+    recs, types = [], []
+    for i, n in enumerate(names):
+        rec_type = x.pi(b, x.const(n), x.app(v(2 - i), v(0)))
+        for m in reversed(names):
+            rec_type = x.pi(b, x.pi(b, x.const(m), x.sort(x.lparam(u))), rec_type)
+        shared = {"all": names, "isUnsafe": False, "numIndices": 0, "numParams": 0}
+        recs.append({**shared, "k": False, "levelParams": [u], "name": x.name("AB"[i], "rec"), "numMinors": 0,
+                     "numMotives": 2, "rules": [], "type": rec_type})
+        types.append({**shared, "ctors": [], "hasEta": False, "hasLargeElim": True, "hasProjections": False,
+                      "isImpredicative": False, "isK": False, "isRec": False, "isReflexive": False, "levelParams": [], "name": n,
+                      "numNested": 0, "type": type_})
+    if bad:
+        types[1][flag] = True
+    x.rows.append({"inductive": {"ctors": [], "recs": recs, "types": types}})
+    return x
+
+
+def proj_flag(bad):
+    """A type declared without projections has none."""
+    x = Export(META_438)
+    A, S, a = x.const(x.name("A")), x.name("S"), x.name("a")
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    x.axiom(a, A)
+    _, mk = structure(x, "S", [A], x.lnum(1), hasProjections=not bad, hasEta=False)
+    struct = {"typeName": S, "idx": 0, "struct": x.app(mk, x.const(a))}
+    x.defn(x.name("bad" if bad else "good"), A, x._expr(("proj", *struct.values()), {"proj": struct}))
+    return x
+
+
+def byte_array(bad, digits=b"0aff", field_is_array=True, declared=True):
     """A byte array literal is hexadecimal and needs `structure ByteArray (data : Array UInt8)`."""
     x = Export(META_438)
     one, byte, array = x.lnum(1), x.name("UInt8"), x.name("Array")
@@ -1177,7 +1225,8 @@ def byte_array(bad, digits=b"0aff", field_is_array=True):
     x.axiom(array, x.pi(x.name("x"), x.sort(x.lsucc(x.lparam(x.name("v")))), x.sort(one)))
     x.rows[-1]["axiom"]["levelParams"] = [x.name("v")]
     bytes_ = x.const(byte)
-    structure(x, "ByteArray", [x.app(x.const(array, 0), bytes_) if field_is_array or not bad else bytes_], one)
+    if declared or not bad:
+        structure(x, "ByteArray", [x.app(x.const(array, 0), bytes_) if field_is_array or not bad else bytes_], one)
     x.rows.append(b'{"ie":%d,"byteArrayVal":"%s"}' % (len(x.exprs), digits if bad else b"0aff"))
     return x
 
@@ -1222,6 +1271,8 @@ def proj_two_constructors(bad, prelude):
     return x
 
 
+_PROP_FLAGS = {"hasLargeElim": False, "hasEta": False, "hasProjections": False, "isImpredicative": False}
+
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
@@ -1262,6 +1313,19 @@ TESTS = {
     "byte-array-digits": lambda bad, prelude: byte_array(bad, b"0aFf"),
     "byte-array-odd": lambda bad, prelude: byte_array(bad, b"0af"),
     "byte-array-type": lambda bad, prelude: byte_array(bad, field_is_array=False),
+    "byte-array-missing": lambda bad, prelude: byte_array(bad, declared=False),
+    "flag-eta": lambda bad, prelude: structure_flags(bad, {}, {"hasEta": True, "hasProjections": False}),
+    "flag-projections": lambda bad, prelude: inductive_flag(bad, prelude, "hasProjections", True, META_438),
+    "flag-impredicative-type": lambda bad, prelude: structure_flags(
+        bad, {}, {"isImpredicative": True, "hasLargeElim": False}),
+    "flag-impredicative-large": lambda bad, prelude: structure_flags(
+        bad, _PROP_FLAGS, {**_PROP_FLAGS, "isImpredicative": True, "hasLargeElim": True}, 0),
+    "flag-large-elim": lambda bad, prelude: structure_flags(
+        bad, _PROP_FLAGS, {**_PROP_FLAGS, "hasLargeElim": True}, 0),
+    "flag-k": lambda bad, prelude: structure_flags(bad, _PROP_FLAGS, {**_PROP_FLAGS, "isK": True}, 0),
+    "flag-mutual-impredicative": lambda bad, prelude: mutual_flags(bad, "isImpredicative"),
+    "flag-mutual-k": lambda bad, prelude: mutual_flags(bad, "isK"),
+    "flag-no-projections": lambda bad, prelude: proj_flag(bad),
     "occurrence-levels": lambda bad, prelude: occurrence_levels(bad),
     "proj-data-of-proof": lambda bad, prelude: proj_of_proof(bad, 0),
     "proj-dependent-of-proof": lambda bad, prelude: proj_of_proof(bad, 1),
@@ -1273,13 +1337,16 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
                     "missing-level-projection", "missing-level-unit-like",
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
                     "json-utf8-continuation", "json-utf8-overlong",
-                    "is-rec-flag", "is-reflexive-flag", "missing-flag"}
+                    "is-rec-flag", "is-reflexive-flag", "missing-flag", "flag-eta", "flag-projections",
+                    "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k"}
 
 # Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
 # array literals are newer.
 OFFICIAL_REJECTS = {"integer-uint64-general", "integer-negative-general", "integer-int64",
+                    "integer-int64-general", "byte-array-missing",
                     "two-indices-general", "level-operands",
-                    "byte-array-digits", "byte-array-odd", "byte-array-type"}
+                    "byte-array-digits", "byte-array-odd", "byte-array-type",
+                    "flag-impredicative-large", "flag-large-elim", "flag-k"}
 
 
 def check_official(leanchecker):
