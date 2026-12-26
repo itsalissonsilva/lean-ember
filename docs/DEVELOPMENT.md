@@ -64,14 +64,14 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 
 | Value | Meaning |
 | --- | --- |
-| `base` (default) | `tc.mojo` |
-| `fast` | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
+| `base` | `tc.mojo` (slower on large exports, less memory on `init` and `std`) |
+| `fast` (default) | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
 | `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
 
 `tests/unit/test_engine.py` requires the same output from all three, and `both` must catch
 a build whose fast engine accepts everything (`-D FAST_BUG`). With `-D FAST_WHY`, the checker
 prints each declaration the fast engine leaves, and why. CI also runs the suite and the extra
-tests with `--engine both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
+tests with `base` and `both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
 small evaluation cache (`-D EVAL_BITS`).
 
 ## Worker processes

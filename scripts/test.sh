@@ -43,8 +43,10 @@ unit_tests() {
 }
 
 nat_tests() {
-  python3 tests/unit/test_nat_primitives.py "$1" "$2"
-  python3 tests/unit/test_nat_releases.py "$1"
+  for engine in fast base; do
+    python3 tests/unit/test_nat_primitives.py "$1" "$2" --engine $engine
+    python3 tests/unit/test_nat_releases.py "$1" --engine $engine
+  done
 }
 
 # extra_tests CHECKER JSON: run tests/extra/ and fail unless every test is correct (a rejected
@@ -133,15 +135,17 @@ print(d["tarball_url"])')
   # (-D TASK_BATCH), so declarations are checked against the environment before them, not the
   # environment as read so far. Its low step bound for inductives read while declarations wait
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
-  # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 7/8.
+  # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 15/16.
   echo "== hash maps, Nat primitive checks, Arena suite, ratchet and extra tests, every index checked and every declaration checked at the end"
   mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
     -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
     -I src src/main.mojo -o build/mojolean-checked
-  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats --engine base)
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
+  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+  grep -q " fast [1-9]" <<<"$stats"  # the fast engine is the default
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
   python3 tests/unit/test_streaming.py build/mojolean-checked
   nat_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
@@ -151,17 +155,19 @@ print(d["tarball_url"])')
   python3 tests/check_ratchet.py build/arena-results-checked.json --suite "$PIN/suite"
   extra_tests build/mojolean-checked build/arena-extra-checked.json
 
-  # The fast engine must not change a verdict or a diagnostic. In this build its sessions are
-  # short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
-  echo "== both engines: step count, Arena suite and extra tests"
+  # The fast engine must not change a verdict or a diagnostic of the base engine. In this build
+  # its sessions are short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
+  echo "== base engine and both: step count, Arena suite and extra tests"
   python3 tests/unit/test_engine_steps.py build/mojolean-checked "$PIN/suite/good/bugs/nat-shift-huge.ndjson"
-  rm -f build/arena-results-both.json build/arena-extra-both.json
-  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=both \
-    --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-both.json || true
-  python3 tests/compare_results.py build/arena-results-checked.json build/arena-results-both.json
-  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=both \
-    --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-extra-both.json || true
-  python3 tests/compare_results.py build/arena-extra-checked.json build/arena-extra-both.json
+  for engine in base both; do
+    rm -f build/arena-results-$engine.json build/arena-extra-$engine.json
+    python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=$engine \
+      --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-$engine.json || true
+    python3 tests/compare_results.py build/arena-results-checked.json build/arena-results-$engine.json
+    python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--engine --checker-option=$engine \
+      --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-extra-$engine.json || true
+    python3 tests/compare_results.py build/arena-extra-checked.json build/arena-extra-$engine.json
+  done
 
   # The same build with worker processes (--jobs 4) must give every verdict and diagnostic the
   # build gave without them. Workers start on as few as 64 queued declarations (-D PAR_BATCH),

@@ -82,7 +82,7 @@ def main():
     var show_stats = False
     var jobs = 1
     var expect_jobs = False
-    var engine = ENGINE_BASE
+    var engine = ENGINE_FAST
     var expect_engine = False
     for i in range(1, len(args)):
         var arg = String(args[i])
@@ -112,7 +112,7 @@ def main():
         if options and (arg == "--help" or arg == "-h"):
             print("usage: mojolean [--engine E] [--jobs N] [--stats] [--] FILE.ndjson")
             print("Check declarations in a Lean 4 NDJSON export.")
-            print("  --engine E   base (default), fast (experimental; base checks what it does not accept),")
+            print("  --engine E   fast (default; base checks what it does not accept), base,")
             print("               or both (fails if only fast accepts).")
             print("  --jobs N     Check declarations in N worker processes (default 1: none; Linux).")
             print("  --stats      Print work counters when built with -D STATS.")
