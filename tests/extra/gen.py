@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the extra Arena-style tests in tests/extra/{good,bad}/.
 
-    python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson
+    python3 tests/extra/gen.py PATH/TO/good/init-prelude.ndjson [OUTPUT_DIRECTORY]
 
 Each bad test targets a kernel rule that no Arena bad test exercised (see
 tests/mutation/expected.json), and has a good twin that differs only in the point under test
@@ -1487,13 +1487,14 @@ def check_official(leanchecker):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--check-official":
         return check_official(sys.argv[2])
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     prelude = Path(sys.argv[1])
+    out = Path(sys.argv[2]) if len(sys.argv) == 3 else HERE
     good = {}  # contents: test, so that bad tests with the same good one share its file
     for name, make in TESTS.items():
         for bad in (False, True):
-            path = HERE / ("bad" if bad else "good") / f"{name}.ndjson"
+            path = out / ("bad" if bad else "good") / f"{name}.ndjson"
             export = make(bad, prelude)
             data = export.data() if export else None
             path.unlink(missing_ok=True)
@@ -1501,7 +1502,7 @@ def main():
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-            print(f"wrote {path.relative_to(HERE)}")
+            print(f"wrote {path.relative_to(out)}")
 
 
 if __name__ == "__main__":

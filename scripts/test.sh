@@ -45,6 +45,13 @@ nat_tests() {
   python3 tests/unit/test_nat_releases.py "$1"
 }
 
+# generated_tests PRELUDE: tests/extra/ must be what its generator writes.
+generated_tests() {
+  rm -rf build/extra-generated
+  python3 tests/extra/gen.py "$1" build/extra-generated > /dev/null
+  for kind in good bad; do diff -r "build/extra-generated/$kind" "tests/extra/$kind"; done
+}
+
 # extra_tests CHECKER JSON: run tests/extra/ and fail unless every test is correct (a rejected
 # good test fails too, not only an accepted bad one).
 extra_tests() {
@@ -137,6 +144,7 @@ release_part() {
   python3 tests/check_ratchet.py build/arena-results.json --suite "$PIN/suite"
 
   echo "== extra tests"
+  generated_tests "$PIN/suite/good/init-prelude.ndjson"
   extra_tests build/mojolean build/arena-extra.json
 }
 
@@ -204,5 +212,6 @@ else
   nat_tests build/mojolean tests/arena/good/init-prelude.ndjson
   mkdir -p results
   python3 tests/run_arena.py --json results/arena-small.json "$@"
+  generated_tests tests/arena/good/init-prelude.ndjson
   extra_tests build/mojolean results/arena-extra.json
 fi

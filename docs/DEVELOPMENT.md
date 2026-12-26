@@ -74,7 +74,7 @@ which runs each part (`--part`) on its own machine:
 | Part | Runs |
 | --- | --- |
 | `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
-| `checked` | the same tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
+| `checked` | the hash map, streaming, Nat primitive, pinned Arena and extra tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
 | `workers` | the checked build with `--jobs 4` |
 | `compare` | after the others: `workers` must give the verdicts and diagnostics of `checked` |
 
