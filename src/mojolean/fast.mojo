@@ -86,8 +86,11 @@ def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool)
 
 @always_inline
 def enter(mut k: Kernel) raises:
-    """Count a step and a level of recursion. The caller subtracts the level when it returns."""
-    k.tick()
+    """Count a step, the values made since the last one, and a level of recursion. The caller
+    subtracts the level when it returns."""
+    var size = k.vals.size()
+    k.charge(1 + size - k.vals.counted)
+    k.vals.counted = size
     k.vals.depth += 1
     if k.vals.depth > MAX_DEPTH:
         raise Error("too deep")
@@ -317,12 +320,13 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
     return f
 
 
-def push_args(mut k: Kernel, v: UInt32) -> UInt32:
+def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
     """Put the arguments of `v` on the stack, and return its head."""
     var f = v
     while k.vals.k(f) == V_APP:
         k.vals.stack.append(k.vals.gb(f))
         f = k.vals.ga(f)
+    k.charge(len(k.vals.stack) // 16)
     return f
 
 
@@ -363,12 +367,13 @@ def head_const(k: Kernel, v: UInt32) -> Int:
     return Int(k.vals.ga(f)) if k.vals.k(f) == V_CONST else -1
 
 
-def args_of(k: Kernel, v: UInt32) -> List[UInt32]:
+def args_of(mut k: Kernel, v: UInt32) raises -> List[UInt32]:
     var n = 0
     var f = v
     while k.vals.k(f) == V_APP:
         n += 1
         f = k.vals.ga(f)
+    k.charge(n // 16)
     var args = List[UInt32](length=n, fill=0)
     f = v
     while n > 0:
@@ -709,7 +714,7 @@ def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
     var s = k.str_at(k.vals.ga(v))
-    k.charge(s.byte_length())
+    k.charge(8 * s.byte_length())  # each character makes several values
     var levels: List[UInt32] = [k.levels.zero()]
     var ll = k.lls.intern(levels, k.levels)
     var char = constant(k, k.n_Char, 0)
@@ -803,8 +808,8 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
     for j in range(len(r.rule_ctor)):
         if r.rule_ctor[j] != k.env.consts[c].name:
             continue
-        var fields = args_of(k, major)
         var nfields = r.rule_nfields[j]
+        var fields = args_of(k, major)
         if nfields > len(fields):
             return NONE
         var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), k.vals.gb(head(k, v))))
@@ -915,8 +920,8 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     for j in range(len(rec.rule_ctor)):
         if rec.rule_ctor[j] != k.env.consts[c].name:
             continue
-        var fields = args_of(k, major)
         var nfields = rec.rule_nfields[j]
+        var fields = args_of(k, major)
         if len(fields) < nfields:
             return NONE
         var minor = args[k.env.consts[i].cases_minors[j]]
@@ -1060,7 +1065,11 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     """Whether two applications have the same number of arguments, and equal ones."""
     var t = t0
     var s = s0
+    var n = 0
     while k.vals.k(t) == V_APP and k.vals.k(s) == V_APP:
+        n += 1
+        if n % 16 == 0:
+            k.tick()
         if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):
             return False
         t = k.vals.ga(t)
@@ -1322,8 +1331,9 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     ref ctor = k.env.consts[Int(k.vals.ga(c))]
     if not k.lean_438_rules:
         return ctor.num_fields == 0
+    var num_params = ctor.num_params
     var args = args_of(k, type)
-    if len(args) != ctor.num_params:
+    if len(args) != num_params:
         return False
     var fields = value_type(k, c)
     for j in range(len(args)):
