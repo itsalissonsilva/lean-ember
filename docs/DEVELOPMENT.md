@@ -64,7 +64,7 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 
 | Value | Meaning |
 | --- | --- |
-| `base` | `tc.mojo` (slower on large exports, less memory on small ones) |
+| `base` | `tc.mojo` (slower on large exports, less memory on `init` and `std`) |
 | `fast` (default) | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
 | `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
 
