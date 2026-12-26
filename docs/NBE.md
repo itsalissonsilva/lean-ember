@@ -18,9 +18,10 @@ A memo about a term in an environment leaves out the first variables of the envi
 term does not read (`memo_key`). Before, over half of the applications evaluated on `std` gave a
 value that was already there.
 
-A closure keeps only the variables that its term reads (`trim`). The variables that a comparison
-creates are numbered after those in its two sides, so an unread one used to make copies of the same
-comparison, exponentially many in the Arena test `fueled-chain`.
+A closure forgets the variables that its term does not read (`trim`), except those after the first
+31 if it reads one of them. The variables that a comparison creates are numbered after those in its two sides, so unread ones
+raised those numbers and the same comparison was repeated with new ones, exponentially often in
+the Arena test `fueled-chain`.
 
 The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see

@@ -1213,6 +1213,26 @@ def read_variable(bad, unread, inner):
     return x
 
 
+def closure_variables(bad, left, right):
+    """`∀ …, P (H fun z => l) → P (H fun z => r)` by the identity, with `H : (A → A) → A`. `l` is
+    bound variable `left`; `r` is `right` in the bad test. 0 is `z`, which comparing the lambdas
+    creates."""
+    x = Export()
+    n, z = x.name, x.name("z")
+    x.axiom(n("A"), x.sort(x.lnum(1)))
+    A = x.const(n("A"))
+    x.axiom(n("P"), x.pi(z, A, x.sort(0)))
+    x.axiom(n("H"), x.pi(z, x.pi(z, A, A), A))
+    prop = lambda i: x.app(x.const(n("P")), x.app(x.const(n("H")), x.lam(z, A, x.bvar(i))))
+    shifted = lambda i: i + 1 if i else 0  # under the hypothesis
+    r = right if bad else left
+    stmt, proof = x.pi(z, prop(left), prop(shifted(r))), x.lam(z, prop(left), x.bvar(0))
+    for _ in range(max(left, right)):
+        stmt, proof = x.pi(z, A, stmt), x.lam(z, A, proof)
+    x.thm(n("bad" if bad else "good"), stmt, proof)
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1338,6 +1358,8 @@ TESTS = {
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
     "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),
+    "closure-variable": lambda bad, prelude: closure_variables(bad, 6, 5),
+    "closure-new-variable": lambda bad, prelude: closure_variables(bad, 0, 1),
     "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
     "loose-partial-value": lambda bad, prelude: loose_value(bad, "partial"),
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),
