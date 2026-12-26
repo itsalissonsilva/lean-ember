@@ -229,6 +229,7 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
             if lparams[i] == a:
                 r = k.lls.at(k.vals.envs.at(root).b, i)
                 break
+        walked(k, len(k.env.consts[Int(k.vals.envs.at(root).a)].lparams))
     elif kind == L_SUCC:
         r = k.levels.succ(level_in(k, a, root))
     else:
@@ -250,6 +251,7 @@ def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
     if hit != EMPTY32:
         return hit
     var ls = k.lls.get(ll)
+    walked(k, len(ls))
     for i in range(len(ls)):
         ls[i] = level_in(k, ls[i], root)
     var r = k.lls.intern(ls, k.levels)
@@ -521,7 +523,7 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type))
     for j in range(idx):
         r = whnf_pi(k, r)
-        if maybe_prop and k.exprs.has_loose_bvar(k.exprs.gb(k.vals.ga(r)), 0):
+        if maybe_prop and reads_variable(k, k.vals.ga(r)):
             if not is_prop(k, domain(k, r)):
                 raise Error("invalid projection: dependent data field of a proposition")
         r = open(k, r, k.vals.proj(k.vals.field(sname, UInt32(j)), s))
