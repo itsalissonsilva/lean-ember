@@ -75,6 +75,10 @@ comptime TASK_BATCH = get_defined_int["TASK_BATCH", 64]()
 comptime PAR_BATCH = get_defined_int["PAR_BATCH", 2048]()
 comptime PAR_GROWTH = 4
 
+# A worker claims at most this many declarations at a time, fewer from a small batch. Neighbours
+# use the same definitions, and the fast engine keeps their values in the worker that checks them.
+comptime CLAIM = 32
+
 # The memory shared with worker processes (`_launch`): words 0, 1 and 2 are the next queued
 # declaration to claim, the first one that failed (or NO_FAILURE) and how many workers have
 # finished; then each worker has WORKER_WORDS words (the declaration it is checking, the one
@@ -1118,8 +1122,13 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
     var first = ld.next_task
     var mark_lc = k.lc_size()
     k.freeze()
+    var claim = max(1, min(CLAIM, n // (8 * ld.jobs)))
+    var i = 0
+    var claimed = 0  # the end of the declarations claimed; `i` is the next of them
     while True:
-        var i = Int(sh.word(0)[].fetch_add(1))
+        if i == claimed:
+            i = Int(sh.word(0)[].fetch_add(Int64(claim)))
+            claimed = i + claim
         if i >= n or i > Int(sh.word(1)[].load()):
             break
         sh.word(at)[].store(Int64(i))
@@ -1145,6 +1154,7 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
         k.exprs.rollback()
         k.lc_truncate(mark_lc)
         sh.byte(done_at + i)[] = 1
+        i += 1
     var c = k.counters()
     for j in range(N_COUNTERS):
         sh.word(at + 3 + j)[].store(Int64(c[j]))
