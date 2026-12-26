@@ -48,10 +48,28 @@ python3 tests/diff_official.py ~/mojo-lean-data/init.ndjson --official LEANCHECK
 
 The work counters are compiled in only with `-D STATS`, so the default build pays nothing
 for them. With `scripts/build.sh -D STATS`, `build/mojolean FILE.ndjson --stats` prints
-two extra lines after the verdict: totals for `infer`, `whnf`, `whnf_core`, `is_def_eq`
-and interning, then which branch of `is_def_eq_core` answered each call. The counts are
-per call: `retry_whnf_core` hands off to a nested call, which is counted again, so the
-branches add up to the `defeq` total.
+two extra lines after the verdict: totals for `infer`, `whnf`, `whnf_core`, `is_def_eq`,
+interning and the declarations the fast engine accepted and left; then which branch of
+`is_def_eq_core` answered each call. The counts are per call: `retry_whnf_core` hands off
+to a nested call, which is counted again, so the branches add up to the `defeq` total.
+
+## Fast engine
+
+`--engine` selects what checks definitions, theorems, opaques and axioms
+([plan](https://github.com/itsalissonsilva/lean-ember/issues/76)). `Char.ofNat`,
+`String.ofList` and the values of unsafe and partial definitions always go to `tc.mojo`.
+
+| Value | Meaning |
+| --- | --- |
+| `base` | `tc.mojo` (slower on large exports, less memory on `init` and `std`) |
+| `fast` (default) | the fast engine (`fast.mojo`), then `tc.mojo` for each declaration it does not accept |
+| `both` | both; a declaration that only the fast engine accepts ends the run with exit 3 |
+
+`tests/unit/test_engine.py` requires the same output from all three, and `both` must catch
+a build whose fast engine accepts everything (`-D FAST_BUG`). With `-D FAST_WHY`, the checker
+prints each declaration the fast engine leaves, and why. CI also runs the suite and the extra
+tests with `base` and `both` on its checked build, with short sessions (`-D MAX_VALUES`) and a
+small evaluation cache (`-D EVAL_BITS`).
 
 ## Worker processes
 
@@ -76,7 +94,8 @@ which runs each part (`--part`) on its own machine:
 | `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
 | `checked` | the hash map, streaming, Nat primitive, pinned Arena and extra tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
 | `workers` | the checked build with `--jobs 4` |
-| `compare` | after the others: `workers` must give the verdicts and diagnostics of `checked` |
+| `base`, `both` | the checked build with that `--engine` |
+| `compare` | after the others: the last three must give the verdicts and diagnostics of `checked` |
 
 The Arena baseline pins the contents of the suite, so repacking the tarball without
 changing the tests preserves the pin. CI fails on a wrong verdict, a regression

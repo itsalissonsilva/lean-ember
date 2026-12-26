@@ -5,7 +5,8 @@
 `--jobs N` checks declarations in N worker processes while the export is read. The verdict
 and diagnostic are the same as with one job. It needs Linux; elsewhere `--jobs` above 1 is a
 usage error. The default is 1 job (no workers), because the Arena ranks by instruction
-count, not wall time (see [The Arena](#the-arena)).
+count, not wall time (see [The Arena](#the-arena)). The measurements on this page are of the base
+engine (`--engine base`).
 
 ## Reading and checking
 
@@ -88,7 +89,8 @@ before it, so it was read before the fork.
   stopped by a timeout leaves none behind. SIGCHLD is reset to its default, so workers are
   not reaped out of the parent's sight.
 - **Long messages.** Messages longer than 64 KiB are not passed back: the parent checks that
-  task again, which gives the same message.
+  task again, which gives the same message. If the two engines disagree, the message is
+  shortened instead, since what the fast engine accepts depends on the worker's session.
 - **`--stats`** adds up the workers' counters. Some differ from a run with one job, since
   each worker starts its caches afresh. It is printed only on acceptance, so no worker was
   stopped early.

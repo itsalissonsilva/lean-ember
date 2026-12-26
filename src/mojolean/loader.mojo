@@ -31,6 +31,7 @@ from mojolean.env import (
     Q_IND,
 )
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
+from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
 from mojolean.env import NO_LIMIT
 from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
@@ -183,6 +184,7 @@ struct Loader(Movable):
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
+    var engine: UInt8  # `--engine` (fast.mojo)
     var jobs: Int  # worker processes that check queued declarations (1: none, check in-process)
     var flight: List[Flight]  # the batch workers are checking, if any: tasks next_task..launched
     var launched: Int
@@ -204,6 +206,7 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
+        self.engine = ENGINE_FAST
         self.jobs = 1
         self.flight = List[Flight]()
         self.launched = 0
@@ -939,15 +942,28 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
-    check_header_type(k, lps, type, t.safety)
-    if t.kind == T_THM and not is_prop(k, type):
-        reject("theorem type is not a proposition")
-    if t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE:
-        check_value(k, type, value)
-    if t.string_prim:
-        if t.kind == T_HEADER:
-            reject("invalid definition for primitive " + k.name_str(name))
-        check_string_primitive(k, k.env.consts[t.idx].copy())
+    # the value of an unsafe or partial definition is checked in `finish`
+    var has_value = t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE
+    var accepted = False
+    if ld.engine != ENGINE_BASE and not t.string_prim:
+        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, t.kind == T_THM)
+        k.count_fast(accepted)
+        if accepted and ld.engine == ENGINE_FAST:
+            return
+    try:
+        check_header_type(k, lps, type, t.safety)
+        if t.kind == T_THM and not is_prop(k, type):
+            reject("theorem type is not a proposition")
+        if has_value:
+            check_value(k, type, value)
+        if t.string_prim:
+            if t.kind == T_HEADER:
+                reject("invalid definition for primitive " + k.name_str(name))
+            check_string_primitive(k, k.env.consts[t.idx].copy())
+    except err:
+        if accepted:
+            raise Error(String(ENGINES_DISAGREE, err))
+        raise err^
 
 
 def drain(mut k: Kernel, mut ld: Loader) raises:
@@ -1034,6 +1050,9 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
             comptime if FAILURE_DELAY_US > 0:
                 sleep_us(FAILURE_DELAY_US)
             var msg = String(err)
+            if len(msg.as_bytes()) > MSG_BYTES and msg.startswith(ENGINES_DISAGREE):
+                # what the fast engine accepts depends on the values this worker has
+                msg = String(ENGINES_DISAGREE, "(its error is too long to show)")
             var bytes = msg.as_bytes()
             if len(bytes) <= MSG_BYTES:
                 for j in range(len(bytes)):
@@ -1239,7 +1258,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
         if Int(f.sh.word(at + 1)[].load()) == fail:
             var m = Int(f.sh.word(at + 2)[].load())
             if m > MSG_BYTES:
-                # too long to pass back: the check is deterministic, so repeat it here
+                # too long to pass back: `tc.mojo` is deterministic, so repeat it here
                 _check_in_process(k, ld, ld.next_task + 1)
                 raise Error("a declaration that failed in a worker process passed when checked again")
             var bytes = List[UInt8](capacity=m)

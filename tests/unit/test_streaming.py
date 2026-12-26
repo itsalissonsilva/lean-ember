@@ -107,6 +107,8 @@ def main(checker, options):
         ("application multiple indices", before + app[:-1] + b',"ie":5}', 1, "multiple indices"),
         ("application missing argument", before + app.replace(b'"arg":2', b'"arg":9'),
          1, "reference to undefined expression #9"),
+        ("application without an argument", before + b'{"ie":4,"app":{"fn":0}}', 1,
+         "reference to undefined expression #-1"),
         ("application overflow", before + app.replace(b'"fn":3', b'"fn":18446744073709551616'),
          1, "export integer exceeds the unsigned 64-bit range"),
         ("rejection line", split_utf8 + b"\n".join(BAD[:-1]) + b"\n\n" + BAD[-1],

@@ -8,17 +8,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def run(checker, directory, label, rows, code=0, diagnostic="accepted"):
+def run(command, directory, label, rows, code=0, diagnostic="accepted"):
     path = directory / f"{label}.ndjson"
     with path.open("w", encoding="utf-8") as out:
         for row in rows:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
-    result = subprocess.run([checker, path], capture_output=True, text=True, timeout=30)
+    result = subprocess.run([*command, path], capture_output=True, text=True, timeout=30)
     if result.returncode != code or diagnostic not in result.stdout:
         raise AssertionError(f"{label}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
 
-def main(checker, prelude):
+def main(command, prelude):
     rows = []
     names = {0: ()}
     native = {}
@@ -84,26 +84,26 @@ def main(checker, prelude):
     add_name, sub_name = add["name"], rows[native["sub"]]["def"]["name"]
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        run(checker, directory, "standard-prelude", [*rows, *rfl_theorem(add_name, 1, 2, 3)])
+        run(command, directory, "standard-prelude", [*rows, *rfl_theorem(add_name, 1, 2, 3)])
         # Only native reduction gets this far: unfolding would run out of fuel and decline.
-        run(checker, directory, "standard-prelude-native", [*rows, *rfl_theorem(add_name, 2**80, 2**80, 2**81)])
-        run(checker, directory, "nat-axiom", [*rows[:nat_decl], nat_axiom], 1, "invalid declaration for Nat primitive Nat")
+        run(command, directory, "standard-prelude-native", [*rows, *rfl_theorem(add_name, 2**80, 2**80, 2**81)])
+        run(command, directory, "nat-axiom", [*rows[:nat_decl], nat_axiom], 1, "invalid declaration for Nat primitive Nat")
         altered_nat = {**nat_export, "types": [{**nat_export["types"][0], "ctors": nat_export["types"][0]["ctors"][::-1]}]}
-        run(checker, directory, "nat-constructors", [*rows[:nat_decl], {"inductive": altered_nat}], 1, "invalid primitive inductive Nat")
-        run(checker, directory, "nat-add-axiom", [*rows[:add_index], add_axiom], 1, "invalid declaration for Nat primitive Nat.add")
+        run(command, directory, "nat-constructors", [*rows[:nat_decl], {"inductive": altered_nat}], 1, "invalid primitive inductive Nat")
+        run(command, directory, "nat-add-axiom", [*rows[:add_index], add_axiom], 1, "invalid declaration for Nat primitive Nat.add")
         # A primitive that differs from the reference is checked and unfolded, never reduced
         # natively: with `Nat.add x y := y`, `Nat.add 1 2` is 2, not 3.
         modified_add = {"def": {**add, "value": next_expr + 2}}
         altered = [*rows[:add_index], variable, identity, constant, modified_add]
-        run(checker, directory, "nat-add-body", [*altered, *rfl_theorem(add_name, 1, 2, 2)])
-        run(checker, directory, "nat-add-body-native", [*altered, *rfl_theorem(add_name, 1, 2, 3)], 1, "rejected: natTest")
+        run(command, directory, "nat-add-body", [*altered, *rfl_theorem(add_name, 1, 2, 2)])
+        run(command, directory, "nat-add-body-native", [*altered, *rfl_theorem(add_name, 1, 2, 3)], 1, "rejected: natTest")
         # The same holds when only a dependency differs: with `Nat.pred x := x`, `Nat.sub 3 1` is 3.
         modified_pred = {"def": {**pred, "value": next_expr + 1}}
         altered = [*rows[:pred_index], variable, identity, modified_pred, *rows[pred_index + 1:]]
-        run(checker, directory, "nat-sub-helper", [*altered, *rfl_theorem(sub_name, 3, 1, 3)])
-        run(checker, directory, "nat-sub-helper-native", [*altered, *rfl_theorem(sub_name, 3, 1, 2)], 1, "rejected: natTest")
+        run(command, directory, "nat-sub-helper", [*altered, *rfl_theorem(sub_name, 3, 1, 3)])
+        run(command, directory, "nat-sub-helper-native", [*altered, *rfl_theorem(sub_name, 3, 1, 2)], 1, "rejected: natTest")
     print("Nat primitive validation: 9 cases passed")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]))
+    main([sys.argv[1], *sys.argv[3:]], Path(sys.argv[2]))

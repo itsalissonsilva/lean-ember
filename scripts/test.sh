@@ -2,7 +2,7 @@
 # Build and test locally, or reproduce the CI checks against the pinned Arena suite.
 #   scripts/test.sh [Arena runner options]
 #   scripts/test.sh --ci [--part PART] [--jobs N] [--timeout SECONDS]
-# The CI workflow runs each PART (release, checked, workers) on its own machine, then `compare`
+# The CI workflow runs each PART (release, checked, base, both, workers) on its own machine, then `compare`
 # on their results. Without --part, all of them run here.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -23,6 +23,10 @@ unit_tests() {
     python3 tests/unit/test_streaming.py build/mojolean --jobs 4
   fi
 
+  echo "== engines"
+  mojo build -O1 -D FAST_BUG -I src src/main.mojo -o build/mojolean-bug
+  python3 tests/unit/test_engine.py build/mojolean build/mojolean-bug
+
   echo "== bignat"
   mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
   python3 tests/unit/test_bignat.py build/bignat_cli 3000
@@ -41,8 +45,10 @@ unit_tests() {
 }
 
 nat_tests() {
-  python3 tests/unit/test_nat_primitives.py "$1" "$2"
-  python3 tests/unit/test_nat_releases.py "$1"
+  for engine in fast base; do
+    python3 tests/unit/test_nat_primitives.py "$1" "$2" --engine $engine
+    python3 tests/unit/test_nat_releases.py "$1" --engine $engine
+  done
 }
 
 # generated_tests PRELUDE: tests/extra/ must be what its generator writes.
@@ -79,10 +85,11 @@ run_ci() {
   done
 
   case "$PART" in
-    all) pinned_suite; release_part; build_checked; checked_part; workers_part; compare_part ;;
+    all) pinned_suite; release_part; build_checked; checked_part; engine_part base; engine_part both; workers_part; compare_part ;;
     release) pinned_suite; release_part ;;
     checked) pinned_suite; build_checked; checked_part ;;
     workers) pinned_suite; build_checked; workers_part ;;
+    base|both) pinned_suite; build_checked; engine_part "$PART" ;;
     compare) compare_part ;;
     *) echo "unknown part $PART" >&2; exit 2 ;;
   esac
@@ -159,23 +166,43 @@ build_checked() {
   # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 15/16.
   echo "== build with every index checked and every declaration checked at the end"
   mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
-    -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -I src src/main.mojo -o build/mojolean-checked
+    -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
+    -I src src/main.mojo -o build/mojolean-checked
 }
 
 checked_part() {
   echo "== checked build: hash maps, Nat primitive checks, Arena suite, ratchet and extra tests"
-  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats --engine base)
   grep -q "^stats: infer [1-9]" <<<"$stats"
   grep -q " rollbacks [1-9]" <<<"$stats"
   grep -q "^stats: defeq settled by same [1-9]" <<<"$stats"
+  stats=$(build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson" --stats)
+  grep -q " fast [1-9]" <<<"$stats"  # the fast engine is the default
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
   python3 tests/unit/test_streaming.py build/mojolean-checked
+  python3 tests/unit/test_engine_steps.py build/mojolean-checked "$PIN/suite/good/bugs/nat-shift-huge.ndjson"
   nat_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   rm -f build/arena-results-checked.json
   python3 tests/run_arena.py --checker build/mojolean-checked --tests "$PIN/suite" --jobs "$JOBS" \
     --timeout "$TIMEOUT" --json build/arena-results-checked.json || true
   python3 tests/check_ratchet.py build/arena-results-checked.json --suite "$PIN/suite"
   extra_tests build/mojolean-checked build/arena-extra-checked.json
+}
+
+# engine_part ENGINE: the fast engine must not change a verdict or a diagnostic of the base engine.
+# In the checked build its sessions are short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
+engine_part() {
+  echo "== --engine $1: Arena suite and extra tests"
+  results_with "$1" --engine "$1"
+}
+
+# results_with NAME OPTION VALUE: the results of the checked build with an option, for compare_part.
+results_with() {
+  rm -f "build/arena-results-$1.json" "build/arena-extra-$1.json"
+  python3 tests/run_arena.py --checker build/mojolean-checked "--checker-option=$2" "--checker-option=$3" \
+    --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json "build/arena-results-$1.json" || true
+  python3 tests/run_arena.py --checker build/mojolean-checked "--checker-option=$2" "--checker-option=$3" \
+    --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json "build/arena-extra-$1.json" || true
 }
 
 workers_part() {
@@ -187,18 +214,17 @@ workers_part() {
   [ "$(uname)" = Linux ] || return 0  # workers need Linux
   echo "== worker processes: streaming input, Arena suite and extra tests with --jobs 4"
   python3 tests/unit/test_streaming.py build/mojolean-checked --jobs 4
-  rm -f build/arena-results-jobs.json build/arena-extra-jobs.json
-  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--jobs --checker-option=4 \
-    --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-results-jobs.json || true
-  python3 tests/run_arena.py --checker build/mojolean-checked --checker-option=--jobs --checker-option=4 \
-    --tests tests/extra --jobs "$JOBS" --timeout "$TIMEOUT" --json build/arena-extra-jobs.json || true
+  results_with jobs --jobs 4
 }
 
 compare_part() {
-  [ "$(uname)" = Linux ] || return 0  # see workers_part
-  echo "== the results with worker processes are those without them"
-  python3 tests/compare_results.py build/arena-results-checked.json build/arena-results-jobs.json
-  python3 tests/compare_results.py build/arena-extra-checked.json build/arena-extra-jobs.json
+  others=(base both)
+  [ "$(uname)" != Linux ] || others+=(jobs)  # see workers_part
+  for other in "${others[@]}"; do
+    echo "== the results with $other are those of the checked build"
+    python3 tests/compare_results.py build/arena-results-checked.json "build/arena-results-$other.json"
+    python3 tests/compare_results.py build/arena-extra-checked.json "build/arena-extra-$other.json"
+  done
 }
 
 JOBS=$(nproc 2>/dev/null || echo 4)
