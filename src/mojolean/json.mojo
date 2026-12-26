@@ -6,6 +6,12 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 (escapes resolved) only when a caller asks for their value.
 """
 
+from std.bit import count_trailing_zeros
+from std.memory import pack_bits
+
+comptime LINE_SCAN = 32
+"""Bytes compared at a time in the search for the end of a line."""
+
 comptime J_NULL: UInt8 = 0
 comptime J_FALSE: UInt8 = 1
 comptime J_TRUE: UInt8 = 2
@@ -24,6 +30,11 @@ comptime INT_MAX_UNSIGNED: UInt64 = 0x7FFFFFFFFFFFFFFF
 @always_inline
 def _append_overflows(value: UInt64, digit: UInt64) -> Bool:
     return value > UINT64_DECIMAL_PREFIX or (value == UINT64_DECIMAL_PREFIX and digit > 5)
+
+
+@always_inline
+def _differ[n: Int](p: ImmPointer[UInt8, _], q: ImmPointer[UInt8, _], at: Int) -> Bool:
+    return any(p.unsafe_offset(at).unsafe_load[n]().ne(q.unsafe_offset(at).unsafe_load[n]()))
 
 
 struct Json(Movable):
@@ -59,8 +70,15 @@ struct Json(Movable):
 
     def line_end(self, start: Int, limit: Int) -> Int:
         """Find the next newline between `start` and `limit`, or return `limit`."""
+        debug_assert(0 <= start and limit <= len(self.buf))
         var i = start
-        while i < limit and self.buf[i] != 10:
+        var p = self.buf.unsafe_ptr()
+        while i + LINE_SCAN <= limit:
+            var newlines = p.unsafe_offset(i).unsafe_load[LINE_SCAN]().eq(10)
+            if any(newlines):
+                return i + Int(count_trailing_zeros(pack_bits(newlines)))
+            i += LINE_SCAN
+        while i < limit and p.unsafe_offset(i)[] != 10:
             i += 1
         return i
 
@@ -281,18 +299,22 @@ struct Json(Movable):
         if self.pos + n > self.end:
             return False
         debug_assert(self.end <= len(self.buf))
-        # Eight bytes at a time while they last
         var p = self.buf.unsafe_ptr().unsafe_offset(self.pos)
         var q = bytes.unsafe_ptr()
-        var i = 0
-        while i + 8 <= n:
-            if any(p.unsafe_offset(i).unsafe_load[8]().ne(q.unsafe_offset(i).unsafe_load[8]())):
+        # Whole blocks, then one that ends at the last byte and may overlap the one before
+        if n >= 8:
+            for i in range(0, n - 8, 8):
+                if _differ[8](p, q, i):
+                    return False
+            if _differ[8](p, q, n - 8):
                 return False
-            i += 8
-        while i < n:
-            if p.unsafe_offset(i)[] != q.unsafe_offset(i)[]:
+        elif n >= 4:
+            if _differ[4](p, q, 0) or _differ[4](p, q, n - 4):
                 return False
-            i += 1
+        else:
+            for i in range(n):
+                if _differ[1](p, q, i):
+                    return False
         self.pos += n
         return True
 
@@ -312,19 +334,43 @@ struct Json(Movable):
         var i = start
         if i < self.end and self.buf.unsafe_get(i) == 45:
             raise Error("REJECT: expected a nonnegative integer in export")
-        while i < self.end:
+        # 19 digits always fit
+        var short = min(self.end, start + 19)
+        while i < short:
             var digit = self.buf.unsafe_get(i) - 48  # wraps, so other bytes are above 9
             if digit > 9:
                 break
-            # 19 digits always fit
-            if i - start >= 19 and _append_overflows(v, UInt64(digit)):
-                raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
             v = v * 10 + UInt64(digit)
             i += 1
+        if i == start + 19:
+            return self._long_uint(v)
         if i == start:
             raise Error("expected integer in export")
         self.pos = i
         return v
+
+    @no_inline
+    def _long_uint(mut self, first: UInt64) raises -> UInt64:
+        """The rest of an integer of 19 digits or more, whose first 19 have been read."""
+        var v = first
+        self.pos += 19
+        while self.pos < self.end:
+            var digit = self.buf.unsafe_get(self.pos) - 48
+            if digit > 9:
+                break
+            if _append_overflows(v, UInt64(digit)):
+                raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+            v = v * 10 + UInt64(digit)
+            self.pos += 1
+        return v
+
+    @always_inline
+    def c_digits(mut self) -> Bool:
+        """Skip a run of digits; False if there is none."""
+        var start = self.pos
+        while self.pos < self.end and self.buf.unsafe_get(self.pos) - 48 <= 9:
+            self.pos += 1
+        return self.pos > start
 
     def c_string(mut self) raises -> Tuple[Int, Int, Bool]:
         return self._scan_string()

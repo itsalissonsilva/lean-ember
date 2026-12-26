@@ -265,10 +265,10 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     return (r1, r2, r3, r4)
 
 
-# Not inlined: most records are applications, and `fast_record` has a large stack frame.
 @no_inline
-def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
+def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Match leanexport's usual application layout before scanning individual keys."""
+    j.cur_begin(start, end)
     if not j.c_match('{"app":{"arg":'):
         return False
     var arg = j.c_int()
@@ -287,12 +287,49 @@ def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
     return True
 
 
+@always_inline
+def _binder_fields(mut j: Json, mut type: Int, mut body: Int) raises -> Bool:
+    """Match the usual layout of a binder's fields. Its name and `binderInfo` are not used."""
+    if not j.c_match('{"binderInfo":"'):
+        return False
+    if not (j.c_match("default") or j.c_match("implicit") or j.c_match("instImplicit") or j.c_match("strictImplicit")):
+        return False
+    if not j.c_match('","body":'):
+        return False
+    body = j.c_int()
+    if not j.c_match(',"name":') or not j.c_digits() or not j.c_match(',"type":'):
+        return False
+    type = j.c_int()
+    return j.c_match("}")
+
+
+@no_inline
+def _binder_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
+    """Match leanexport's usual lambda and pi layouts, as `_app_record` does."""
+    j.cur_begin(start, end)
+    var type = 0
+    var body = 0
+    var idx = 0
+    var is_lam = j.c_match('{"ie":')
+    if is_lam:
+        idx = j.c_int()
+        if not j.c_match(',"lam":') or not _binder_fields(j, type, body):
+            return False
+    else:
+        if not j.c_match('{"forallE":') or not _binder_fields(j, type, body) or not j.c_match(',"ie":'):
+            return False
+        idx = j.c_int()
+    if not j.c_match("}") or j.pos != j.end:
+        return False
+    var t = ld.expr_map.get(type, "expression")
+    var b = ld.expr_map.get(body, "expression")
+    ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
+    return True
+
+
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path."""
-    j.cur_begin(start, end)
-    if _app_record(k, ld, j):
-        return True
     j.cur_begin(start, end)
     j.c_expect(123)
     var which = 0  # 1 name, 2 level, 3 expr
@@ -475,7 +512,16 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     return True
 
 
+@always_inline
 def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
+    """Read one record. Nearly all are applications and binders in the usual layout, which skip
+    the large stack frames of the general decoders."""
+    if not _app_record(k, ld, j, start, end) and not _binder_record(k, ld, j, start, end):
+        _other_record(k, ld, j, start, end)
+
+
+@no_inline
+def _other_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
     if fast_record(k, ld, j, start, end):
         return
     var root = j.parse(start, end)
