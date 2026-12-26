@@ -1,4 +1,4 @@
-# Full Lean 4.38.0-rc1 Mathlib with the base engine of main and with the fast engine.
+# Large Lean 4.38.0-rc1 exports with both engines.
 # This branch only runs the measurement; it is not meant to be merged.
 name: Full Mathlib
 
@@ -26,14 +26,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: main
-            rev: 24c9bd6739eec69cf6bcf6e115fadf574be9891c
-            build: ""
-            args: ""
-          - name: fast
-            rev: af364ee93
-            build: "-D FAST_WHY"
-            args: "--engine fast"
+          - name: mathlib
+            tests: mathlib
+            rev: 9ea7e23fe883d7fcdade2d27ca98b3b16e223270
+          - name: others
+            tests: init std cslib
+            rev: 9ea7e23fe883d7fcdade2d27ca98b3b16e223270
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,34 +63,33 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
           mkdir -p build
-          .venv/bin/mojo build -I src ${{ matrix.build }} src/main.mojo -o build/before
-          sed -i 's/ \* 8 > cap \* 7:/ * 16 > cap * 15:/' src/mojolean/store.mojo
-          grep -n 'cap \* 15' src/mojolean/store.mojo
-          .venv/bin/mojo build -I src ${{ matrix.build }} src/main.mojo -o build/after
+          .venv/bin/mojo build -I src src/main.mojo -o build/mojolean
           {
-            echo "${{ matrix.name }}: ${{ matrix.rev }} ${{ matrix.build }} ${{ matrix.args }}"
+            echo "${{ matrix.tests }}: ${{ matrix.rev }}"
             .venv/bin/mojo --version
             lscpu | grep '^Model name:'
             head -1 /proc/meminfo
           } | tee "$OUTPUT/summary.txt"
-      - name: Generate the Mathlib export
+      - name: Generate the exports
         run: |
           cd "$ARENA_PATH"
           export XDG_CACHE_HOME="$ARENA_PATH/.cache"
-          nix develop --no-write-lock-file -c python3 -u lka.py -v build-test mathlib
-          echo "$EXPORT_SHA256  _build/tests/mathlib.ndjson" | sha256sum -c -
-      - name: Check Mathlib with both tables, one after the other
+          for t in ${{ matrix.tests }}; do
+            nix develop --no-write-lock-file -c python3 -u lka.py -v build-test $t
+            sha256sum _build/tests/$t.ndjson | tee -a "$OUTPUT/summary.txt"
+          done
+      - name: Check them with both engines, one after the other
         run: |
           ulimit -s unlimited
           failed=0
-          for b in after before; do
+          for t in ${{ matrix.tests }}; do for e in fast base; do
             status=0
-            /usr/bin/time -o "$OUTPUT/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M\nuser_seconds=%U\nsys_seconds=%S' \
-              timeout -k 5s 4120s "$CHECKER_PATH/build/$b" ${{ matrix.args }} \
-              "$ARENA_PATH/_build/tests/mathlib.ndjson" > "$OUTPUT/$b.log" 2>&1 || status=$?
-            { echo "== $b: exit $status"; cat "$OUTPUT/time.txt"; tail -n 1 "$OUTPUT/$b.log"; } | tee -a "$OUTPUT/summary.txt"
+            /usr/bin/time -o "$OUTPUT/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
+              timeout -k 5s 4120s "$CHECKER_PATH/build/mojolean" --engine $e \
+              "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/$t-$e.log" 2>&1 || status=$?
+            { echo "== $t $e: exit $status"; cat "$OUTPUT/time.txt"; tail -n 1 "$OUTPUT/$t-$e.log"; } | tee -a "$OUTPUT/summary.txt"
             [ "$status" = 0 ] || failed=1
-          done
+          done; done
           { echo '```'; cat "$OUTPUT/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v7
