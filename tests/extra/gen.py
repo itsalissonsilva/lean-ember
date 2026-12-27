@@ -15,9 +15,9 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel does not check those primitives, and
-leanchecker skips unsafe and partial declarations, invalid UTF-8 and some flags) and the good ones
-in OFFICIAL_REJECTS. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel checks neither those primitives nor the
+definitions of the Nat operations, and leanchecker skips unsafe and partial declarations, invalid
+UTF-8 and some flags) and the good ones in OFFICIAL_REJECTS. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -386,19 +386,20 @@ def nat_sub_modified(bad, prelude, helper):
     natively."""
     x = Export()
     nat, b = x.const(x.name("Nat")), x.name("x")
+    sub, pred = x.name("Nat", "sub"), x.name("Nat", "pred")
 
     def patch(rec):
         body = rec.get("def", {})
-        if helper and body.get("name") == x.name("Nat", "pred"):
+        if helper and body.get("name") == pred:
             del rec["def"], body["hints"], body["safety"]
             rec["opaque"] = {**body, "isUnsafe": False}
-        elif not helper and body.get("name") == x.name("Nat", "sub"):
+        elif not helper and body.get("name") == sub:
             body["value"] = x.lam(b, nat, x.lam(b, nat, x.bvar(1)))
 
     x.import_closure(prelude, [("Nat", "sub"), ("Eq",)], patch if bad else None)
     one, two = x.lnum(1), x.nat(2)
-    sub = x.app(x.const(x.name("Nat", "sub")), x.nat(3), x.nat(1))
-    x.thm(x.name("bad" if bad else "good"), x.app(x.const(x.name("Eq"), one), nat, sub, two),
+    lhs = x.app(x.const(sub), x.nat(3), x.nat(1))
+    x.thm(x.name("bad" if bad else "good"), x.app(x.const(x.name("Eq"), one), nat, lhs, two),
           x.app(x.const(x.name("Eq", "refl"), one), nat, two))
     return x
 
@@ -1902,7 +1903,8 @@ TESTS = {
 }
 
 # Bad tests that leanchecker accepts (see above).
-OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "nat-sub-modified", "nat-sub-opaque-helper", "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+                    "nat-sub-modified", "nat-sub-opaque-helper",
                     "missing-level-projection", "missing-level-unit-like",
                     "loose-unsafe-value", "loose-partial-value",
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
