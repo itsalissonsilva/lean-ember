@@ -218,7 +218,8 @@ def main(checker, options):
         ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
          "rejected: d (line 220): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
-        ("malformed flag", b"\n".join((*GOOD[:2], (UNUSED["general"] % b"0").replace(b"false", b"fxxxx"))), 3, "malformed JSON"),
+        ("malformed flag", b"\n".join((*GOOD[:2], (UNUSED["general"] % b"0").replace(b"false", b"fxxxx"))),
+         3, "malformed JSON"),
         *((f"unused {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 0, "accepted")
           for value in VALUES for decoder, record in UNUSED.items()),
         *((f"malformed {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 3, "(line 3): malformed JSON")
