@@ -69,7 +69,7 @@ Correctness and compatibility come first, followed by CPU performance and GPU ex
 - [x] Mutual, indexed, reflexive, and nested inductive types, with derived recursors compared against the export
 - [x] Quotients
 - [x] Definitional equality with proof irrelevance, eta, structure eta, unit-like types, lazy delta, and Nat offsets
-- [x] Zero wrong verdicts on the 444 small Lean 4.38.0-rc1 Arena tests. The checker declines `nat-pow-huge` because the exponent exceeds 32 bits.
+- [x] Correct verdicts on all 492 small Lean 4.38.0-rc1 Arena tests, including `nat-pow-huge`.
 - [x] Verify `Nat` and the declarations used by native Nat arithmetic, including their dependencies.
 - [x] Primitive checks for `Bool`, `Char.ofNat` and `String.ofList` as in Lean4Lean. `Eq` is checked when the quotient module is initialised.
 - [ ] Large Arena tests. Accepted `init`, `std`, `cslib`, and `mathlib` (see [the benchmark results](docs/RESULTS.md)). Remaining exports are `cedar`, `navier-stokes-euler`, `reachability`, and `con-leche`.
