@@ -1379,6 +1379,7 @@ GOOD_RECORDS = [  # after name 1, level 1 and expression 0
 ]
 GOOD_GENERAL_RECORDS = [
     _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+    b'{"ie":1, "bvar":1048574}',
 ]
 BAD_RECORDS = {
     "json-escape": _name_record(rb"\q"),
@@ -1398,6 +1399,7 @@ BAD_RECORDS = {
     "integer-negative": _parent_record(b"-1"),
     "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
     "bvar-range": b'{"ie":1,"bvar":1048575}',
+    "bvar-range-general": b'{"ie":1, "bvar":1048575}',
     "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
     "undefined-index": _parent_record(b"7"),
     "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',

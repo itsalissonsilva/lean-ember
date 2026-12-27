@@ -5,4 +5,5 @@
 {"in":2,"str":{"pre":0,"pre":0,"str":"y"}}
 {"in":3,"z":0,"str":{"pre":0,"str":"y"}}
 {"il":2,"z":0,"max":[0,1]}
+{"ie":1, "bvar":1048574}
 {"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}
