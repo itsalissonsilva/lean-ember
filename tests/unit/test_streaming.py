@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
+import re
 import resource
 import signal
 import subprocess
@@ -68,6 +69,11 @@ FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndj
 OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
 
 
+# After an application or a binder, it lets `usual_records` (loader.mojo) read them: a record
+# within 128 bytes of the end is left to the general decoder.
+PADDING = b'\n{"in":2,"str":{"pre":0,"str":"' + b"p" * 128 + b'"}}'
+
+
 def unlimited_stack():
     """Run the checker with the stack limit the Arena uses (`ulimit -s unlimited`, or the hard
     limit): a check that recurses without end then keeps running instead of overflowing."""
@@ -78,6 +84,31 @@ def metadata(size):
     prefix = b'{"meta":{"padding":"'
     suffix = b'"}}\n'
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
+
+
+def compare_decoders(run, usual):
+    """Both decoders must read the same from a file whose expressions have ids of 1 to 11 digits,
+    and from one with any byte of an application or a binder changed. `usual` has ids 0 to 4."""
+    def shifted(by):
+        return re.sub(rb'("(?:ie|fn|arg|body|type|value)":)(\d+)', lambda m: b"%s%d" % (m[1], int(m[2]) + by), usual)
+
+    def outcome(data):
+        result = run(data)
+        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
+
+    files = [shifted(10**digits - 2) for digits in range(1, 11)]
+    for data in files:
+        if outcome(data)[0] != 0:
+            raise AssertionError(f"rejected: {data}")
+    data = files[7]  # ids of 8 and 9 digits
+    for record in re.finditer(rb'.*"(?:app|lam|forallE)".*\n', data):
+        for i in range(record.start(), record.end() - 1):
+            files.append(data[:i] + (b":" if data[i:i + 1].isdigit() else b"0") + data[i + 1:])
+    for data in files:
+        # Before a space, no layout is the usual one
+        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
+        if general != fast:
+            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
 
 
 def main(checker, options):
@@ -177,18 +208,26 @@ def main(checker, options):
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
-        for name, data, code, diagnostic in cases:
+
+        def run(data):
             path.write_bytes(data)
-            start = time.monotonic()
-            result = subprocess.run(
+            return subprocess.run(
                 [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
                 preexec_fn=unlimited_stack,
             )
+
+        padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
+                  if b'"app"' in data or b'"binderInfo"' in data]
+        for name, data, code, diagnostic in (*cases, *padded):
+            start = time.monotonic()
+            result = run(data)
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
             # Without the early stop, the worker checking `e` runs until it runs out of memory.
             if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
+        if not options:
+            compare_decoders(run, binders)
         # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
         # worker processes, instead of having them reaped out of its sight.
         path.write_bytes(FAIL_THEN_DUPLICATE)
@@ -222,7 +261,7 @@ def main(checker, options):
             output = result.stdout + result.stderr
             if result.returncode != code or diagnostic not in output:
                 raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
-    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases)} cases passed")
+    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases) + len(padded)} cases passed")
 
 
 if __name__ == "__main__":

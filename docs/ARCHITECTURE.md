@@ -172,8 +172,9 @@ followed by what it means:
     declaration: name #1, type expr #0, value expr #2
 ```
 
-`fast_record` in `loader.mojo` decodes the name, level and expression records and interns
-each one in the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
+`usual_records` in `loader.mojo` decodes applications and binders written as leanexport writes
+them, and `fast_record` the other name, level and expression records. Each one is interned in
+the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
 `ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
 appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
 (`p`) and binder info, since they do not affect the kernel.
