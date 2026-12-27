@@ -123,6 +123,18 @@ def shared_let_type() raises:
     var both = k.exprs.pi(shared, shared)
     if not k.exprs.has_loose_bvar(both, 0):
         raise Error("missed a loose variable under a binder")
+    if k.exprs.reads(both) != 0b1111:
+        raise Error("wrong variables of a binder")
+    var far = k.exprs.proj(0, 0, k.exprs.bvar(40))
+    if k.exprs.reads(far) != 1 << 31 or k.exprs.reads(k.exprs.lam(prop, far)) >> 31 == 0:
+        raise Error("lost a far variable")
+    # The second `let` takes the id of the first
+    for i in range(2, 4):
+        k.exprs.begin_temps()
+        var e = k.exprs.let_(k.exprs.bvar(6), k.exprs.bvar(UInt32(i)), k.exprs.bvar(1))
+        if k.exprs.reads(e) != 1 | (1 << UInt32(i)) | (1 << 6):
+            raise Error("wrong variables of a let")
+        k.exprs.rollback()
 
 
 def cache_lifetime() raises:

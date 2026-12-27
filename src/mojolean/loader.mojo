@@ -9,7 +9,7 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
+from mojolean.store import NONE, MAX_BVAR, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -487,7 +487,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     var e: UInt32
     if code == 10:
         # ExprStore records the loose-variable bound as the index plus one.
-        e = k.exprs.bvar(_expr_index(x1, "bound variable", 0xFFFFFFFE))
+        e = k.exprs.bvar(_expr_index(x1, "bound variable", MAX_BVAR))
     elif code == 11:
         e = k.mk_sort(ld.level_map.get(x1, "level"))
     elif code == 12:
@@ -803,7 +803,7 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     var v = j.get(root, "bvar")
     if v >= 0:
-        return k.exprs.bvar(_expr_index(j.int_of(v), "bound variable", 0xFFFFFFFE))
+        return k.exprs.bvar(_expr_index(j.int_of(v), "bound variable", MAX_BVAR))
     v = j.get(root, "sort")
     if v >= 0:
         return k.mk_sort(ld.level_map.get(j.int_of(v), "level"))

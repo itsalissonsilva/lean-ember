@@ -84,7 +84,7 @@ before it, so it was read before the fork.
   reading, waits until the failure is final, and reports it.
 - **Memory.** `Kernel.freeze` keeps the inherited expression table read only (a worker
   hash-conses new expressions in its own table, probed first) and gives the worker empty
-  per-declaration caches and traversal memos, so it copies few pages. Store columns only
+  per-declaration caches and traversal memos, so it copies few pages. The nodes only
   grow at their end; the smaller tables (levels, Nat and String literals, the closed-type
   cache) are written as before. Without `freeze`, peak memory with 4 and 12 workers was 1.9
   and 4.0 GB.

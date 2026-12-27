@@ -54,7 +54,7 @@ sys.path.insert(0, str(HERE))
 from mutants import MUTANTS  # noqa: E402
 
 PKG = "mojolean"
-FAST_FILES = ("fast.mojo", "values.mojo")  # their mutants run with `--engine fast`
+FAST_FILES = ("fast.mojo", "values.mojo")  # their mutants, and those named `fast-`, run with `--engine fast`
 REJECT_START = re.compile(r'^(?P<indent>[ \t]*)(?:reject\(|raise Error\("REJECT:)', re.M)
 DEF_LINE = re.compile(r"^[ \t]*def (\w+)", re.M)
 
@@ -268,7 +268,7 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
         res["status"] = "control"
     else:
         stop = not args.all_killers
-        options = ("--engine", "fast" if mutant["file"] in FAST_FILES else "base")
+        options = ("--engine", "fast" if mutant["file"] in FAST_FILES or mutant["id"].startswith("fast-") else "base")
         for kind, tests in (("bad", bad), ("good", good)):
             if kind == "good" and res["killers"] and stop:
                 break
