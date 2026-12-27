@@ -389,7 +389,7 @@ enum RecordKind(Equatable, TrivialRegisterPassable):
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path. So
-    does one with two bodies, or whose body is not of its index: the general path rejects it."""
+    does one with two bodies, or whose body is not of its index: the general path reports it."""
     j.cur_begin(start, end)
     j.c_expect(char["{"])
     var index_kind = IndexKind.NONE
@@ -600,8 +600,8 @@ comptime BODIES: List[StaticString] = [
     "str", "num", "succ", "max", "imax", "param",
     "bvar", "sort", "const", "app", "lam", "forallE", "letE", "proj", "natVal", "strVal", "byteArrayVal", "mdata",
 ]
-"""What a record may hold, besides its index: one of these. The first ones are those that `fast_record`
-leaves to `process_line`."""
+"""What a record may hold, besides its index: one of these. The first ones are the usual ones in
+`process_line`, since `fast_record` reads most of the others."""
 
 
 def _is_body(j: Json, member: Int) raises -> Bool:

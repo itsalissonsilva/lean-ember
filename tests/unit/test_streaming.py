@@ -116,7 +116,8 @@ def ambiguous_records():
             if member != "us":
                 rest = obj(*((k if k != member else "unused", v) for k, v in members))
                 yield f"{kind} without {member}", obj(record[0], (kind, rest)), *MISSING.get(member, (1, "REJECT: "))
-    yield "axiom and a theorem", obj(("axiom", AXIOM), FALSE_THEOREM), 1, "more than one body"
+    for kind in ("axiom", "def", "opaque", "quot", "inductive", "meta", "byteArrayVal"):
+        yield f"{kind} and a theorem", obj((kind, {}), FALSE_THEOREM), 1, "more than one body"
     for member, value in AXIOM.items():
         yield f"axiom with two {member}", obj(("axiom", obj(*AXIOM.items(), (member, value)))), 1, "repeated member"
     for escaped in (r'{"ie":5,"sort":0,"\u0074hm":0}', r'{"axiom":{"name":1,"type":0,"typ\u0065":0}}'):
