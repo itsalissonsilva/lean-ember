@@ -77,7 +77,8 @@ comptime PAR_GROWTH = 4
 
 # A worker claims at most this many declarations at a time, fewer from a small batch. Neighbours
 # use the same definitions, and the fast engine keeps their values in the worker that checks them.
-comptime CLAIM = 32
+# More would save more work, but leave more slow neighbours to one worker.
+comptime CLAIM = 8
 
 # The memory shared with worker processes (`_launch`): words 0, 1 and 2 are the next queued
 # declaration to claim, the first one that failed (or NO_FAILURE) and how many workers have
@@ -1319,7 +1320,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
                 c[j] = Int(f.sh.word(HEADER_WORDS + w * WORKER_WORDS + 3 + j)[].load())
             k.add_counters(c, f.base)
     # Every declaration before the verdict must be checked (a worker could die after claiming
-    # one and before recording it).
+    # some and before recording them).
     for i in range(min(fail, n)):
         if f.sh.byte(done_at + i)[] != 1:
             var lost = ld.tasks[ld.next_task + i].copy()

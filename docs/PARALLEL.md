@@ -70,7 +70,7 @@ A worker sees the reader's state as it was at the `fork`. Entries of `env.consts
 inductive checking edits later are never seen half done, and every constant a task uses comes
 before it, so it was read before the fork.
 
-- **Claiming.** Workers claim tasks in file order, up to 32 at a time, from a counter in one
+- **Claiming.** Workers claim tasks in file order, up to 8 at a time, from a counter in one
   anonymous shared mapping. Neighbouring tasks use the same definitions, whose values the
   fast engine then finds in its cache. The mapping also holds the first failed task, each
   worker's current task, failure message and work counters, and one byte per task set once
