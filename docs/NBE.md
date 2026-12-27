@@ -23,6 +23,11 @@ A closure forgets the variables that its term does not read (`trim`), except tho
 two sides, so unread ones raised those numbers and the same comparison was repeated with new ones,
 exponentially often in the Arena test `fueled-chain`.
 
+Two applications of one constant are first compared by their arguments (`compare_args`). For an
+inductive type that decides. For a definition, unless it discards its first argument, it is an attempt
+of at most `ARGS_STEPS` steps. If they do not suffice, a regular one gets a full comparison, as in
+`tc.mojo`, just before both are unfolded.
+
 The rest of this page is the first design, now paused. Its phases 1a to 1c are on the
 [`nbe` branch](https://github.com/itsalissonsilva/lean-ember/tree/nbe), not on `main`; see
 [Progress](#progress).

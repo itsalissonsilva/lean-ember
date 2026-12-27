@@ -181,7 +181,8 @@ struct ValueStore(Movable):
     var checked_closed: U32Scratch  # the same for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
     var reads: U32Scratch  # expression -> the complement of its `reads_mask` (fast.mojo), never EMPTY32
-    var failure: U64Scratch  # pairs of applications whose arguments are not equal
+    var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
+    var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
     var depth: Int  # of recursion
@@ -206,6 +207,7 @@ struct ValueStore(Movable):
         self.equal = U64Scratch()
         self.reads = U32Scratch()
         self.failure = U64Scratch()
+        self.wasted = 0
         self.stack = List[UInt32]()
         self.pending = List[UInt32]()
         self.depth = 0
@@ -223,6 +225,7 @@ struct ValueStore(Movable):
         self.pending.clear()
         self.depth = 0
         self.eager = False
+        self.wasted = 0
         if limit < self.limit or self.envs.size() == 0 or self.cells.size() > MAX_VALUES:
             self.clear()
         if safety != self.safety or lparams != self.lparams:
