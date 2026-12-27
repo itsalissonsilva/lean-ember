@@ -16,8 +16,6 @@ from mojolean.store import (
     LevelStore,
     LevelLists,
     ExprStore,
-    L_PARAM,
-    L_SUCC,
 )
 from mojolean.env import Env, NO_LIMIT
 from mojolean.bignat import BigNat
@@ -473,14 +471,11 @@ struct Kernel(Movable):
         return self.nat_at(self.exprs.ga(e))
 
     def mk_str(mut self, s: String) -> UInt32:
-        var found = self.str_index.get(s)
-        var id: UInt32
-        if found:
-            id = found.value()
-        else:
-            id = UInt32(len(self.strs))
-            self.strs.append(s)
-            self.str_index[s] = id
+        if case .some(id) = self.str_index.get(s):
+            return self.exprs.strlit(id)
+        var id = UInt32(len(self.strs))
+        self.strs.append(s)
+        self.str_index[s] = id
         return self.exprs.strlit(id)
 
     def mk_local(mut self, type: UInt32, value: UInt32 = NONE) -> UInt32:
@@ -589,16 +584,19 @@ struct Kernel(Movable):
         """Every universe parameter in `l` is one of the current declaration's."""
         if not self.levels.has_param(l):
             return True
-        var k = self.levels.k(l)
-        if k == L_PARAM:
-            var n = self.levels.ga(l)
-            for i in range(len(self.lparams)):
-                if self.lparams[i] == n:
-                    return True
-            return False
-        if k == L_SUCC:
-            return self.level_params_ok(self.levels.ga(l))
-        return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
+        match self.levels.k(l):
+            case .ZERO:
+                return True
+            case .PARAM:
+                var n = self.levels.ga(l)
+                for i in range(len(self.lparams)):
+                    if self.lparams[i] == n:
+                        return True
+                return False
+            case .SUCC:
+                return self.level_params_ok(self.levels.ga(l))
+            case .MAX | .IMAX:
+                return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
 
     def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
         return self.exprs.k(e) == .CONST and self.exprs.ga(e) == n
