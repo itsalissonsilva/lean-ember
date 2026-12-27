@@ -140,7 +140,8 @@ enum LevelKind(Equatable, TrivialRegisterPassable):
     case PARAM
 
     def order(self) -> UInt8:
-        """Its place in Lean's `level_kind`, by which `LevelStore.normalize` sorts."""
+        """Its place in Lean's `level_kind`. `LevelStore.normalize` sorts by it, and `mk` has it in
+        its keys, in 4 bits."""
         match self:
             case .ZERO:
                 return 0
