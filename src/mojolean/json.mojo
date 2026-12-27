@@ -589,12 +589,16 @@ struct Json(Movable):
 
     def bool_at(self, obj: Int, key: StringSpan) raises -> Bool:
         var v = self.get(obj, key)
-        return v >= 0 and self.kind[v] == .TRUE
+        if v >= 0 and self.kind[v] == .TRUE:
+            return True
+        if v < 0 or self.kind[v] != .FALSE:
+            raise Error("REJECT: missing or invalid flag: ", key)
+        return False
 
-    def elems(self, arr: Int) -> List[Int]:
-        var out = List[Int]()
+    def elems(self, arr: Int) raises -> List[Int]:
         if arr < 0 or self.kind[arr] != .ARR:
-            return out^
+            raise Error("expected array in export")
+        var out = List[Int]()
         var c = self.first[arr]
         while c >= 0:
             out.append(c)

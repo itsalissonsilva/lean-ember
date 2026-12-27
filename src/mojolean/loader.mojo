@@ -215,13 +215,6 @@ def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
     return ld.expr_map.get(j.int_at(obj, key), "expression")
 
 
-def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
-    var node = j.get(obj, key)
-    if node < 0 or (j.kind[node] != .TRUE and j.kind[node] != .FALSE):
-        reject("missing or invalid inductive flag: " + String(key))
-    return j.kind[node] == .TRUE
-
-
 def _once(seen: Bool) raises:
     """Reject a member that was already read: other readers may take the first or the last one."""
     if seen:
@@ -455,6 +448,8 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                     j.c_skip()
                 if not j.c_more(char["}"]):
                     break
+            if x2 < 0:
+                return False
         elif j.c_is(key, "bvar"):
             kind = .BVAR
             x1 = j.c_int()
@@ -833,11 +828,11 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
                     ci.all = _names(refs, j, j.get(node, "all"))
                     if j.has(node, "hasLargeElim"):
                         reference.lean_438_rules = True
-                        ci.is_impredicative = _required_bool(j, node, "isImpredicative")
-                        ci.k = _required_bool(j, node, "isK")
-                        ci.has_projections = _required_bool(j, node, "hasProjections")
-                        ci.has_eta = _required_bool(j, node, "hasEta")
-                        ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
+                        ci.is_impredicative = j.bool_at(node, "isImpredicative")
+                        ci.k = j.bool_at(node, "isK")
+                        ci.has_projections = j.bool_at(node, "hasProjections")
+                        ci.has_eta = j.bool_at(node, "hasEta")
+                        ci.has_large_elim = j.bool_at(node, "hasLargeElim")
                 case .CTOR | .REC:
                     ci.induct = _name(refs, j, j.get(node, "induct"))
                 case .AXIOM | .THM | .OPAQUE | .QUOT:
@@ -946,11 +941,9 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
 
 def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
-    if h < 0:
-        return (HintKind.OPAQUE, UInt32(0))
-    if j.kind[h] == .STR:
-        if j.str_eq(h, "abbrev"):
-            return (HintKind.ABBREV, UInt32(0))
+    if j.str_eq(h, "abbrev"):
+        return (HintKind.ABBREV, UInt32(0))
+    if j.str_eq(h, "opaque"):
         return (HintKind.OPAQUE, UInt32(0))
     return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
 
@@ -1480,7 +1473,13 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         var sf = j.str_at(v, "safety")
-        var safety = Safety.UNSAFE if sf == "unsafe" else (Safety.PARTIAL if sf == "partial" else Safety.SAFE)
+        var safety = Safety.SAFE
+        if sf == "unsafe":
+            safety = .UNSAFE
+        elif sf == "partial":
+            safety = .PARTIAL
+        elif sf != "safe":
+            raise Error("unknown safety in export: ", sf)
         var hints = _hints(j, v)
         check_header_names(k, name, lps, definition=True)
         var ci = ConstInfo(DeclKind.DEFN, name, lps.copy(), type)
@@ -1596,11 +1595,11 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         spec.num_indices = j.int_at(t, "numIndices")
         spec.is_rec = j.bool_at(t, "isRec")
         if k.lean_438_rules:
-            spec.is_impredicative = _required_bool(j, t, "isImpredicative")
-            spec.is_k = _required_bool(j, t, "isK")
-            spec.has_projections = _required_bool(j, t, "hasProjections")
-            spec.has_eta = _required_bool(j, t, "hasEta")
-            spec.has_large_elim = _required_bool(j, t, "hasLargeElim")
+            spec.is_impredicative = j.bool_at(t, "isImpredicative")
+            spec.is_k = j.bool_at(t, "isK")
+            spec.has_projections = j.bool_at(t, "hasProjections")
+            spec.has_eta = j.bool_at(t, "hasEta")
+            spec.has_large_elim = j.bool_at(t, "hasLargeElim")
         else:
             spec.is_reflexive = j.bool_at(t, "isReflexive")
         spec.num_nested = j.int_at(t, "numNested")
