@@ -135,6 +135,10 @@ the bad tests and the quick good cases from the Arena and the extra tests.
 to catch. The run fails when a new mutant goes uncaught or a listed mutant is caught,
 so the baseline tracks changes in coverage.
 
+The [mutation workflow](../.github/workflows/mutation.yml) runs the selftest on pull requests
+that change the checker or these tests, split across machines with `--shard`. It takes longer
+than CI, and merging does not wait for it.
+
 ## Reproduce the benchmarks
 
 ```sh
