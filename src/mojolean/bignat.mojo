@@ -7,6 +7,8 @@ Knuth algorithm D for division); they are part of the trusted base and are
 tested against Python integers in tests/unit/test_bignat.py.
 """
 
+from mojolean.json import char
+
 
 @fieldwise_init
 struct BigNat(Copyable, Movable):
@@ -365,9 +367,9 @@ def nat_from_decimal(s: String) raises -> BigNat:
         var k = 0
         while k < 9 and i < n:
             var c = bytes[i]
-            if c < 48 or c > 57:
+            if c < char["0"] or c > char["9"]:
                 raise Error("invalid digit in natural number literal")
-            chunk = chunk * 10 + UInt32(c - 48)
+            chunk = chunk * 10 + UInt32(c - char["0"])
             mul *= 10
             i += 1
             k += 1

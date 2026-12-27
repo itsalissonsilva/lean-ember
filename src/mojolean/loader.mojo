@@ -14,7 +14,7 @@ from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIM
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
-from mojolean.json import Json, differs, skip, short_number
+from mojolean.json import Json, char, differs, skip, short_number
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -228,7 +228,7 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     var r2 = -1
     var r3 = -1
     var r4 = -1
-    j.c_expect(123)
+    j.c_expect(char["{"])
     while True:
         var key = j.c_key()
         if j.c_is(key, k1):
@@ -241,7 +241,7 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
             r4 = j.c_int()
         else:
             j.c_skip()
-        if not j.c_more(125):
+        if not j.c_more(char["}"]):
             break
     return (r1, r2, r3, r4)
 
@@ -344,7 +344,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path."""
     j.cur_begin(start, end)
-    j.c_expect(123)
+    j.c_expect(char["{"])
     var which = 0  # 1 name, 2 level, 3 expr
     var idx = -1
     var code = 0
@@ -383,24 +383,24 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             x2 = r[1]
         elif j.c_is(key, "const"):
             code = 12
-            j.c_expect(123)
+            j.c_expect(char["{"])
             while True:
                 var ck = j.c_key()
                 if j.c_is(ck, "name"):
                     x1 = j.c_int()
                 elif j.c_is(ck, "us"):
-                    j.c_expect(91)
+                    j.c_expect(char["["])
                     j._ws()
-                    if j.pos < j.end and j.buf[j.pos] == 93:
+                    if j.pos < j.end and j.buf[j.pos] == char["]"]:
                         j.pos += 1
                     else:
                         while True:
                             lvls.append(ld.level_map.get(j.c_int(), "level"))
-                            if not j.c_more(93):
+                            if not j.c_more(char["]"]):
                                 break
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "bvar"):
             code = 10
@@ -429,7 +429,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             x1 = r[0]
         elif j.c_is(key, "str"):
             code = 1
-            j.c_expect(123)
+            j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
@@ -438,11 +438,11 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                     srng = j.c_string()
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "num"):
             code = 2
-            j.c_expect(123)
+            j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
@@ -451,26 +451,26 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                     number = j.c_uint()
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "succ"):
             code = 3
             x1 = j.c_int()
         elif j.c_is(key, "max") or j.c_is(key, "imax"):
             code = 4 if j.c_is(key, "max") else 5
-            j.c_expect(91)
+            j.c_expect(char["["])
             x1 = j.c_int()
-            if not j.c_more(93):
+            if not j.c_more(char["]"]):
                 return False
             x2 = j.c_int()
-            if j.c_more(93):
+            if j.c_more(char["]"]):
                 return False
         elif j.c_is(key, "param"):
             code = 6
             x1 = j.c_int()
         else:
             return False
-        if not j.c_more(125):
+        if not j.c_more(char["}"]):
             break
     j.c_end()
     if which == 1:
@@ -761,11 +761,11 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 
 
 def _hex_digit(c: UInt8) raises -> UInt64:
-    if c >= 48 and c <= 57:
-        return UInt64(c - 48)
-    if c < 97 or c > 102:
+    if c >= char["0"] and c <= char["9"]:
+        return UInt64(c - char["0"])
+    if c < char["a"] or c > char["f"]:
         reject("byte array literals require lowercase hexadecimal digits")
-    return UInt64(c - 87)
+    return UInt64(c - char["a"] + 10)
 
 
 def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
