@@ -10,26 +10,7 @@ from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
 from mojolean.store import NONE, MAX_BVAR
-from mojolean.env import (
-    ConstInfo,
-    C_AXIOM,
-    C_DEFN,
-    C_THM,
-    C_OPAQUE,
-    C_INDUCT,
-    C_CTOR,
-    C_REC,
-    H_OPAQUE,
-    H_ABBREV,
-    H_REGULAR,
-    SAFE,
-    UNSAFE,
-    PARTIAL,
-    Q_TYPE,
-    Q_CTOR,
-    Q_LIFT,
-    Q_IND,
-)
+from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
@@ -103,13 +84,13 @@ struct Task(Copyable, Movable):
     var idx: Int
     var kind: UInt8
     var line: Int
-    var safety: UInt8
+    var safety: Safety
     var nat_validated: Bool
     var quot_init: Bool
     var string_prim: Bool
 
     def __init__(
-        out self, idx: Int, kind: UInt8, line: Int, safety: UInt8, nat_validated: Bool, quot_init: Bool,
+        out self, idx: Int, kind: UInt8, line: Int, safety: Safety, nat_validated: Bool, quot_init: Bool,
         string_prim: Bool,
     ):
         self.idx = idx
@@ -123,10 +104,10 @@ struct Task(Copyable, Movable):
 
 struct Pending(Copyable, Movable):
     var idx: Int
-    var safety: UInt8
+    var safety: Safety
     var line: Int
 
-    def __init__(out self, idx: Int, safety: UInt8, line: Int):
+    def __init__(out self, idx: Int, safety: Safety, line: Int):
         self.idx = idx
         self.safety = safety
         self.line = line
@@ -741,40 +722,43 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
             var node = j.get(root, "reference")
             var name = _name(refs, j, j.get(node, "name"))
             var kind = j.str_at(node, "kind")
-            var tag: UInt8
+            var tag: DeclKind
             if kind == "def":
-                tag = C_DEFN
+                tag = .DEFN
             elif kind == "ind":
-                tag = C_INDUCT
+                tag = .INDUCT
             elif kind == "ctor":
-                tag = C_CTOR
+                tag = .CTOR
             elif kind == "rec":
-                tag = C_REC
+                tag = .REC
             elif kind == "thm":
-                tag = C_THM
+                tag = .THM
             elif kind == "opaque":
-                tag = C_OPAQUE
+                tag = .OPAQUE
             elif kind == "axiom":
-                tag = C_AXIOM
+                tag = .AXIOM
             else:
                 raise Error("invalid built-in Nat reference")
             var ci = ConstInfo(tag, name, _names(refs, j, j.get(node, "levelParams")), _expr(refs, j, node, "type"))
-            ci.safety = UNSAFE if j.bool_at(node, "unsafe") else SAFE
-            if tag == C_DEFN:
-                ci.value = _expr(refs, j, node, "value")
-            elif tag == C_INDUCT:
-                ci.num_params = j.int_at(node, "numParams")
-                ci.ctors = _names(refs, j, j.get(node, "ctors"))
-                ci.all = _names(refs, j, j.get(node, "all"))
-                if j.has(node, "hasLargeElim"):
-                    reference.lean_438_rules = True
-                    ci.is_impredicative = _required_bool(j, node, "isImpredicative")
-                    ci.k = _required_bool(j, node, "isK")
-                    ci.has_projections = _required_bool(j, node, "hasProjections")
-                    ci.has_eta = _required_bool(j, node, "hasEta")
-                    ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
-            elif tag == C_CTOR or tag == C_REC:
-                ci.induct = _name(refs, j, j.get(node, "induct"))
+            ci.safety = Safety.UNSAFE if j.bool_at(node, "unsafe") else Safety.SAFE
+            match tag:
+                case .DEFN:
+                    ci.value = _expr(refs, j, node, "value")
+                case .INDUCT:
+                    ci.num_params = j.int_at(node, "numParams")
+                    ci.ctors = _names(refs, j, j.get(node, "ctors"))
+                    ci.all = _names(refs, j, j.get(node, "all"))
+                    if j.has(node, "hasLargeElim"):
+                        reference.lean_438_rules = True
+                        ci.is_impredicative = _required_bool(j, node, "isImpredicative")
+                        ci.k = _required_bool(j, node, "isK")
+                        ci.has_projections = _required_bool(j, node, "hasProjections")
+                        ci.has_eta = _required_bool(j, node, "hasEta")
+                        ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
+                case .CTOR | .REC:
+                    ci.induct = _name(refs, j, j.get(node, "induct"))
+                case .AXIOM | .THM | .OPAQUE | .QUOT:
+                    pass
             reference.env.add(ci^)
             var deps = j.get(node, "requires")
             if deps >= 0:
@@ -808,8 +792,8 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
         reject("byte array literal requires the ByteArray structure")
     var ctor_type = k.exprs.pi(array_type, k.mk_const(name, none))
     if (
-        k.env.consts[ind].kind != C_INDUCT or not k.env.consts[ind].has_eta
-        or k.env.consts[ctor].kind != C_CTOR or k.env.consts[ctor].induct != name
+        k.env.consts[ind].kind != .INDUCT or not k.env.consts[ind].has_eta
+        or k.env.consts[ctor].kind != .CTOR or k.env.consts[ctor].induct != name
         or k.env.consts[ctor].type != ctor_type
     ):
         reject("byte array literal requires the standard ByteArray constructor type")
@@ -877,15 +861,15 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     raise Error("DECLINE: unknown expression record (unsupported export format?)")
 
 
-def _hints(j: Json, v: Int) raises -> Tuple[UInt8, UInt32]:
+def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
     if h < 0:
-        return (H_OPAQUE, UInt32(0))
+        return (HintKind.OPAQUE, UInt32(0))
     if j.kind[h] == J_STR:
         if j.str_eq(h, "abbrev"):
-            return (H_ABBREV, UInt32(0))
-        return (H_OPAQUE, UInt32(0))
-    return (H_REGULAR, UInt32(j.int_at(h, "regular")))
+            return (HintKind.ABBREV, UInt32(0))
+        return (HintKind.OPAQUE, UInt32(0))
+    return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
 
 
 def check_header_names(
@@ -900,11 +884,11 @@ def check_header_names(
     check_dup_lparams(k, lparams)
 
 
-def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
+def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: Safety) raises:
     k.reset(lparams.copy(), safety)
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
-    if safety == SAFE:
+    if safety == .SAFE:
         k.stable_limit = k.exprs.temp_mark()
     var s = infer(k, type, False)
     _ = ensure_sort(k, s, type)
@@ -943,7 +927,7 @@ def match_size(k: Kernel, value: UInt32) -> Int:
     var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == .CONST else -1
     if i < 0:
         return 0
-    if k.env.consts[i].kind == C_REC:
+    if k.env.consts[i].kind == .REC:
         var ind = k.env.find(k.env.consts[i].induct)
         if ind < 0 or k.env.consts[ind].is_rec:
             return 0
@@ -987,7 +971,7 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     if r < 0:
         return
     ref c = k.env.consts[r]
-    if c.kind != C_REC or c.k or c.num_motives != 1 or len(c.rule_ctor) != c.num_minors:
+    if c.kind != .REC or c.k or c.num_motives != 1 or len(c.rule_ctor) != c.num_minors:
         return
     var ind = k.env.find(c.induct)
     if ind < 0:
@@ -1390,9 +1374,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ld.current = k.name_str(name)
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
-        var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
+        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_AXIOM, name, lps^, type)
+        var ci = ConstInfo(DeclKind.AXIOM, name, lps^, type)
         ci.safety = safety
         _defer(k, ld, ci^, T_AXIOM)
         return
@@ -1404,10 +1388,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         var sf = j.str_at(v, "safety")
-        var safety = UNSAFE if sf == "unsafe" else (PARTIAL if sf == "partial" else SAFE)
+        var safety = Safety.UNSAFE if sf == "unsafe" else (Safety.PARTIAL if sf == "partial" else Safety.SAFE)
         var hints = _hints(j, v)
         check_header_names(k, name, lps, definition=True)
-        var ci = ConstInfo(C_DEFN, name, lps.copy(), type)
+        var ci = ConstInfo(DeclKind.DEFN, name, lps.copy(), type)
         ci.value = value
         ci.safety = safety
         ci.hint_kind = hints[0]
@@ -1415,7 +1399,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
         var string_prim = is_string_primitive(k, name)
         var idx = k.env.size()
-        if safety == SAFE:
+        if safety == .SAFE:
             ci.unfold_first = discards_argument(k, value)
             ci.match_size = match_size(k, value)
             find_cases_on(k, value, ci)
@@ -1438,7 +1422,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_THM, name, lps^, type)
+        var ci = ConstInfo(DeclKind.THM, name, lps^, type)
         ci.value = value
         _defer(k, ld, ci^, T_THM)
         return
@@ -1449,9 +1433,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
-        var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
+        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_OPAQUE, name, lps^, type)
+        var ci = ConstInfo(DeclKind.OPAQUE, name, lps^, type)
         ci.value = value
         ci.safety = safety
         _defer(k, ld, ci^, T_OPAQUE)
@@ -1463,15 +1447,15 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var ks = j.str_at(v, "kind")
-        var kind = Q_TYPE
+        var kind = QuotKind.TYPE
         if ks == "type":
-            kind = Q_TYPE
+            kind = .TYPE
         elif ks == "ctor":
-            kind = Q_CTOR
+            kind = .CTOR
         elif ks == "lift":
-            kind = Q_LIFT
+            kind = .LIFT
         elif ks == "ind":
-            kind = Q_IND
+            kind = .IND
         else:
             reject("unknown quotient kind: " + ks)
         add_quot(k, name, lps^, type, kind)

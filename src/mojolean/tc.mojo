@@ -7,18 +7,7 @@ by side.
 """
 
 from mojolean.store import NONE, ExprKind
-from mojolean.env import (
-    C_DEFN,
-    C_INDUCT,
-    C_CTOR,
-    C_REC,
-    H_OPAQUE,
-    H_ABBREV,
-    H_REGULAR,
-    SAFE,
-    UNSAFE,
-    PARTIAL,
-)
+from mojolean.env import HintKind
 from mojolean.kernel import (
     Kernel,
     SOFT_LIMIT,
@@ -133,8 +122,8 @@ def is_non_rec_structure(k: Kernel, name: UInt32) -> Bool:
         return False
     ref ci = k.env.consts[i]
     if k.lean_438_rules:
-        return ci.kind == C_INDUCT and ci.has_eta
-    return ci.kind == C_INDUCT and not ci.is_rec and len(ci.ctors) == 1 and ci.num_indices == 0
+        return ci.kind == .INDUCT and ci.has_eta
+    return ci.kind == .INDUCT and not ci.is_rec and len(ci.ctors) == 1 and ci.num_indices == 0
 
 
 # ---------------------------------------------------------------------------
@@ -190,9 +179,9 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     if len(k.env.consts[idx].lparams) != nl:
         reject("incorrect number of universe levels for '" + k.name_str(name) + "'")
     if not infer_only:
-        if k.env.consts[idx].safety == UNSAFE and k.safety != UNSAFE:
+        if k.env.consts[idx].safety == .UNSAFE and k.safety != .UNSAFE:
             reject("invalid declaration, it uses unsafe declaration '" + k.name_str(name) + "'")
-        if k.env.consts[idx].kind == C_DEFN and k.env.consts[idx].safety == PARTIAL and k.safety == SAFE:
+        if k.env.consts[idx].kind == .DEFN and k.env.consts[idx].safety == .PARTIAL and k.safety == .SAFE:
             reject("invalid declaration, safe declaration must not contain partial declaration '" + k.name_str(name) + "'")
         for i in range(nl):
             if not k.level_params_ok(k.lls.at(ll, i)):
@@ -396,7 +385,7 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
     if ind_idx < 0:
         reject("invalid projection: not a structure")
     ref ind = k.env.consts[ind_idx]
-    if ind.kind != C_INDUCT or len(ind.ctors) != 1:
+    if ind.kind != .INDUCT or len(ind.ctors) != 1:
         reject("invalid projection: not a structure")
     if k.lean_438_rules and not ind.has_projections:
         reject("invalid projection: inductive type does not have projections")
@@ -574,7 +563,7 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
 def is_constructor_app(k: Kernel, e: UInt32) -> Bool:
     var f = k.exprs.app_fn(e)
     var i = const_index(k, f)
-    return i >= 0 and k.env.consts[i].kind == C_CTOR
+    return i >= 0 and k.env.consts[i].kind == .CTOR
 
 
 def to_ctor_when_k(mut k: Kernel, rec_idx: Int, e: UInt32) raises -> UInt32:
@@ -640,7 +629,7 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt
 def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var f = k.exprs.app_fn(e)
     var ri = const_index(k, f)
-    if ri < 0 or k.env.consts[ri].kind != C_REC:
+    if ri < 0 or k.env.consts[ri].kind != .REC:
         return NONE
     if k.lean_438_rules:
         if len(k.env.consts[ri].rule_ctor) == 0:
@@ -745,7 +734,7 @@ def reduce_proj_core(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32) r
         c = whnf(k, str_lit_to_ctor(k, c))
     var mk = k.exprs.app_fn(c)
     var ci = const_index(k, mk)
-    if ci < 0 or k.env.consts[ci].kind != C_CTOR:
+    if ci < 0 or k.env.consts[ci].kind != .CTOR:
         return NONE
     if k.env.consts[ci].induct != sname:
         return NONE
@@ -1217,7 +1206,7 @@ def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     if k.lean_438_rules:
         var f = k.exprs.app_fn(s)
         var ri = const_index(k, f)
-        if ri >= 0 and k.env.consts[ri].kind == C_REC and len(k.env.consts[ri].rule_ctor) != 0:
+        if ri >= 0 and k.env.consts[ri].kind == .REC and len(k.env.consts[ri].rule_ctor) != 0:
             var major_idx = k.env.consts[ri].num_params + k.env.consts[ri].num_motives + k.env.consts[ri].num_minors + k.env.consts[ri].num_indices
             var nargs = k.exprs.app_nargs(s)
             if nargs <= major_idx and (k.env.consts[ri].k or is_non_rec_structure(k, k.env.consts[ri].induct)):
@@ -1238,7 +1227,7 @@ def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 def try_eta_struct_core(mut k: Kernel, var t: UInt32, var s: UInt32) raises -> Bool:
     var f = k.exprs.app_fn(s)
     var ci = const_index(k, f)
-    if ci < 0 or k.env.consts[ci].kind != C_CTOR:
+    if ci < 0 or k.env.consts[ci].kind != .CTOR:
         return False
     var nparams = k.env.consts[ci].num_params
     var nfields = k.env.consts[ci].num_fields
@@ -1313,15 +1302,15 @@ def try_unfold_proj_app(mut k: Kernel, e: UInt32) raises -> UInt32:
     return r if r != e else NONE
 
 
-def hint_lt(hk1: UInt8, h1: UInt32, hk2: UInt8, h2: UInt32) -> Bool:
+def hint_lt(hk1: HintKind, h1: UInt32, hk2: HintKind, h2: UInt32) -> Bool:
     """ReducibilityHints.lt' (lean4#2750)."""
-    if hk2 == H_OPAQUE:
+    if hk2 == .OPAQUE:
         return False
-    if hk1 == H_ABBREV:
+    if hk1 == .ABBREV:
         return False
-    if hk1 == H_OPAQUE:
+    if hk1 == .OPAQUE:
         return True
-    if hk2 == H_ABBREV:
+    if hk2 == .ABBREV:
         return True
     return h1 < h2
 
@@ -1473,7 +1462,7 @@ def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> T
         k.exprs.k(tn) == .APP
         and k.exprs.k(sn) == .APP
         and dt == ds
-        and htk == H_REGULAR
+        and htk == .REGULAR
         # A constant function may discard a costly argument. The hint only
         # changes the order of reduction. Both unfolded results must agree.
         and not k.env.consts[dt].unfold_first
@@ -1641,7 +1630,7 @@ def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
         type = whnf(k, k.exprs.instantiate1(k.exprs.gb(type), x))
     var I = k.exprs.app_fn(type)
     var ii = const_index(k, I)
-    if ii < 0 or k.env.consts[ii].kind != C_INDUCT or not k.env.consts[ii].has_eta:
+    if ii < 0 or k.env.consts[ii].kind != .INDUCT or not k.env.consts[ii].has_eta:
         return False
     var ci = k.env.find(k.env.consts[ii].ctors[0])
     if ci < 0:
@@ -1675,7 +1664,7 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     if ind_idx < 0:
         return False
     ref ind = k.env.consts[ind_idx]
-    if ind.kind != C_INDUCT:
+    if ind.kind != .INDUCT:
         return False
     if ind.is_rec or len(ind.ctors) != 1 or ind.num_indices != 0:
         return False

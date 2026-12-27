@@ -5,36 +5,44 @@ from mojolean.hashmap import U32Map
 
 comptime REMOVED: UInt32 = 0xFFFFFFFE  # marker for removed names (EMPTY32 = absent)
 
-comptime C_AXIOM: UInt8 = 0
-comptime C_DEFN: UInt8 = 1
-comptime C_THM: UInt8 = 2
-comptime C_OPAQUE: UInt8 = 3
-comptime C_QUOT: UInt8 = 4
-comptime C_INDUCT: UInt8 = 5
-comptime C_CTOR: UInt8 = 6
-comptime C_REC: UInt8 = 7
 
-comptime H_OPAQUE: UInt8 = 0
-comptime H_ABBREV: UInt8 = 1
-comptime H_REGULAR: UInt8 = 2
+enum DeclKind(Equatable, TrivialRegisterPassable):
+    case AXIOM
+    case DEFN
+    case THM
+    case OPAQUE
+    case QUOT
+    case INDUCT
+    case CTOR
+    case REC
 
-comptime Q_TYPE: UInt8 = 0
-comptime Q_CTOR: UInt8 = 1
-comptime Q_LIFT: UInt8 = 2
-comptime Q_IND: UInt8 = 3
 
-comptime SAFE: UInt8 = 0
-comptime UNSAFE: UInt8 = 1
-comptime PARTIAL: UInt8 = 2
+enum HintKind(Equatable, TrivialRegisterPassable):
+    case OPAQUE
+    case ABBREV
+    case REGULAR
+
+
+enum QuotKind(Equatable, TrivialRegisterPassable):
+    case TYPE
+    case CTOR
+    case LIFT
+    case IND
+
+
+enum Safety(Equatable, TrivialRegisterPassable):
+    case SAFE
+    case UNSAFE
+    case PARTIAL
 
 
 struct ConstInfo(Copyable, Movable):
-    var kind: UInt8
+    var kind: DeclKind
     var name: UInt32
     var lparams: List[UInt32]
     var type: UInt32
     var value: UInt32
-    var hint_kind: UInt8
+    var hint_kind: HintKind
     var hint_height: UInt32
     var unfold_first: Bool
     var match_size: Int  # see `match_size` in loader.mojo
@@ -44,7 +52,7 @@ struct ConstInfo(Copyable, Movable):
     var cases_arity: Int
     var cases_major: Int
     var cases_minors: List[Int]
-    var safety: UInt8
+    var safety: Safety
     # inductive types
     var num_params: Int
     var num_indices: Int
@@ -68,16 +76,14 @@ struct ConstInfo(Copyable, Movable):
     var rule_nfields: List[Int]
     var rule_rhs: List[UInt32]
     var k: Bool
-    # quotients
-    var quot_kind: UInt8
 
-    def __init__(out self, kind: UInt8, name: UInt32, var lparams: List[UInt32], type: UInt32):
+    def __init__(out self, kind: DeclKind, name: UInt32, var lparams: List[UInt32], type: UInt32):
         self.kind = kind
         self.name = name
         self.lparams = lparams^
         self.type = type
         self.value = NONE
-        self.hint_kind = H_OPAQUE
+        self.hint_kind = .OPAQUE
         self.hint_height = 0
         self.unfold_first = False
         self.match_size = 0
@@ -85,7 +91,7 @@ struct ConstInfo(Copyable, Movable):
         self.cases_arity = 0
         self.cases_major = 0
         self.cases_minors = List[Int]()
-        self.safety = SAFE
+        self.safety = .SAFE
         self.num_params = 0
         self.num_indices = 0
         self.all = List[UInt32]()
@@ -106,14 +112,13 @@ struct ConstInfo(Copyable, Movable):
         self.rule_nfields = List[Int]()
         self.rule_rhs = List[UInt32]()
         self.k = False
-        self.quot_kind = Q_TYPE
 
     def is_unsafe(self) -> Bool:
-        return self.safety == UNSAFE
+        return self.safety == .UNSAFE
 
     def has_delta(self) -> Bool:
         """Definitions and theorems unfold; opaques, axioms and the rest do not."""
-        return (self.kind == C_DEFN or self.kind == C_THM) and self.value != NONE
+        return (self.kind == .DEFN or self.kind == .THM) and self.value != NONE
 
 
 comptime NO_LIMIT = Int(1) << 62
@@ -122,7 +127,7 @@ comptime NO_LIMIT = Int(1) << 62
 struct Env(Movable):
     var consts: List[ConstInfo]
     var by_name: U32Map
-    var quot_added: Int  # quotient constants added so far, in the order of the `Q_*` kinds
+    var quot_added: Int  # quotient constants added so far, in the order of `QuotKind`
     var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce
     # Constants at this index or later are invisible: a queued declaration, checked after
     # later ones are read, sees only the declarations before it (docs/PARALLEL.md).
