@@ -5,37 +5,26 @@ Values and environments are interned ids into columns, so equal ids mean equal v
 ids mean nothing. Of the export's expressions they hold binders only, never one made while
 checking.
 
-| Kind | a | b |
+| `ValueKind` | a | b |
 | --- | --- | --- |
-| V_SORT | level | |
-| V_NAT, V_STR | literal, in `Kernel.nats` or `strs` | |
-| V_LOCAL | level: larger than that of any variable in its type | type |
-| V_CONST | index in the environment | universe arguments |
-| V_APP | function: a constant, variable, projection or application | argument |
-| V_PROJ | number of its field (`field`) | structure |
-| V_LAM, V_PI | lambda or Pi expression | environment |
-| V_LAM_TYPE | lambda expression `fun x : A => b` | environment |
+| SORT | level | |
+| NAT, STR | literal, in `Kernel.nats` or `strs` | |
+| LOCAL | level: larger than that of any variable in its type | type |
+| CONST | index in the environment | universe arguments |
+| APP | function: a constant, variable, projection or application | argument |
+| PROJ | number of its field (`field`) | structure |
+| LAM, PI | lambda or Pi expression | environment |
+| LAM_TYPE | lambda expression `fun x : A => b` | environment |
 
-V_LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no expression spells.
+LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no expression spells.
 
 An environment is a cell (value of bound variable 0, rest), and ends in a root: the constant whose
 universe parameters are instantiated and their values, or ENV_NONE for the declaration's own.
 """
 
-from std.sys import get_defined_int
+from std.sys import get_defined_int, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
-
-comptime V_SORT: UInt32 = 0
-comptime V_NAT: UInt32 = 1
-comptime V_STR: UInt32 = 2
-comptime V_LOCAL: UInt32 = 3
-comptime V_CONST: UInt32 = 4
-comptime V_APP: UInt32 = 5
-comptime V_PROJ: UInt32 = 6
-comptime V_LAM: UInt32 = 7
-comptime V_PI: UInt32 = 8
-comptime V_LAM_TYPE: UInt32 = 9
 
 # A session, the declarations between two `clear`s, ends when it has this many values.
 comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
@@ -45,9 +34,25 @@ comptime EVAL_SLOTS = 1 << EVAL_BITS
 
 comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
 
-comptime ENV_CELL: UInt32 = 0
-comptime ENV_ROOT: UInt32 = 1
 comptime ENV_NONE: UInt32 = 0
+
+
+enum ValueKind(Equatable, TrivialRegisterPassable):
+    case SORT
+    case NAT
+    case STR
+    case LOCAL
+    case CONST
+    case APP
+    case PROJ
+    case LAM
+    case PI
+    case LAM_TYPE
+
+
+enum EnvKind(Equatable, TrivialRegisterPassable):
+    case CELL
+    case ROOT
 
 
 @always_inline
@@ -67,7 +72,7 @@ trait Interned(TrivialRegisterPassable):
 
 @fieldwise_init
 struct Value(Interned):
-    var kind: UInt32
+    var kind: ValueKind
     var a: UInt32
     var b: UInt32
     var depth: UInt32  # more than the level of any variable in it; 0 only if it has none
@@ -88,7 +93,7 @@ struct Value(Interned):
 
 @fieldwise_init
 struct Env(Interned):
-    var kind: UInt32
+    var kind: EnvKind
     var a: UInt32
     var b: UInt32
     var depth: UInt32  # of its values
@@ -104,8 +109,10 @@ struct Env(Interned):
 
 
 @always_inline
-def _tag(kind: UInt32, a: UInt32, b: UInt32) -> UInt32:
-    var h = (pair(a, b) ^ (UInt64(kind) << 60)) * 0x9E3779B97F4A7C15
+def _tag[Kind: TrivialRegisterPassable](kind: Kind, a: UInt32, b: UInt32) -> UInt32:
+    comptime assert size_of[Kind]() == 1
+    var bits = UInt64(Pointer(to=kind).unsafe_bitcast[UInt8]()[])
+    var h = (pair(a, b) ^ (bits << 60)) * 0x9E3779B97F4A7C15
     return (h ^ (h >> 32)).cast[DType.uint32]()
 
 
@@ -257,7 +264,7 @@ struct ValueStore(Movable):
         _ = self.sort(0)  # UNREAD, in fast.mojo
 
     @always_inline
-    def k(self, v: UInt32) -> UInt32:
+    def k(self, v: UInt32) -> ValueKind:
         return self.cells.at(v).kind
 
     @always_inline
@@ -274,7 +281,7 @@ struct ValueStore(Movable):
 
     @always_inline
     def is_pi(self, v: UInt32) -> Bool:
-        return self.k(v) == V_PI or self.k(v) == V_LAM_TYPE
+        return self.k(v) == .PI or self.k(v) == .LAM_TYPE
 
     @always_inline
     def env_depth(self, env: UInt32) -> UInt32:
@@ -290,32 +297,32 @@ struct ValueStore(Movable):
         return Int((key * 0x9E3779B97F4A7C15) >> UInt64(64 - EVAL_BITS))
 
     @always_inline
-    def _value(mut self, kind: UInt32, a: UInt32, b: UInt32, depth: UInt32) -> UInt32:
+    def _value(mut self, kind: ValueKind, a: UInt32, b: UInt32, depth: UInt32) -> UInt32:
         return self.cells.intern(Value(kind, a, b, depth, EMPTY32, EMPTY32, EMPTY32, EMPTY32))
 
     def sort(mut self, level: UInt32) -> UInt32:
-        return self._value(V_SORT, level, 0, 0)
+        return self._value(.SORT, level, 0, 0)
 
     def nat(mut self, i: UInt32) -> UInt32:
-        return self._value(V_NAT, i, 0, 0)
+        return self._value(.NAT, i, 0, 0)
 
     def str(mut self, i: UInt32) -> UInt32:
-        return self._value(V_STR, i, 0, 0)
+        return self._value(.STR, i, 0, 0)
 
     def const(mut self, index: UInt32, levels: UInt32) -> UInt32:
-        return self._value(V_CONST, index, levels, 0)
+        return self._value(.CONST, index, levels, 0)
 
     def local(mut self, level: UInt32, type: UInt32) -> UInt32:
         """The variable of `level`, which must be more than the level of every variable that `type`,
         or a value it must be different from, reads. `dep` is enough, but it may count variables
         that are in an environment and not read."""
-        return self._value(V_LOCAL, level, type, level + 1)
+        return self._value(.LOCAL, level, type, level + 1)
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
-        return self._value(V_APP, f, x, max(self.dep(f), self.dep(x)))
+        return self._value(.APP, f, x, max(self.dep(f), self.dep(x)))
 
     def proj(mut self, field: UInt32, s: UInt32) -> UInt32:
-        return self._value(V_PROJ, field, s, self.dep(s))
+        return self._value(.PROJ, field, s, self.dep(s))
 
     def field(mut self, struct_name: UInt32, i: UInt32) -> UInt32:
         var key = pair(struct_name, i)
@@ -332,21 +339,21 @@ struct ValueStore(Movable):
     def field_index(self, field: UInt32) -> Int:
         return Int(self.fields[Int(field)] & 0xFFFFFFFF)
 
-    def closure(mut self, kind: UInt32, e: UInt32, env: UInt32) -> UInt32:
+    def closure(mut self, kind: ValueKind, e: UInt32, env: UInt32) -> UInt32:
         return self._value(kind, e, env, self.env_depth(env))
 
     @always_inline
     def push(mut self, env: UInt32, v: UInt32) -> UInt32:
         """`env` with `v` as bound variable 0."""
         ref rest = self.envs.at(env)
-        return self.envs.intern(Env(ENV_CELL, v, env, max(self.dep(v), rest.depth), rest.root))
+        return self.envs.intern(Env(EnvKind.CELL, v, env, max(self.dep(v), rest.depth), rest.root))
 
     def root(mut self, index: UInt32, levels: UInt32) -> UInt32:
         """The empty environment for the terms of constant `index` with universe arguments
         `levels`."""
         if levels == 0 and self.envs.size() > 0:
             return ENV_NONE
-        var env = self.envs.intern(Env(ENV_ROOT, index, levels, 0, 0))
+        var env = self.envs.intern(Env(EnvKind.ROOT, index, levels, 0, 0))
         self.envs.at(env).root = env
         return env
 
@@ -355,7 +362,7 @@ struct ValueStore(Movable):
         """`env` without its first `n` cells, or without all of them if it has fewer."""
         var at = env
         for _ in range(n):
-            if self.envs.at(at).kind != ENV_CELL:
+            if self.envs.at(at).kind != .CELL:
                 break
             at = self.envs.at(at).b
         return at
@@ -366,9 +373,9 @@ struct ValueStore(Movable):
         definition is checked last, so it can be unfolded with loose variables."""
         var at = env
         for _ in range(Int(i)):
-            if self.envs.at(at).kind != ENV_CELL:
+            if self.envs.at(at).kind != .CELL:
                 raise Error("loose bound variable")
             at = self.envs.at(at).b
-        if self.envs.at(at).kind != ENV_CELL:
+        if self.envs.at(at).kind != .CELL:
             raise Error("loose bound variable")
         return self.envs.at(at).a
