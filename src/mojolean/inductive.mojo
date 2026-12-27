@@ -5,7 +5,7 @@ Apache-2.0). The checker derives recursors for mutual and nested inductive types
 compares them with the export.
 """
 
-from mojolean.store import NONE, E_BVAR, E_SORT, E_CONST, E_APP, E_LAM, E_PI, E_LET, E_PROJ
+from mojolean.store import NONE, ExprKind
 from mojolean.env import ConstInfo, C_AXIOM, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
 from mojolean.kernel import Kernel
 from mojolean.hashmap import U32Map, U64Map, EMPTY32
@@ -103,23 +103,25 @@ def _has_ind_occ(k: Kernel, t: UInt32, names: List[UInt32], mut seen: U32Map) ->
         return False
     seen.put(t, 1)
     var kind = k.exprs.k(t)
-    if kind == E_CONST:
-        var n = k.exprs.ga(t)
-        for i in range(len(names)):
-            if names[i] == n:
-                return True
-        return False
-    if kind == E_APP or kind == E_LAM or kind == E_PI:
-        return _has_ind_occ(k, k.exprs.ga(t), names, seen) or _has_ind_occ(k, k.exprs.gb(t), names, seen)
-    if kind == E_LET:
-        return (
-            _has_ind_occ(k, k.exprs.ga(t), names, seen)
-            or _has_ind_occ(k, k.exprs.gb(t), names, seen)
-            or _has_ind_occ(k, k.exprs.gc(t), names, seen)
-        )
-    if kind == E_PROJ:
-        return _has_ind_occ(k, k.exprs.gc(t), names, seen)
-    return False
+    match kind:
+        case .CONST:
+            var n = k.exprs.ga(t)
+            for i in range(len(names)):
+                if names[i] == n:
+                    return True
+            return False
+        case .APP | .LAM | .PI:
+            return _has_ind_occ(k, k.exprs.ga(t), names, seen) or _has_ind_occ(k, k.exprs.gb(t), names, seen)
+        case .LET:
+            return (
+                _has_ind_occ(k, k.exprs.ga(t), names, seen)
+                or _has_ind_occ(k, k.exprs.gb(t), names, seen)
+                or _has_ind_occ(k, k.exprs.gc(t), names, seen)
+            )
+        case .PROJ:
+            return _has_ind_occ(k, k.exprs.gc(t), names, seen)
+        case .BVAR | .FVAR | .SORT | .NAT | .STR:
+            return False
 
 
 def _check_uniform_occurrences(
@@ -131,9 +133,9 @@ def _check_uniform_occurrences(
         return
     seen.put(key, 1)
     var kind = k.exprs.k(t)
-    if kind == E_CONST or kind == E_APP:
+    if kind == .CONST or kind == .APP:
         var head = k.exprs.app_fn(t)
-        if k.exprs.k(head) == E_CONST and _contains(names, k.exprs.ga(head)):
+        if k.exprs.k(head) == .CONST and _contains(names, k.exprs.ga(head)):
             var args = k.exprs.app_args(t)
             if len(args) <= nparams:
                 if len(args) != nparams or depth < nparams:
@@ -145,15 +147,15 @@ def _check_uniform_occurrences(
                     if actual[i] != lvls[i]:
                         reject("inductive occurrence does not use the declared universes")
                 for i in range(nparams):
-                    if k.exprs.k(args[i]) != E_BVAR or Int(k.exprs.ga(args[i])) != depth - 1 - i:
+                    if k.exprs.k(args[i]) != .BVAR or Int(k.exprs.ga(args[i])) != depth - 1 - i:
                         reject("inductive occurrence does not use the declared parameters")
                 return
-    if kind == E_APP or kind == E_LAM or kind == E_PI or kind == E_LET:
+    if kind == .APP or kind == .LAM or kind == .PI or kind == .LET:
         _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
-        var body_depth = depth + 1 if kind == E_LAM or kind == E_PI else depth
+        var body_depth = depth + 1 if kind == .LAM or kind == .PI else depth
         _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, body_depth, seen)
-    if kind == E_LET or kind == E_PROJ:
-        _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth + 1 if kind == E_LET else depth, seen)
+    if kind == .LET or kind == .PROJ:
+        _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth + 1 if kind == .LET else depth, seen)
 
 
 def valid_ind_app_idx(
@@ -193,7 +195,7 @@ def rec_arg_idx(
     k: Kernel, t0: UInt32, ind_consts: List[UInt32], ind_names: List[UInt32], params: List[UInt32], nindices: List[Int]
 ) -> Int:
     var t = t0
-    while k.exprs.k(t) == E_PI:
+    while k.exprs.k(t) == .PI:
         t = k.exprs.gb(t)
     return valid_ind_app(k, t, ind_consts, ind_names, params, nindices)
 
@@ -202,7 +204,7 @@ def check_positivity(
     k: Kernel, t0: UInt32, ind_consts: List[UInt32], ind_names: List[UInt32], params: List[UInt32], nindices: List[Int]
 ) raises:
     var t = t0
-    while k.exprs.k(t) == E_PI:
+    while k.exprs.k(t) == .PI:
         if has_ind_occ(k, k.exprs.ga(t), ind_names):
             reject("non positive occurrence of the datatypes being declared")
         t = k.exprs.gb(t)
@@ -211,7 +213,7 @@ def check_positivity(
 
 
 def consume_field_annotations(mut k: Kernel, t: UInt32) -> UInt32:
-    if k.exprs.k(t) != E_PI:
+    if k.exprs.k(t) != .PI:
         return t
     var dom = k.consume_type_annotations(k.exprs.ga(t))
     var body = consume_field_annotations(k, k.exprs.gb(t))
@@ -223,7 +225,7 @@ def deep_whnf_field(mut k: Kernel, t0: UInt32) raises -> UInt32:
     var t = t0
     while True:
         t = whnf(k, t)
-        if k.exprs.k(t) != E_PI:
+        if k.exprs.k(t) != .PI:
             break
         var fv = k.mk_local(k.consume_type_annotations(k.exprs.ga(t)))
         fvars.append(fv)
@@ -244,7 +246,7 @@ def map_ih_conclusion(
     nindices: List[Int],
 ) -> UInt32:
     """Rebuild a recursive field's normal form `∀ xs, I params is` as `∀/λ xs, head_I is (ui xs)`."""
-    if k.exprs.k(t) == E_PI:
+    if k.exprs.k(t) == .PI:
         var body = map_ih_conclusion(
             k, ui, is_pi, heads, k.exprs.gb(t), depth + 1, ind_consts, ind_names, params, nindices
         )
@@ -351,7 +353,7 @@ def _check_inductive_types(
         var i = 0
         var nidx = 0
         var cur = whnf(k, type)
-        while k.exprs.k(cur) == E_PI:
+        while k.exprs.k(cur) == .PI:
             var dom = k.exprs.ga(cur)
             var body = k.exprs.gb(cur)
             if i < nparams:
@@ -399,11 +401,11 @@ def _declare_inductive_types(
     for d in range(len(types)):
         for c in range(len(types[d].ctor_types)):
             var t = types[d].ctor_types[c]
-            while k.exprs.k(t) == E_PI:
+            while k.exprs.k(t) == .PI:
                 var dom = k.exprs.ga(t)
                 if has_ind_occ(k, dom, ind.names):
                     is_rec = True
-                    if k.exprs.k(dom) == E_PI:
+                    if k.exprs.k(dom) == .PI:
                         is_refl = True
                 t = k.exprs.gb(t)
     for d in range(len(types)):
@@ -445,7 +447,7 @@ def _check_constructors(
             _ = infer(k, t, False)
             var ctype = t
             for j in range(nparams):
-                if k.exprs.k(ctype) != E_PI:
+                if k.exprs.k(ctype) != .PI:
                     reject("invalid return type for constructor")
                 var dom = k.exprs.instantiate_rev(k.exprs.ga(ctype), _prefix(ind.params, j))
                 if not is_def_eq(k, dom, k.fvar_type(ind.params[j])):
@@ -455,7 +457,7 @@ def _check_constructors(
             var bvs = List[UInt32]()
             var fields = List[UInt32]()
             var cur = ctype
-            while k.exprs.k(cur) == E_PI:
+            while k.exprs.k(cur) == .PI:
                 var dom = k.exprs.instantiate_rev(k.exprs.ga(cur), bvs)
                 var s = ensure_type(k, dom)
                 if not (impredicative or k.levels.is_geq(ind.result_level, sort_level(k, s))):
@@ -485,7 +487,7 @@ def _declare_constructors(
             var t = types[d].ctor_types[c]
             var arity = 0
             var cur = t
-            while k.exprs.k(cur) == E_PI:
+            while k.exprs.k(cur) == .PI:
                 arity += 1
                 cur = k.exprs.gb(cur)
             var ci = ConstInfo(C_CTOR, n, lparams.copy(), t)
@@ -520,7 +522,7 @@ def _elimination_level(
                 var fvs = List[UInt32]()
                 var to_check = List[UInt32]()
                 var cur = constructors.types[0]
-                while k.exprs.k(cur) == E_PI:
+                while k.exprs.k(cur) == .PI:
                     var dom = k.exprs.instantiate_rev(k.exprs.ga(cur), fvs)
                     var arg = k.mk_local(dom)
                     if not k.levels.is_always_zero(sort_level(k, ensure_type(k, dom))):
@@ -555,7 +557,7 @@ def _is_k_target(k: Kernel, types: List[IndSpec], nparams: Int, result_level: UI
         var t = types[0].ctor_types[0]
         var i = 0
         k_target = True
-        while k.exprs.k(t) == E_PI:
+        while k.exprs.k(t) == .PI:
             if i >= nparams:
                 k_target = False
             i += 1
@@ -578,7 +580,7 @@ def _make_motives(
         var cur = whnf(k, types[d].type)
         var i = 0
         var indices = List[UInt32]()
-        while k.exprs.k(cur) == E_PI:
+        while k.exprs.k(cur) == .PI:
             if i < nparams:
                 cur = whnf(k, k.exprs.instantiate1(k.exprs.gb(cur), ind.params[i]))
                 i += 1
@@ -608,7 +610,7 @@ def _open_constructor_fields(
 ) raises -> UInt32:
     """Open the field telescope shared by the minor premises and recursor rules."""
     var cur = constructors.types[ctor_offset]
-    while k.exprs.k(cur) == E_PI:
+    while k.exprs.k(cur) == .PI:
         var arg = k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), fields))
         var domain = k.exprs.instantiate_rev(constructors.fields[ctor_offset][len(fields)], fields)
         if rec_arg_idx(k, domain, ind.consts, ind.names, ind.params, ind.num_indices) >= 0:
@@ -741,7 +743,7 @@ def _check_derived_recursors(
         for c in range(len(recs[r].rule_ctor)):
             var fields = List[UInt32]()
             var cur = constructors.types[ctor_offset + c]
-            while k.exprs.k(cur) == E_PI:
+            while k.exprs.k(cur) == .PI:
                 fields.append(k.mk_local(k.exprs.instantiate_rev(k.exprs.ga(cur), fields)))
                 cur = k.exprs.gb(cur)
             var args = k.exprs.app_args(k.exprs.instantiate_rev(cur, fields))
@@ -793,10 +795,10 @@ def _new_type_names(st: NestedState) -> List[UInt32]:
 
 
 def _is_nested_app(mut k: Kernel, st: NestedState, e: UInt32) raises -> Int:
-    if k.exprs.k(e) != E_APP:
+    if k.exprs.k(e) != .APP:
         return -1
     var f = k.exprs.app_fn(e)
-    if k.exprs.k(f) != E_CONST:
+    if k.exprs.k(f) != .CONST:
         return -1
     var ind_idx = k.env.find(k.exprs.ga(f))
     if ind_idx < 0:
@@ -826,7 +828,7 @@ def _is_nested_app(mut k: Kernel, st: NestedState, e: UInt32) raises -> Int:
 def _inst_forall_params(mut k: Kernel, e: UInt32, hi: Int, args: List[UInt32]) raises -> UInt32:
     var r = e
     for _ in range(hi):
-        if k.exprs.k(r) != E_PI:
+        if k.exprs.k(r) != .PI:
             reject("invalid nested inductive datatype, ill-formed declaration")
         r = k.exprs.gb(r)
     var sub = _prefix(args, hi)
@@ -909,35 +911,36 @@ def _replace_all_nested(
     var r = _replace_if_nested(k, st, As, e)
     if r == NONE:
         var kind = k.exprs.k(e)
-        if kind == E_APP:
-            var f = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
-            var x = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
-            r = k.exprs.app(f, x)
-        elif kind == E_LAM or kind == E_PI:
-            var t = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
-            var body = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
-            r = k.exprs.lam(t, body) if kind == E_LAM else k.exprs.pi(t, body)
-        elif kind == E_LET:
-            var t = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
-            var v = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
-            var body = _replace_all_nested(k, st, As, k.exprs.gc(e), cache)
-            r = k.exprs.let_(t, v, body)
-        elif kind == E_PROJ:
-            var s = _replace_all_nested(k, st, As, k.exprs.gc(e), cache)
-            r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), s)
-        else:
-            r = e
+        match kind:
+            case .APP:
+                var f = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
+                var x = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
+                r = k.exprs.app(f, x)
+            case .LAM | .PI:
+                var t = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
+                var body = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
+                r = k.exprs.lam(t, body) if kind == .LAM else k.exprs.pi(t, body)
+            case .LET:
+                var t = _replace_all_nested(k, st, As, k.exprs.ga(e), cache)
+                var v = _replace_all_nested(k, st, As, k.exprs.gb(e), cache)
+                var body = _replace_all_nested(k, st, As, k.exprs.gc(e), cache)
+                r = k.exprs.let_(t, v, body)
+            case .PROJ:
+                var s = _replace_all_nested(k, st, As, k.exprs.gc(e), cache)
+                r = k.exprs.proj(k.exprs.ga(e), k.exprs.gb(e), s)
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
     cache.put(e, r)
     return r
 
 
-def _open_params(mut k: Kernel, e: UInt32, n: Int, binder_kind: UInt8, mut As: List[UInt32]) raises -> UInt32:
+def _open_params(mut k: Kernel, e: UInt32, n: Int, binder_kind: ExprKind, mut As: List[UInt32]) raises -> UInt32:
     """Check each binder before opening it. Rebuilding a constructor type with
     mk_pi_fvars would otherwise turn a lambda in the export into a forall."""
     var cur = e
     for _ in range(n):
         if k.exprs.k(cur) != binder_kind:
-            var expected = "forall" if binder_kind == E_PI else "lambda"
+            var expected = "forall" if binder_kind == .PI else "lambda"
             reject("invalid inductive parameter binder, expected " + String(expected))
         var a = k.mk_local(k.exprs.ga(cur))
         As.append(a)
@@ -950,19 +953,21 @@ def _uses_nested_aux(k: Kernel, e: UInt32, mut seen: U32Map) -> Bool:
         return False
     seen.put(e, 1)
     var kind = k.exprs.k(e)
-    if kind == E_CONST:
-        return k.names.has_prefix_str(k.exprs.ga(e), "_nested")
-    if kind == E_PROJ:
-        return k.names.has_prefix_str(k.exprs.ga(e), "_nested") or _uses_nested_aux(k, k.exprs.gc(e), seen)
-    if kind == E_APP or kind == E_LAM or kind == E_PI:
-        return _uses_nested_aux(k, k.exprs.ga(e), seen) or _uses_nested_aux(k, k.exprs.gb(e), seen)
-    if kind == E_LET:
-        return (
-            _uses_nested_aux(k, k.exprs.ga(e), seen)
-            or _uses_nested_aux(k, k.exprs.gb(e), seen)
-            or _uses_nested_aux(k, k.exprs.gc(e), seen)
-        )
-    return False
+    match kind:
+        case .CONST:
+            return k.names.has_prefix_str(k.exprs.ga(e), "_nested")
+        case .PROJ:
+            return k.names.has_prefix_str(k.exprs.ga(e), "_nested") or _uses_nested_aux(k, k.exprs.gc(e), seen)
+        case .APP | .LAM | .PI:
+            return _uses_nested_aux(k, k.exprs.ga(e), seen) or _uses_nested_aux(k, k.exprs.gb(e), seen)
+        case .LET:
+            return (
+                _uses_nested_aux(k, k.exprs.ga(e), seen)
+                or _uses_nested_aux(k, k.exprs.gb(e), seen)
+                or _uses_nested_aux(k, k.exprs.gc(e), seen)
+            )
+        case .BVAR | .FVAR | .SORT | .NAT | .STR:
+            return False
 
 
 def _restore_rec(
@@ -980,14 +985,14 @@ def _restore_rec(
     var kind = k.exprs.k(t)
     var nparams = len(st.params)
     var r = NONE
-    if kind == E_CONST:
+    if kind == .CONST:
         var c = k.exprs.ga(t)
         for i in range(len(rec_old)):
             if rec_old[i] == c:
                 r = k.mk_const(rec_new[i], k.const_levels(t))
     if r == NONE:
         var head = k.exprs.app_fn(t)
-        if k.exprs.k(head) == E_CONST:
+        if k.exprs.k(head) == .CONST:
             var c = k.exprs.ga(head)
             var j = st.aux_index(c)
             if j >= 0:
@@ -1006,36 +1011,37 @@ def _restore_rec(
                         var c2 = k.mk_const(k.names.replace_prefix(c, st.aux_name[j2], k.exprs.ga(I)), k.const_levels(I))
                         r = k.exprs.mk_app_range(k.exprs.mk_apps(c2, I_args), args, nparams, len(args))
     if r == NONE:
-        if kind == E_APP:
-            var f = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
-            var x = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
-            r = k.exprs.app(f, x)
-        elif kind == E_LAM or kind == E_PI:
-            var ty = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
-            var body = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
-            r = k.exprs.lam(ty, body) if kind == E_LAM else k.exprs.pi(ty, body)
-        elif kind == E_LET:
-            var ty = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
-            var v = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
-            var body = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gc(t), cache)
-            r = k.exprs.let_(ty, v, body)
-        elif kind == E_PROJ:
-            var s = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gc(t), cache)
-            r = k.exprs.proj(k.exprs.ga(t), k.exprs.gb(t), s)
-        else:
-            r = t
+        match kind:
+            case .APP:
+                var f = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
+                var x = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
+                r = k.exprs.app(f, x)
+            case .LAM | .PI:
+                var ty = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
+                var body = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
+                r = k.exprs.lam(ty, body) if kind == .LAM else k.exprs.pi(ty, body)
+            case .LET:
+                var ty = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.ga(t), cache)
+                var v = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gb(t), cache)
+                var body = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gc(t), cache)
+                r = k.exprs.let_(ty, v, body)
+            case .PROJ:
+                var s = _restore_rec(k, st, rec_old, rec_new, As, k.exprs.gc(t), cache)
+                r = k.exprs.proj(k.exprs.ga(t), k.exprs.gb(t), s)
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = t
     cache.put(t, r)
     return r
 
 
 def _restore_nested(
-    mut k: Kernel, st: NestedState, rec_old: List[UInt32], rec_new: List[UInt32], e: UInt32, binder_kind: UInt8
+    mut k: Kernel, st: NestedState, rec_old: List[UInt32], rec_new: List[UInt32], e: UInt32, binder_kind: ExprKind
 ) raises -> UInt32:
     var As = List[UInt32]()
     var body = _open_params(k, e, len(st.params), binder_kind, As)
     var cache = U32Map()
     var r = _restore_rec(k, st, rec_old, rec_new, As, body, cache)
-    return k.mk_pi_fvars(As, r) if binder_kind == E_PI else k.mk_lam_fvars(As, r)
+    return k.mk_pi_fvars(As, r) if binder_kind == .PI else k.mk_lam_fvars(As, r)
 
 
 def add_inductive(
@@ -1059,13 +1065,13 @@ def add_inductive(
                 _check_uniform_occurrences(k, types[t].ctor_types[c], names, lvls, nparams, 0, seen)
     var st = NestedState(types.copy(), lvls^)
     k.reset(lparams.copy(), UNSAFE if is_unsafe else SAFE)
-    _ = _open_params(k, types[0].type, nparams, E_PI, st.params)
+    _ = _open_params(k, types[0].type, nparams, .PI, st.params)
     var i = 0
     while i < len(st.new_types):
         var nctors = len(st.new_types[i].ctor_types)
         for c in range(nctors):
             var As = List[UInt32]()
-            var body = _open_params(k, st.new_types[i].ctor_types[c], nparams, E_PI, As)
+            var body = _open_params(k, st.new_types[i].ctor_types[c], nparams, .PI, As)
             var cache = U32Map()
             var nb = _replace_all_nested(k, st, As, body, cache)
             st.new_types[i].ctor_types[c] = k.mk_pi_fvars(As, nb)
@@ -1095,9 +1101,9 @@ def add_inductive(
     var final_recs = List[ConstInfo]()
     for d in range(len(derived)):
         var ci = derived[d].copy()
-        ci.type = _restore_nested(k, st, rec_old, rec_new, ci.type, E_PI)
+        ci.type = _restore_nested(k, st, rec_old, rec_new, ci.type, .PI)
         for r in range(len(ci.rule_rhs)):
-            ci.rule_rhs[r] = _restore_nested(k, st, rec_old, rec_new, ci.rule_rhs[r], E_LAM)
+            ci.rule_rhs[r] = _restore_nested(k, st, rec_old, rec_new, ci.rule_rhs[r], .LAM)
         ci.all = orig_names.copy()
         if d >= ntypes:
             var a = d - ntypes
@@ -1172,22 +1178,23 @@ def _same_term(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
         if seen.contains(key):
             continue
         seen.put(key, 0)
-        if kind == E_SORT:
-            if not k.levels.is_equiv(k.exprs.ga(a), k.exprs.ga(b)):
-                return False
-        elif kind == E_CONST:
-            if k.exprs.ga(a) != k.exprs.ga(b) or not levels_equiv_list(k, k.const_levels(a), k.const_levels(b)):
-                return False
-        elif kind == E_APP or kind == E_LAM or kind == E_PI or kind == E_LET:
-            todo += [k.exprs.ga(a), k.exprs.ga(b), k.exprs.gb(a), k.exprs.gb(b)]
-            if kind == E_LET:
+        match kind:
+            case .SORT:
+                if not k.levels.is_equiv(k.exprs.ga(a), k.exprs.ga(b)):
+                    return False
+            case .CONST:
+                if k.exprs.ga(a) != k.exprs.ga(b) or not levels_equiv_list(k, k.const_levels(a), k.const_levels(b)):
+                    return False
+            case .APP | .LAM | .PI | .LET:
+                todo += [k.exprs.ga(a), k.exprs.ga(b), k.exprs.gb(a), k.exprs.gb(b)]
+                if kind == .LET:
+                    todo += [k.exprs.gc(a), k.exprs.gc(b)]
+            case .PROJ:
+                if k.exprs.ga(a) != k.exprs.ga(b) or k.exprs.gb(a) != k.exprs.gb(b):
+                    return False
                 todo += [k.exprs.gc(a), k.exprs.gc(b)]
-        elif kind == E_PROJ:
-            if k.exprs.ga(a) != k.exprs.ga(b) or k.exprs.gb(a) != k.exprs.gb(b):
+            case .BVAR | .FVAR | .NAT | .STR:
                 return False
-            todo += [k.exprs.gc(a), k.exprs.gc(b)]
-        else:
-            return False
     return True
 
 

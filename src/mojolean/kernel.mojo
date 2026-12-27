@@ -16,13 +16,6 @@ from mojolean.store import (
     LevelStore,
     LevelLists,
     ExprStore,
-    E_SORT,
-    E_CONST,
-    E_APP,
-    E_LAM,
-    E_PI,
-    E_LET,
-    E_PROJ,
     L_PARAM,
     L_SUCC,
 )
@@ -559,35 +552,36 @@ struct Kernel(Movable):
             return hit
         var k = self.exprs.k(e)
         var r: UInt32
-        if k == E_SORT:
-            r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
-        elif k == E_CONST:
-            var ls = self.const_levels(e)
-            for i in range(len(ls)):
-                ls[i] = self.levels.instantiate(ls[i], params, vals)
-            r = self.mk_const(self.exprs.ga(e), ls)
-        elif k == E_APP:
-            var f = self._inst_lp(self.exprs.ga(e), params, vals)
-            var x = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.app(f, x)
-        elif k == E_LAM:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.lam(t, bd)
-        elif k == E_PI:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.pi(t, bd)
-        elif k == E_LET:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var v = self._inst_lp(self.exprs.gb(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gc(e), params, vals)
-            r = self.exprs.let_(t, v, bd)
-        elif k == E_PROJ:
-            var s = self._inst_lp(self.exprs.gc(e), params, vals)
-            r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
-        else:
-            r = e
+        match k:
+            case .SORT:
+                r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
+            case .CONST:
+                var ls = self.const_levels(e)
+                for i in range(len(ls)):
+                    ls[i] = self.levels.instantiate(ls[i], params, vals)
+                r = self.mk_const(self.exprs.ga(e), ls)
+            case .APP:
+                var f = self._inst_lp(self.exprs.ga(e), params, vals)
+                var x = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.app(f, x)
+            case .LAM:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.lam(t, bd)
+            case .PI:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.pi(t, bd)
+            case .LET:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var v = self._inst_lp(self.exprs.gb(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gc(e), params, vals)
+                r = self.exprs.let_(t, v, bd)
+            case .PROJ:
+                var s = self._inst_lp(self.exprs.gc(e), params, vals)
+                r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
+            case .BVAR | .FVAR | .NAT | .STR:
+                r = e
         self.lp_map.put(UInt64(e), r)
         return r
 
@@ -607,7 +601,7 @@ struct Kernel(Movable):
         return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
 
     def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
-        return self.exprs.k(e) == E_CONST and self.exprs.ga(e) == n
+        return self.exprs.k(e) == .CONST and self.exprs.ga(e) == n
 
     def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
         return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity

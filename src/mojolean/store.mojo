@@ -6,7 +6,7 @@ An expression is a `Node` of 16 bytes: its kind and operands, and what is known 
 """
 
 from std.os import abort
-from std.sys import get_defined_int
+from std.sys import get_defined_int, size_of
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
@@ -629,17 +629,35 @@ struct LevelLists(Movable):
 # Expressions
 # ---------------------------------------------------------------------------
 
-comptime E_BVAR: UInt8 = 0
-comptime E_FVAR: UInt8 = 1
-comptime E_SORT: UInt8 = 2
-comptime E_CONST: UInt8 = 3
-comptime E_APP: UInt8 = 4
-comptime E_LAM: UInt8 = 5
-comptime E_PI: UInt8 = 6
-comptime E_NAT: UInt8 = 7
-comptime E_STR: UInt8 = 8
-comptime E_LET: UInt8 = 9  # from here on, `c` is an operand
-comptime E_PROJ: UInt8 = 10
+enum ExprKind(Equatable, TrivialRegisterPassable):
+    """The kind of an expression. A `match` over it names every kind, without `case _`, so that the
+    compiler tells where a new one is missing."""
+
+    case BVAR
+    case FVAR
+    case SORT
+    case CONST
+    case APP
+    case LAM
+    case PI
+    case NAT
+    case STR
+    case LET
+    case PROJ  # the last one: see `of`
+
+    @staticmethod
+    @always_inline
+    def of(info: UInt32) -> Self:
+        """The kind in the `info` of a `Node`."""
+        comptime assert size_of[Self]() == 1
+        var bits = UInt8(info & KIND_MASK)
+        debug_assert(UInt32(bits) <= Self.PROJ.bits(), "not a kind of expression")
+        return Pointer(to=bits).unsafe_bitcast[Self]()[]
+
+    @always_inline
+    def bits(self) -> UInt32:
+        return UInt32(Pointer(to=self).unsafe_bitcast[UInt8]()[])
+
 
 comptime KIND_MASK: UInt32 = 15
 comptime F_FVAR: UInt32 = 16
@@ -906,16 +924,16 @@ struct ExprStore(Movable):
     def bvar(mut self, i: UInt32) -> UInt32:
         if i > MAX_NODE_BVAR:
             abort("bound variable index exceeds its limit")
-        return self.intern(Node(UInt32(E_BVAR) | (i + 1) * ONE_LOOSE, i, 0, UInt32(1) << min(i, 31)))
+        return self.intern(Node(ExprKind.BVAR.bits() | (i + 1) * ONE_LOOSE, i, 0, UInt32(1) << min(i, 31)))
 
     def fvar(mut self, id: UInt32) -> UInt32:
-        return self.intern(Node(UInt32(E_FVAR) | F_FVAR, id, 0, 0))
+        return self.intern(Node(ExprKind.FVAR.bits() | F_FVAR, id, 0, 0))
 
     def sort(mut self, l: UInt32, has_param: Bool) -> UInt32:
-        return self.intern(Node(UInt32(E_SORT) | (F_LPARAM if has_param else 0), l, 0, 0))
+        return self.intern(Node(ExprKind.SORT.bits() | (F_LPARAM if has_param else 0), l, 0, 0))
 
     def const(mut self, n: UInt32, ll: UInt32, has_param: Bool) -> UInt32:
-        return self.intern(Node(UInt32(E_CONST) | (F_LPARAM if has_param else 0), n, ll, 0))
+        return self.intern(Node(ExprKind.CONST.bits() | (F_LPARAM if has_param else 0), n, ll, 0))
 
     @always_inline
     def info(self, e: UInt32) -> UInt32:
@@ -926,38 +944,40 @@ struct ExprStore(Movable):
         """The loose bound variables of `e`: bit `i` for variable `i`, and the last bit for all from
         31 on. Under binders, one of those also sets bits of variables that `e` may not read."""
         ref node = self.at(e)
-        if (node.info & KIND_MASK).cast[DType.uint8]() < E_LET:
+        var kind = ExprKind.of(node.info)
+        if kind != .LET and kind != .PROJ:
             return node.c
         return self.other_reads.get(e) if node.info >= ONE_LOOSE else 0
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
-        return self.intern(Node(UInt32(E_APP) | _join(self.info(f), self.info(x)), f, x, self.reads(f) | self.reads(x)))
+        var info = _join(self.info(f), self.info(x))
+        return self.intern(Node(ExprKind.APP.bits() | info, f, x, self.reads(f) | self.reads(x)))
 
-    def _binder(mut self, k: UInt8, t: UInt32, body: UInt32) -> UInt32:
+    def _binder(mut self, k: ExprKind, t: UInt32, body: UInt32) -> UInt32:
         var info = _join(self.info(t), _under_binder(self.info(body)))
-        return self.intern(Node(UInt32(k) | info, t, body, self.reads(t) | _reads_under_binder(self.reads(body))))
+        return self.intern(Node(k.bits() | info, t, body, self.reads(t) | _reads_under_binder(self.reads(body))))
 
     def lam(mut self, t: UInt32, body: UInt32) -> UInt32:
-        return self._binder(E_LAM, t, body)
+        return self._binder(.LAM, t, body)
 
     def pi(mut self, t: UInt32, body: UInt32) -> UInt32:
-        return self._binder(E_PI, t, body)
+        return self._binder(.PI, t, body)
 
     def let_(mut self, t: UInt32, v: UInt32, body: UInt32) -> UInt32:
         var info = _join(_join(self.info(t), self.info(v)), _under_binder(self.info(body)))
-        var e = self.intern(Node(UInt32(E_LET) | info, t, v, body))
+        var e = self.intern(Node(ExprKind.LET.bits() | info, t, v, body))
         if info >= ONE_LOOSE:
             self.other_reads.put(e, self.reads(t) | self.reads(v) | _reads_under_binder(self.reads(body)))
         return e
 
     def natlit(mut self, pool_id: UInt32) -> UInt32:
-        return self.intern(Node(UInt32(E_NAT), pool_id, 0, 0))
+        return self.intern(Node(ExprKind.NAT.bits(), pool_id, 0, 0))
 
     def strlit(mut self, pool_id: UInt32) -> UInt32:
-        return self.intern(Node(UInt32(E_STR), pool_id, 0, 0))
+        return self.intern(Node(ExprKind.STR.bits(), pool_id, 0, 0))
 
     def proj(mut self, sname: UInt32, idx: UInt32, e: UInt32) -> UInt32:
-        var r = self.intern(Node(UInt32(E_PROJ) | (self.info(e) & ~KIND_MASK), sname, idx, e))
+        var r = self.intern(Node(ExprKind.PROJ.bits() | (self.info(e) & ~KIND_MASK), sname, idx, e))
         if self.has_loose(e):
             self.other_reads.put(r, self.reads(e))
         return r
@@ -965,8 +985,8 @@ struct ExprStore(Movable):
     # -- accessors --
 
     @always_inline
-    def k(self, e: UInt32) -> UInt8:
-        return (self.info(e) & KIND_MASK).cast[DType.uint8]()
+    def k(self, e: UInt32) -> ExprKind:
+        return ExprKind.of(self.info(e))
 
     @always_inline
     def loose(self, e: UInt32) -> UInt32:
@@ -987,14 +1007,14 @@ struct ExprStore(Movable):
 
     def app_fn(self, e: UInt32) -> UInt32:
         var r = e
-        while self.k(r) == E_APP:
+        while self.k(r) == .APP:
             r = self.ga(r)
         return r
 
     def app_nargs(self, e: UInt32) -> Int:
         var r = e
         var n = 0
-        while self.k(r) == E_APP:
+        while self.k(r) == .APP:
             r = self.ga(r)
             n += 1
         return n
@@ -1004,7 +1024,7 @@ struct ExprStore(Movable):
         var out = List[UInt32](length=n, fill=0)
         var r = e
         var i = n - 1
-        while self.k(r) == E_APP:
+        while self.k(r) == .APP:
             out[i] = self.gb(r)
             r = self.ga(r)
             i -= 1
@@ -1041,26 +1061,27 @@ struct ExprStore(Movable):
             return hit
         var k = self.k(e)
         var r: UInt32
-        if k == E_BVAR:
-            r = self.bvar(self.ga(e) + d)
-        elif k == E_APP:
-            var f = self._lift(self.ga(e), s, d)
-            var x = self._lift(self.gb(e), s, d)
-            r = self.app(f, x)
-        elif k == E_LAM or k == E_PI:
-            var t = self._lift(self.ga(e), s, d)
-            var bd = self._lift(self.gb(e), s + 1, d)
-            r = self._binder(k, t, bd)
-        elif k == E_LET:
-            var t = self._lift(self.ga(e), s, d)
-            var v = self._lift(self.gb(e), s, d)
-            var bd = self._lift(self.gc(e), s + 1, d)
-            r = self.let_(t, v, bd)
-        elif k == E_PROJ:
-            var inner = self._lift(self.gc(e), s, d)
-            r = self.proj(self.ga(e), self.gb(e), inner)
-        else:
-            r = e
+        match k:
+            case .BVAR:
+                r = self.bvar(self.ga(e) + d)
+            case .APP:
+                var f = self._lift(self.ga(e), s, d)
+                var x = self._lift(self.gb(e), s, d)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._lift(self.ga(e), s, d)
+                var bd = self._lift(self.gb(e), s + 1, d)
+                r = self._binder(k, t, bd)
+            case .LET:
+                var t = self._lift(self.ga(e), s, d)
+                var v = self._lift(self.gb(e), s, d)
+                var bd = self._lift(self.gc(e), s + 1, d)
+                r = self.let_(t, v, bd)
+            case .PROJ:
+                var inner = self._lift(self.gc(e), s, d)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
         self.lift_map.put(key, r)
         return r
 
@@ -1080,26 +1101,27 @@ struct ExprStore(Movable):
             return hit
         var k = self.k(e)
         var r: UInt32
-        if k == E_BVAR:
-            r = self.bvar(self.ga(e) - d)
-        elif k == E_APP:
-            var f = self._lower(self.ga(e), s, d)
-            var x = self._lower(self.gb(e), s, d)
-            r = self.app(f, x)
-        elif k == E_LAM or k == E_PI:
-            var t = self._lower(self.ga(e), s, d)
-            var bd = self._lower(self.gb(e), s + 1, d)
-            r = self._binder(k, t, bd)
-        elif k == E_LET:
-            var t = self._lower(self.ga(e), s, d)
-            var v = self._lower(self.gb(e), s, d)
-            var bd = self._lower(self.gc(e), s + 1, d)
-            r = self.let_(t, v, bd)
-        elif k == E_PROJ:
-            var inner = self._lower(self.gc(e), s, d)
-            r = self.proj(self.ga(e), self.gb(e), inner)
-        else:
-            r = e
+        match k:
+            case .BVAR:
+                r = self.bvar(self.ga(e) - d)
+            case .APP:
+                var f = self._lower(self.ga(e), s, d)
+                var x = self._lower(self.gb(e), s, d)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._lower(self.ga(e), s, d)
+                var bd = self._lower(self.gb(e), s + 1, d)
+                r = self._binder(k, t, bd)
+            case .LET:
+                var t = self._lower(self.ga(e), s, d)
+                var v = self._lower(self.gb(e), s, d)
+                var bd = self._lower(self.gc(e), s + 1, d)
+                r = self.let_(t, v, bd)
+            case .PROJ:
+                var inner = self._lower(self.gc(e), s, d)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
         self.lower_map.put(key, r)
         return r
 
@@ -1117,7 +1139,7 @@ struct ExprStore(Movable):
         if bound - 1 == i:
             return True
         var k = self.k(e)
-        if k == E_BVAR:
+        if k == .BVAR:
             return False
         # The same subterm can occur under different numbers of binders.
         # A successful search returns immediately, so every revisit is a miss.
@@ -1125,19 +1147,21 @@ struct ExprStore(Movable):
         if self.lower_map.contains(key):
             return False
         self.lower_map.put(key, 0)
-        if k == E_APP:
-            return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i)
-        if k == E_LAM or k == E_PI:
-            return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i + 1)
-        if k == E_LET:
-            return (
-                self._has_loose_bvar(self.ga(e), i)
-                or self._has_loose_bvar(self.gb(e), i)
-                or self._has_loose_bvar(self.gc(e), i + 1)
-            )
-        if k == E_PROJ:
-            return self._has_loose_bvar(self.gc(e), i)
-        return False
+        match k:
+            case .APP:
+                return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i)
+            case .LAM | .PI:
+                return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i + 1)
+            case .LET:
+                return (
+                    self._has_loose_bvar(self.ga(e), i)
+                    or self._has_loose_bvar(self.gb(e), i)
+                    or self._has_loose_bvar(self.gc(e), i + 1)
+                )
+            case .PROJ:
+                return self._has_loose_bvar(self.gc(e), i)
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                return False
 
     def instantiate(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
         """Replace loose bvar `j` (j < len(vals)) by `vals[j]`; higher bvars drop by len(vals)."""
@@ -1156,7 +1180,7 @@ struct ExprStore(Movable):
         if self.loose(e) <= off:
             return e
         var k = self.k(e)
-        if k == E_BVAR:
+        if k == .BVAR:
             # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
             # value that `lift` must shift is memoized, so it is built once per offset.
             var i = self.ga(e)
@@ -1169,26 +1193,27 @@ struct ExprStore(Movable):
         if hit != EMPTY32:
             return hit
         var r: UInt32
-        if k == E_BVAR:  # i == off, off > 0 and `v` has loose bvars
-            r = self.lift(v, 0, off)
-        elif k == E_APP:
-            var f = self._inst1(self.ga(e), off, v)
-            var x = self._inst1(self.gb(e), off, v)
-            r = self.app(f, x)
-        elif k == E_LAM or k == E_PI:
-            var t = self._inst1(self.ga(e), off, v)
-            var bd = self._inst1(self.gb(e), off + 1, v)
-            r = self._binder(k, t, bd)
-        elif k == E_LET:
-            var t = self._inst1(self.ga(e), off, v)
-            var v2 = self._inst1(self.gb(e), off, v)
-            var bd = self._inst1(self.gc(e), off + 1, v)
-            r = self.let_(t, v2, bd)
-        elif k == E_PROJ:
-            var inner = self._inst1(self.gc(e), off, v)
-            r = self.proj(self.ga(e), self.gb(e), inner)
-        else:
-            r = e
+        match k:
+            case .BVAR:  # i == off, off > 0 and `v` has loose bvars
+                r = self.lift(v, 0, off)
+            case .APP:
+                var f = self._inst1(self.ga(e), off, v)
+                var x = self._inst1(self.gb(e), off, v)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._inst1(self.ga(e), off, v)
+                var bd = self._inst1(self.gb(e), off + 1, v)
+                r = self._binder(k, t, bd)
+            case .LET:
+                var t = self._inst1(self.ga(e), off, v)
+                var v2 = self._inst1(self.gb(e), off, v)
+                var bd = self._inst1(self.gc(e), off + 1, v)
+                r = self.let_(t, v2, bd)
+            case .PROJ:
+                var inner = self._inst1(self.gc(e), off, v)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
         self.inst_map.put(key, r)
         return r
 
@@ -1209,7 +1234,7 @@ struct ExprStore(Movable):
         if self.loose(e) <= off:
             return e
         var k = self.k(e)
-        if k == E_BVAR:
+        if k == .BVAR:
             # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
             # value that `lift` must shift is memoized, so it is built once per offset.
             var i = self.ga(e)
@@ -1225,28 +1250,29 @@ struct ExprStore(Movable):
         if hit != EMPTY32:
             return hit
         var r: UInt32
-        if k == E_BVAR:  # j < n, off > 0 and the value has loose bvars
-            var j = Int(self.ga(e) - off)
-            var n = len(vals)
-            r = self.lift(vals[n - 1 - j] if rev else vals[j], 0, off)
-        elif k == E_APP:
-            var f = self._inst(self.ga(e), off, vals, rev)
-            var x = self._inst(self.gb(e), off, vals, rev)
-            r = self.app(f, x)
-        elif k == E_LAM or k == E_PI:
-            var t = self._inst(self.ga(e), off, vals, rev)
-            var bd = self._inst(self.gb(e), off + 1, vals, rev)
-            r = self._binder(k, t, bd)
-        elif k == E_LET:
-            var t = self._inst(self.ga(e), off, vals, rev)
-            var v2 = self._inst(self.gb(e), off, vals, rev)
-            var bd = self._inst(self.gc(e), off + 1, vals, rev)
-            r = self.let_(t, v2, bd)
-        elif k == E_PROJ:
-            var inner = self._inst(self.gc(e), off, vals, rev)
-            r = self.proj(self.ga(e), self.gb(e), inner)
-        else:
-            r = e
+        match k:
+            case .BVAR:  # j < n, off > 0 and the value has loose bvars
+                var j = Int(self.ga(e) - off)
+                var n = len(vals)
+                r = self.lift(vals[n - 1 - j] if rev else vals[j], 0, off)
+            case .APP:
+                var f = self._inst(self.ga(e), off, vals, rev)
+                var x = self._inst(self.gb(e), off, vals, rev)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._inst(self.ga(e), off, vals, rev)
+                var bd = self._inst(self.gb(e), off + 1, vals, rev)
+                r = self._binder(k, t, bd)
+            case .LET:
+                var t = self._inst(self.ga(e), off, vals, rev)
+                var v2 = self._inst(self.gb(e), off, vals, rev)
+                var bd = self._inst(self.gc(e), off + 1, vals, rev)
+                r = self.let_(t, v2, bd)
+            case .PROJ:
+                var inner = self._inst(self.gc(e), off, vals, rev)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
         self.inst_map.put(key, r)
         return r
 
@@ -1269,29 +1295,30 @@ struct ExprStore(Movable):
             return hit
         var k = self.k(e)
         var r: UInt32
-        if k == E_FVAR:
-            var p = self.abs_pos.get(UInt64(e))
-            if p != EMPTY32:
-                r = self.bvar(off + UInt32(n - 1 - Int(p)))
-            else:
+        match k:
+            case .FVAR:
+                var p = self.abs_pos.get(UInt64(e))
+                if p != EMPTY32:
+                    r = self.bvar(off + UInt32(n - 1 - Int(p)))
+                else:
+                    r = e
+            case .APP:
+                var f = self._abs(self.ga(e), off, n)
+                var x = self._abs(self.gb(e), off, n)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._abs(self.ga(e), off, n)
+                var bd = self._abs(self.gb(e), off + 1, n)
+                r = self._binder(k, t, bd)
+            case .LET:
+                var t = self._abs(self.ga(e), off, n)
+                var v = self._abs(self.gb(e), off, n)
+                var bd = self._abs(self.gc(e), off + 1, n)
+                r = self.let_(t, v, bd)
+            case .PROJ:
+                var inner = self._abs(self.gc(e), off, n)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .BVAR | .SORT | .CONST | .NAT | .STR:
                 r = e
-        elif k == E_APP:
-            var f = self._abs(self.ga(e), off, n)
-            var x = self._abs(self.gb(e), off, n)
-            r = self.app(f, x)
-        elif k == E_LAM or k == E_PI:
-            var t = self._abs(self.ga(e), off, n)
-            var bd = self._abs(self.gb(e), off + 1, n)
-            r = self._binder(k, t, bd)
-        elif k == E_LET:
-            var t = self._abs(self.ga(e), off, n)
-            var v = self._abs(self.gb(e), off, n)
-            var bd = self._abs(self.gc(e), off + 1, n)
-            r = self.let_(t, v, bd)
-        elif k == E_PROJ:
-            var inner = self._abs(self.gc(e), off, n)
-            r = self.proj(self.ga(e), self.gb(e), inner)
-        else:
-            r = e
         self.abs_map.put(key, r)
         return r

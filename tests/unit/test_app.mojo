@@ -4,7 +4,6 @@ from mojolean.env import SAFE, UNSAFE, ConstInfo, C_DEFN, H_REGULAR
 from mojolean.loader import discards_argument
 from mojolean.hashmap import EMPTY32
 from mojolean.kernel import Kernel, CLOSED_SLOTS
-from mojolean.store import E_PI
 from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step, RS_TRUE
 
 
@@ -31,7 +30,7 @@ def applications() raises:
     var fp = k.exprs.app(f, prop)
     if infer(k, k.exprs.app(fp, p), False) != prop:
         raise Error("lost a dependent argument while exposing a Pi")
-    if k.exprs.k(whnf(k, infer(k, fp, False))) != E_PI:
+    if k.exprs.k(whnf(k, infer(k, fp, False))) != .PI:
         raise Error("partial application lost its function type")
     expect_bad_arg(k, k.exprs.app(fp, prop))
 
