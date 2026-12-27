@@ -12,6 +12,8 @@ from std.memory import bitcast, pack_bits
 comptime LINE_SCAN = 32
 """Bytes compared at a time in the search for the end of a line."""
 
+comptime ESCAPED_NAME = "DECLINE: escape in the name of a member"
+
 comptime char[text: StaticString]: UInt8 = _char[text]()
 """The byte of an ASCII character, as in `char["{"]`."""
 
@@ -116,7 +118,7 @@ struct Json(Movable):
     var s_end: List[Int]
     var s_esc: List[Bool]
     var k_start: List[Int]  # object member key byte range
-    var k_end: List[Int]
+    var k_end: List[Int]  # -1 if the key has escapes
     var first: List[Int]
     var next: List[Int]
     var pos: Int
@@ -253,7 +255,7 @@ struct Json(Movable):
                 self._expect(char[":"])
                 var v = self._value()
                 self.k_start[v] = kr[0]
-                self.k_end[v] = kr[1]
+                self.k_end[v] = -1 if kr[2] else kr[1]
                 if last < 0:
                     self.first[obj] = v
                 else:
@@ -370,9 +372,12 @@ struct Json(Movable):
     def c_expect(mut self, c: UInt8) raises:
         self._expect(c)
 
+    @always_inline
     def c_key(mut self) raises -> Tuple[Int, Int]:
         """Read `"key":` and return the key's byte range."""
         var r = self._scan_string()
+        if r[2]:
+            raise Error(ESCAPED_NAME)
         self._expect(char[":"])
         return (r[0], r[1])
 
@@ -464,7 +469,8 @@ struct Json(Movable):
                 return
             while True:
                 if c == char["{"]:
-                    _ = self.c_key()
+                    _ = self._scan_string()
+                    self._expect(char[":"])
                 self.c_skip()
                 if not self.c_more(close):
                     return
@@ -507,9 +513,11 @@ struct Json(Movable):
 
     # -- accessors --
 
-    def _key_is(self, node: Int, key: StringSpan) -> Bool:
+    def _key_is(self, node: Int, key: StringSpan) raises -> Bool:
         var kb = key.as_bytes()
         var s = self.k_start[node]
+        if self.k_end[node] < 0:
+            raise Error(ESCAPED_NAME)
         var n = self.k_end[node] - s
         if n != len(kb):
             return False
@@ -518,18 +526,21 @@ struct Json(Movable):
                 return False
         return True
 
-    def get(self, obj: Int, key: StringSpan) -> Int:
-        """Member `key` of object `obj`, or -1."""
+    def get(self, obj: Int, key: StringSpan) raises -> Int:
+        """Member `key` of object `obj`, or -1. Rejects a repeated one, as `_once` does (loader.mojo)."""
         if obj < 0 or self.kind[obj] != .OBJ:
             return -1
+        var found = -1
         var c = self.first[obj]
         while c >= 0:
             if self._key_is(c, key):
-                return c
+                if found >= 0:
+                    raise Error("REJECT: repeated member in an export record")
+                found = c
             c = self.next[c]
-        return -1
+        return found
 
-    def has(self, obj: Int, key: StringSpan) -> Bool:
+    def has(self, obj: Int, key: StringSpan) raises -> Bool:
         return self.get(obj, key) >= 0
 
     def int_of(self, v: Int) raises -> Int:
@@ -576,7 +587,7 @@ struct Json(Movable):
     def str_at(self, obj: Int, key: StringSpan) raises -> String:
         return self.string_of(self.get(obj, key))
 
-    def bool_at(self, obj: Int, key: StringSpan) -> Bool:
+    def bool_at(self, obj: Int, key: StringSpan) raises -> Bool:
         var v = self.get(obj, key)
         return v >= 0 and self.kind[v] == .TRUE
 

@@ -1386,7 +1386,7 @@ def proj_no_projections(bad):
 # -- malformed records -------------------------------------------------------------------
 # Each bad test has one malformed record. The good test has well-formed records of the same kinds.
 # A record with a member the fast decoder (`fast_record`) does not know, here "z", takes the
-# general one; leanchecker's parser rejects those and repeated members, so they are in another file.
+# general one; leanchecker's parser rejects those, so they are in another file.
 
 def _name_record(value, extra=b"", index=2):
     return b'{"in":%d,%b"str":{"pre":0,"str":"%b"}}' % (index, extra, value)
@@ -1402,7 +1402,7 @@ GOOD_RECORDS = [  # after name 1, level 1 and expression 0
     b'{"ie":1,"bvar":0}', b'{"ie":2,"bvar":1048574}', b'{"il":2,"succ":1}',
 ]
 GOOD_GENERAL_RECORDS = [
-    _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+    _parent_record(b"0", b'"z":0,', index=2), b'{"il":2,"z":0,"max":[0,1]}',
     b'{"ie":1, "bvar":1048574}',
 ]
 BAD_RECORDS = {
@@ -1430,6 +1430,10 @@ BAD_RECORDS = {
     "two-indices-in": b'{"ie":1,"in":2,"str":{"pre":0,"str":"y"}}',
     "two-indices-il": b'{"ie":1,"il":2,"succ":1}',
     "two-indices-general": _name_record(b"y", b'"z":0,"ie":1,'),
+    "repeated-member": _parent_record(b'0,"pre":0'),
+    "repeated-member-general": _parent_record(b'0,"pre":0', b'"z":0,'),
+    "two-bodies": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":0,"type":0},'
+                  b'"thm":{"all":[0],"levelParams":[],"name":0,"type":0,"value":0}}',
     "level-operands": b'{"il":2,"z":0,"max":[0,1,0]}',
     "metadata-twice": json.dumps(META).encode(),
 }
@@ -1913,7 +1917,7 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
                     "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k",
                     "flag-impredicative-large", "flag-large-elim"}
 
-# Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
+# Good tests that leanchecker 4.36 rejects: its parser takes no unknown member, and byte
 # array literals and Prop recursors without rules are newer.
 OFFICIAL_REJECTS = {"records-general", "byte-array-digits", "flag-impredicative-type",
                     "flag-large-elim"}
