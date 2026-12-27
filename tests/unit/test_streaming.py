@@ -322,7 +322,8 @@ def main(checker, options):
         ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "unknown hints in export: other"),
         ("escaped hints", b"\n".join(GOOD).replace(b'"abbrev"', rb'"\u0061bbrev"'), 0, "accepted 1 declarations"),
         ("null levels", b"\n".join(GOOD).replace(b"[]", b"null"), *ARRAY),
-        ("null flag", b"\n".join(GOOD[:2]) + b'\n{"axiom":{"isUnsafe":null,"levelParams":[],"name":1,"type":0}}', *FLAG),
+        ("null flag", b"\n".join((*GOOD[:2], b'{"axiom":{"isUnsafe":null,"levelParams":[],"name":1,"type":0}}')),
+         *FLAG),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
