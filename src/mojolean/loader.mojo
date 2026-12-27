@@ -9,7 +9,7 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE, MAX_BVAR, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
+from mojolean.store import NONE, MAX_BVAR
 from mojolean.env import (
     ConstInfo,
     C_AXIOM,
@@ -918,15 +918,15 @@ def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
 
 def discards_argument(k: Kernel, value: UInt32) -> Bool:
     """Recognize a constant function, including a call to an earlier one."""
-    if k.exprs.k(value) != E_LAM:
+    if k.exprs.k(value) != .LAM:
         return False
     var body = k.exprs.gb(value)
     if not k.exprs.has_loose(body):
         return True
-    if k.exprs.k(body) != E_APP:
+    if k.exprs.k(body) != .APP:
         return False
     var f = k.exprs.ga(body)
-    if k.exprs.k(f) != E_CONST:
+    if k.exprs.k(f) != .CONST:
         return False
     var i = k.env.find(k.exprs.ga(f))
     return i >= 0 and k.env.consts[i].unfold_first
@@ -937,10 +937,10 @@ def match_size(k: Kernel, value: UInt32) -> Int:
     of a non-recursive type, or an earlier match, as `cond` and `dite` do. The size counts the
     terms that unfolding instantiates, up to a limit."""
     var body = value
-    while k.exprs.k(body) == E_LAM:
+    while k.exprs.k(body) == .LAM:
         body = k.exprs.gb(body)
     var f = k.exprs.app_fn(body)
-    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == E_CONST else -1
+    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == .CONST else -1
     if i < 0:
         return 0
     if k.env.consts[i].kind == C_REC:
@@ -956,14 +956,15 @@ def match_size(k: Kernel, value: UInt32) -> Int:
         if not k.exprs.has_loose(e):
             continue
         size += 1
-        var kind = k.exprs.k(e)
-        if kind == E_BVAR:
-            continue
-        if kind != E_PROJ:
-            todo.append(k.exprs.ga(e))
-            todo.append(k.exprs.gb(e))
-        if kind == E_LET or kind == E_PROJ:
-            todo.append(k.exprs.gc(e))
+        match k.exprs.k(e):
+            case .APP | .LAM | .PI:
+                todo += [k.exprs.ga(e), k.exprs.gb(e)]
+            case .LET:
+                todo += [k.exprs.ga(e), k.exprs.gb(e), k.exprs.gc(e)]
+            case .PROJ:
+                todo.append(k.exprs.gc(e))
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                pass
     return size
 
 
@@ -976,11 +977,11 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
         return
     var body = value
     var arity = 0
-    while k.exprs.k(body) == E_LAM:
+    while k.exprs.k(body) == .LAM:
         body = k.exprs.gb(body)
         arity += 1
     var f = k.exprs.app_fn(body)
-    if arity == 0 or k.exprs.k(f) != E_CONST:
+    if arity == 0 or k.exprs.k(f) != .CONST:
         return
     var r = k.env.find(k.exprs.ga(f))
     if r < 0:
@@ -992,37 +993,37 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     if ind < 0:
         return
     var sort = k.env.consts[ind].type
-    while k.exprs.k(sort) == E_PI:
+    while k.exprs.k(sort) == .PI:
         sort = k.exprs.gb(sort)
-    if k.exprs.k(sort) != E_SORT or not k.levels.is_not_zero(k.exprs.ga(sort)):
+    if k.exprs.k(sort) != .SORT or not k.levels.is_not_zero(k.exprs.ga(sort)):
         return
     var args = k.exprs.app_args(body)
     if len(args) != c.num_params + 1 + c.num_minors + c.num_indices + 1:
         return
     var major = args[len(args) - 1]
-    if k.exprs.k(major) != E_BVAR:
+    if k.exprs.k(major) != .BVAR:
         return
     var minors = List[Int](capacity=c.num_minors)
     for j in range(c.num_minors):
         var m = args[c.num_params + 1 + j]
         var depth = 0
-        while k.exprs.k(m) == E_LAM:
+        while k.exprs.k(m) == .LAM:
             m = k.exprs.gb(m)
             depth += 1
         var nf = c.rule_nfields[j]
         # The body of the recursor's rule applies the minor premise to the fields and hypotheses.
         var rhs = c.rule_rhs[j]
-        while k.exprs.k(rhs) == E_LAM:
+        while k.exprs.k(rhs) == .LAM:
             rhs = k.exprs.gb(rhs)
         if depth != k.exprs.app_nargs(rhs) or k.exprs.app_nargs(m) != nf:
             return
         # the last field first: field `q` is bound variable `depth - 1 - q`
         for i in range(depth - nf, depth):
             var a = k.exprs.gb(m)
-            if k.exprs.k(a) != E_BVAR or Int(k.exprs.ga(a)) != i:
+            if k.exprs.k(a) != .BVAR or Int(k.exprs.ga(a)) != i:
                 return
             m = k.exprs.ga(m)
-        if k.exprs.k(m) != E_BVAR or Int(k.exprs.ga(m)) < depth:
+        if k.exprs.k(m) != .BVAR or Int(k.exprs.ga(m)) < depth:
             return
         minors.append(arity - 1 - (Int(k.exprs.ga(m)) - depth))
     ci.cases_rec = r

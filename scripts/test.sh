@@ -165,8 +165,9 @@ build_checked() {
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
   # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 15/16.
   # The fast engine soon gives up comparing arguments and unfolds instead (-D ARGS_STEPS).
+  # Warnings are errors here: a `match` that misses a kind of expression only gives a warning.
   echo "== build with every index checked and every declaration checked at the end"
-  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
+  mojo build --Werror -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
     -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
     -D ARGS_STEPS=64 \
     -I src src/main.mojo -o build/mojolean-checked
