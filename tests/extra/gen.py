@@ -343,6 +343,25 @@ def const_levels(bad):
     return x
 
 
+def applied_levels(bad, prelude=None):
+    """So are the constants of applications with equal arguments: `ULift.{0, 1} A` is not
+    `ULift.{1, 1} A`, nor, without the prelude, `F.{0} A` `F.{1} A`, where `F.{u} x` is `C.{u} x`."""
+    x = Export()
+    A, c, v = x.name("A"), x.name("c"), x.name("x")
+    one, two = x.lnum(1), x.sort(x.lnum(2))
+    if prelude:
+        x.import_closure(prelude, [("ULift",)])
+        F, rest = x.name("ULift"), (one,)
+    else:
+        C, F, u, rest = x.name("C"), x.name("F"), x.name("u"), ()
+        x.axiom(C, x.pi(v, two, two), [u])
+        x.defn(F, x.pi(v, two, two), x.lam(v, two, x.app(x.const(C, x.lparam(u)), x.bvar(0))), [u])
+    x.axiom(A, two)
+    x.axiom(c, x.app(x.const(F, 0, *rest), x.const(A)))
+    x.defn(x.name("bad" if bad else "good"), x.app(x.const(F, one if bad else 0, *rest), x.const(A)), x.const(c))
+    return x
+
+
 def nat_mod(bad, prelude):
     """Nat.mod on literals computes the remainder: `7 % 2` is 1, so `7 % 2 = 3` has no `rfl` proof."""
     x = Export()
@@ -1759,6 +1778,8 @@ def untaken_endless_type(bad, prelude):
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
+    "applied-levels-definition": lambda bad, prelude: applied_levels(bad),
+    "applied-levels-inductive": applied_levels,
     "ctor-param-lambda": ctor_param_lambda,
     "nat-mod-literal": nat_mod,
     "prop-structure-eta": prop_structure_eta,

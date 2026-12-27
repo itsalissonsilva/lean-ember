@@ -36,6 +36,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Reuse the checked types of closed expressions across safe declarations when both IDs survive rollback.
 - [x] Unfold functions that discard an argument before comparing calls to them. Track this through wrappers that pass their argument to another constant function.
 - [x] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), as a separate engine that can only accept ([#76](https://github.com/itsalissonsilva/lean-ember/issues/76)). It is on by default; `--engine base` turns it off. See [the results](RESULTS.md#lean-4380-rc1-fast-engine) and [the design](NBE.md).
+- [x] In the fast engine, compare the arguments of two applications of one constant before reducing them (−30% instructions on the first 138,000 declarations of Mathlib).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): with the base engine, `std` takes 11.3 s with 4 jobs, 38.8 s with one. See [PARALLEL.md](PARALLEL.md).
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%.
 
