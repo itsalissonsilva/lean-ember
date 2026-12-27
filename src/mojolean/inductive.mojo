@@ -6,7 +6,7 @@ compares them with the export.
 """
 
 from mojolean.store import NONE, ExprKind
-from mojolean.env import ConstInfo, C_AXIOM, C_INDUCT, C_CTOR, C_REC, C_QUOT, SAFE, UNSAFE, Q_TYPE, Q_CTOR, Q_LIFT
+from mojolean.env import ConstInfo, DeclKind, QuotKind, Safety
 from mojolean.kernel import Kernel
 from mojolean.hashmap import U32Map, U64Map, EMPTY32
 from mojolean.tc import reject, infer, whnf, is_def_eq, ensure_sort, ensure_type, sort_level, levels_equiv_list
@@ -320,7 +320,7 @@ def _add_inductive_core(
     """Check a (non-nested, possibly mutual) block, add its types and constructors to the
     environment, and return the derived recursors (not yet added)."""
     check_dup_lparams(k, lparams)
-    var safety = UNSAFE if is_unsafe else SAFE
+    var safety = Safety.UNSAFE if is_unsafe else Safety.SAFE
     k.reset(lparams.copy(), safety)
 
     var lvls = List[UInt32]()
@@ -333,7 +333,7 @@ def _add_inductive_core(
     if k.lean_438_rules:
         # The current block is opaque while checking its constructor types.
         for d in range(len(types)):
-            k.env.consts[first_type + d].kind = C_INDUCT
+            k.env.consts[first_type + d].kind = .INDUCT
         k.reset(lparams.copy(), safety)
     _declare_constructors(k, types, lparams, nparams, safety)
     var k_target = _is_k_target(k, types, nparams, ind.result_level)
@@ -403,7 +403,7 @@ def _check_inductive_types(
 
 def _declare_inductive_types(
     mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], nparams: Int,
-    safety: UInt8, num_nested: Int, ind: CheckedInductiveTypes,
+    safety: Safety, num_nested: Int, ind: CheckedInductiveTypes,
 ) raises:
     var is_rec = False
     var is_refl = False
@@ -419,7 +419,8 @@ def _declare_inductive_types(
                 t = k.exprs.gb(t)
     for d in range(len(types)):
         check_name(k, types[d].name)
-        var ci = ConstInfo(C_AXIOM if k.lean_438_rules else C_INDUCT, types[d].name, lparams.copy(), types[d].type)
+        var kind = DeclKind.AXIOM if k.lean_438_rules else DeclKind.INDUCT
+        var ci = ConstInfo(kind, types[d].name, lparams.copy(), types[d].type)
         ci.safety = safety
         ci.num_params = nparams
         ci.num_indices = ind.num_indices[d]
@@ -487,7 +488,7 @@ def _check_constructors(
 
 
 def _declare_constructors(
-    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], nparams: Int, safety: UInt8
+    mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], nparams: Int, safety: Safety
 ) raises:
     for d in range(len(types)):
         for c in range(len(types[d].ctor_names)):
@@ -499,7 +500,7 @@ def _declare_constructors(
             while k.exprs.k(cur) == .PI:
                 arity += 1
                 cur = k.exprs.gb(cur)
-            var ci = ConstInfo(C_CTOR, n, lparams.copy(), t)
+            var ci = ConstInfo(DeclKind.CTOR, n, lparams.copy(), t)
             ci.safety = safety
             ci.induct = types[d].name
             ci.cidx = c
@@ -661,7 +662,7 @@ def _make_minors(
 
 def _make_recursors(
     mut k: Kernel, types: List[IndSpec], lparams: List[UInt32], lvls: List[UInt32],
-    nparams: Int, safety: UInt8, elim_level: UInt32, elim_param: UInt32, k_target: Bool,
+    nparams: Int, safety: Safety, elim_level: UInt32, elim_param: UInt32, k_target: Bool,
     ind: CheckedInductiveTypes, constructors: CheckedConstructors, info: RecursorInfo,
 ) raises -> List[ConstInfo]:
     var rec_lparams = List[UInt32]()
@@ -693,7 +694,7 @@ def _make_recursors(
         ty = k.mk_pi_fvars(info.minors, ty)
         ty = k.mk_pi_fvars(info.motives, ty)
         ty = k.mk_pi_fvars(ind.params, ty)
-        var ci = ConstInfo(C_REC, rn, rec_lparams.copy(), ty)
+        var ci = ConstInfo(DeclKind.REC, rn, rec_lparams.copy(), ty)
         ci.safety = safety
         ci.num_params = nparams
         ci.num_indices = ind.num_indices[d]
@@ -813,7 +814,7 @@ def _is_nested_app(mut k: Kernel, st: NestedState, e: UInt32) raises -> Int:
     if ind_idx < 0:
         return -1
     ref ind = k.env.consts[ind_idx]
-    if ind.kind != C_INDUCT:
+    if ind.kind != .INDUCT:
         return -1
     var args = k.exprs.app_args(e)
     var np = ind.num_params
@@ -1010,7 +1011,7 @@ def _restore_rec(
                 r = k.exprs.mk_app_range(nested, args, nparams, len(args))
             else:
                 var ci = k.env.find(c)
-                if ci >= 0 and k.env.consts[ci].kind == C_CTOR:
+                if ci >= 0 and k.env.consts[ci].kind == .CTOR:
                     var j2 = st.aux_index(k.env.consts[ci].induct)
                     if j2 >= 0:
                         var args = k.exprs.app_args(t)
@@ -1073,7 +1074,7 @@ def add_inductive(
             for c in range(len(types[t].ctor_types)):
                 _check_uniform_occurrences(k, types[t].ctor_types[c], names, lvls, nparams, 0, seen)
     var st = NestedState(types.copy(), lvls^)
-    k.reset(lparams.copy(), UNSAFE if is_unsafe else SAFE)
+    k.reset(lparams.copy(), Safety.UNSAFE if is_unsafe else Safety.SAFE)
     _ = _open_params(k, types[0].type, nparams, .PI, st.params)
     var i = 0
     while i < len(st.new_types):
@@ -1251,7 +1252,7 @@ def _arrow(mut k: Kernel, a: UInt32, b: UInt32) -> UInt32:
 
 def check_eq_type(mut k: Kernel) raises:
     var ei = k.env.find(k.n_Eq)
-    if ei < 0 or k.env.consts[ei].kind != C_INDUCT:
+    if ei < 0 or k.env.consts[ei].kind != .INDUCT:
         reject("failed to initialize quot module, environment does not have 'Eq' type")
     if len(k.env.consts[ei].lparams) != 1 or len(k.env.consts[ei].ctors) != 1:
         reject("failed to initialize quot module, unexpected 'Eq' type")
@@ -1279,7 +1280,7 @@ def check_eq_type(mut k: Kernel) raises:
         reject("failed to initialize quot module, unexpected type for 'Eq' constructor")
 
 
-def expected_quot_type(mut k: Kernel, kind: UInt8, lparams: List[UInt32]) raises -> UInt32:
+def expected_quot_type(mut k: Kernel, kind: QuotKind, lparams: List[UInt32]) raises -> UInt32:
     var u = k.levels.param(lparams[0])
     var lu = List[UInt32]()
     lu.append(u)
@@ -1289,16 +1290,16 @@ def expected_quot_type(mut k: Kernel, kind: UInt8, lparams: List[UInt32]) raises
     var fv = List[UInt32]()
     fv.append(alpha)
     fv.append(r)
-    if kind == Q_TYPE:
+    if kind == .TYPE:
         if k.lean_438_rules:
             return k.mk_pi_fvars(fv, k.mk_sort(k.levels.max_raw(k.levels.succ(0), u)))
         return k.mk_pi_fvars(fv, k.mk_sort(u))
     var quot_r = k.exprs.app(k.exprs.app(k.mk_const(k.n_Quot, lu), alpha), r)
     var a = k.mk_local(alpha)
-    if kind == Q_CTOR:
+    if kind == .CTOR:
         fv.append(a)
         return k.mk_pi_fvars(fv, quot_r)
-    if kind == Q_LIFT:
+    if kind == .LIFT:
         var v = k.levels.param(lparams[1])
         var lv = List[UInt32]()
         lv.append(v)
@@ -1330,41 +1331,42 @@ def expected_quot_type(mut k: Kernel, kind: UInt8, lparams: List[UInt32]) raises
     return k.mk_pi_fvars(fv, k.exprs.pi(all_quot, k.exprs.lift(concl, 0, 1)))
 
 
-def add_quot(mut k: Kernel, name: UInt32, var lparams: List[UInt32], type: UInt32, kind: UInt8) raises:
+def add_quot(mut k: Kernel, name: UInt32, var lparams: List[UInt32], type: UInt32, kind: QuotKind) raises:
     var expected_name: UInt32
-    var nl: Int
-    if kind == Q_TYPE:
-        expected_name = k.n_Quot
-        nl = 1
-    elif kind == Q_CTOR:
-        expected_name = k.n_Quot_mk
-        nl = 1
-    elif kind == Q_LIFT:
-        expected_name = k.n_Quot_lift
-        nl = 2
-    else:
-        expected_name = k.n_Quot_ind
-        nl = 1
+    var place: Int
+    var nl = 1
+    match kind:
+        case .TYPE:
+            expected_name = k.n_Quot
+            place = 0
+        case .CTOR:
+            expected_name = k.n_Quot_mk
+            place = 1
+        case .LIFT:
+            expected_name = k.n_Quot_lift
+            place = 2
+            nl = 2
+        case .IND:
+            expected_name = k.n_Quot_ind
+            place = 3
     if name != expected_name:
         reject("unexpected quotient declaration name")
     check_name(k, name)
     # Lean adds the four quotient constants together, after checking `Eq`. Each one's expected
     # type names the ones before it, so they must all be quotient constants, in this order
     # (other declarations may come between them).
-    if Int(kind) != k.env.quot_added:
+    if place != k.env.quot_added:
         reject("quotient declarations must come in the order Quot, Quot.mk, Quot.lift, Quot.ind")
     if len(lparams) != nl:
         reject("unexpected universe parameters for quotient declaration")
     check_dup_lparams(k, lparams)
-    if kind == Q_TYPE:
+    if kind == .TYPE:
         check_eq_type(k)
-    k.reset(lparams.copy(), SAFE)
+    k.reset(lparams.copy(), .SAFE)
     var expected = expected_quot_type(k, kind, lparams)
     # Interned expressions ignore binder names and info, so this is leanchecker's exact check.
     if type != expected:
         reject("quotient declaration has an unexpected type")
-    var ci = ConstInfo(C_QUOT, name, lparams^, type)
-    ci.quot_kind = kind
-    k.env.add(ci^)
+    k.env.add(ConstInfo(DeclKind.QUOT, name, lparams^, type))
     k.env.quot_added += 1
     k.env.quot_init = k.env.quot_added == 4

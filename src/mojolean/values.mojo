@@ -23,6 +23,7 @@ universe parameters are instantiated and their values, or ENV_NONE for the decla
 """
 
 from std.sys import get_defined_int
+from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
 
 comptime V_SORT: UInt32 = 0
@@ -188,7 +189,7 @@ struct ValueStore(Movable):
     var counted: Int  # values and environments already counted as steps
     # the last declaration: what decides which terms are well typed, and the constants it could see
     var lparams: List[UInt32]
-    var safety: UInt8
+    var safety: Safety
     var limit: Int
     var eager: Bool  # as `Kernel.eager_reduce`
 
@@ -212,10 +213,10 @@ struct ValueStore(Movable):
         self.counted = 0
         self.eager = False
         self.lparams = List[UInt32]()
-        self.safety = 0
+        self.safety = .SAFE
         self.limit = 0
 
-    def begin(mut self, lparams: List[UInt32], safety: UInt8, limit: Int):
+    def begin(mut self, lparams: List[UInt32], safety: Safety, limit: Int):
         """Start a declaration that sees the constants before `limit`. Values and memos are kept:
         they hold permanent expressions only, and what they say stays true when more constants are
         visible. They are all dropped if fewer are, or past a size."""

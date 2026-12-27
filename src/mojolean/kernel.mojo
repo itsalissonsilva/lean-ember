@@ -17,7 +17,7 @@ from mojolean.store import (
     LevelLists,
     ExprStore,
 )
-from mojolean.env import Env, NO_LIMIT
+from mojolean.env import Env, Safety, NO_LIMIT
 from mojolean.bignat import BigNat
 from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
@@ -96,7 +96,7 @@ struct Kernel(Movable):
 
     # per-declaration checker state
     var lparams: List[UInt32]
-    var safety: UInt8
+    var safety: Safety
     var eager_reduce: Bool
     # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
     # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and each `attempt`
@@ -194,7 +194,7 @@ struct Kernel(Movable):
         self.lc_type = List[UInt32]()
         self.lc_value = List[UInt32]()
         self.lparams = List[UInt32]()
-        self.safety = 0
+        self.safety = .SAFE
         self.eager_reduce = False
         self.steps = 0
         self.step_limit = NO_LIMIT
@@ -414,7 +414,7 @@ struct Kernel(Movable):
         self.vals = ValueStore()
         self.lp_map = GenMap()
 
-    def reset(mut self, var lparams: List[UInt32], safety: UInt8):
+    def reset(mut self, var lparams: List[UInt32], safety: Safety):
         self.lparams = lparams^
         self.safety = safety
         self.eager_reduce = False

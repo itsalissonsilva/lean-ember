@@ -13,9 +13,7 @@ from std.sys import get_defined_int, is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
 from mojolean.store import NONE
-from mojolean.env import (
-    C_DEFN, C_INDUCT, C_CTOR, C_REC, C_QUOT, H_REGULAR, SAFE, UNSAFE, PARTIAL
-)
+from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import (
     V_SORT, V_NAT, V_STR, V_LOCAL, V_CONST, V_APP, V_PROJ, V_LAM, V_PI, V_LAM_TYPE, ENV_CELL, ENV_NONE, pair
@@ -62,7 +60,7 @@ comptime UNREAD: UInt32 = 0
 
 
 def fast_accepts(
-    mut k: Kernel, lparams: List[UInt32], safety: UInt8, type: UInt32, value: UInt32, theorem: Bool
+    mut k: Kernel, lparams: List[UInt32], safety: Safety, type: UInt32, value: UInt32, theorem: Bool
 ) -> Bool:
     """Whether the declaration is well typed: `type` is a type (a proposition for a `theorem`),
     `value`, unless `NONE`, has it, and neither uses a constant that `safety` rules out. False
@@ -474,7 +472,7 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].name != sname:
         raise Error("invalid projection: structure type mismatch")
-    if k.env.consts[i].kind != C_INDUCT or len(k.env.consts[i].ctors) != 1:
+    if k.env.consts[i].kind != .INDUCT or len(k.env.consts[i].ctors) != 1:
         raise Error("invalid projection: not a structure")
     if k.lean_438_rules and not k.env.consts[i].has_projections:
         raise Error("invalid projection: inductive type does not have projections")
@@ -516,13 +514,13 @@ def checked_type(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     """The type of `e` if it is known to be well typed in `env`, else EMPTY32."""
     if in_every_declaration(k, e):
         var t = k.vals.checked_closed.get(e)
-        if t != EMPTY32 or k.safety == SAFE:
+        if t != EMPTY32 or k.safety == .SAFE:
             return t
     return k.vals.checked.get(memo_key(k, e, env))
 
 
 def remember_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32):
-    if k.safety == SAFE and in_every_declaration(k, e):
+    if k.safety == .SAFE and in_every_declaration(k, e):
         k.vals.checked_closed.put(e, type)
     else:
         var key = memo_key(k, e, env)
@@ -592,9 +590,9 @@ def check_constant(mut k: Kernel, e: UInt32) raises -> UInt32:
     var ll = k.exprs.gb(e)
     var v = constant(k, k.exprs.ga(e), ll)
     ref c = k.env.consts[Int(k.vals.ga(v))]
-    if c.safety == UNSAFE and k.safety != UNSAFE:
+    if c.safety == .UNSAFE and k.safety != .UNSAFE:
         raise Error("unsafe constant")
-    if c.kind == C_DEFN and c.safety == PARTIAL and k.safety == SAFE:
+    if c.kind == .DEFN and c.safety == .PARTIAL and k.safety == .SAFE:
         raise Error("partial constant")
     for i in range(k.lls.size(ll)):
         if not k.level_params_ok(k.lls.at(ll, i)):
@@ -743,7 +741,7 @@ def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
 def ctor_of(mut k: Kernel, v: UInt32) raises -> Int:
     """The index of the constructor that `v` applies, or -1."""
     var i = head_const(k, v)
-    return i if i >= 0 and k.env.consts[i].kind == C_CTOR else -1
+    return i if i >= 0 and k.env.consts[i].kind == .CTOR else -1
 
 
 def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
@@ -892,9 +890,9 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
         elif k.vals.k(f) == V_CONST:
             var i = Int(k.vals.ga(f))
             var m = NONE
-            if k.env.consts[i].kind == C_REC:
+            if k.env.consts[i].kind == .REC:
                 m = reduce_rec(k, v, i)
-            elif k.env.consts[i].kind == C_QUOT:
+            elif k.env.consts[i].kind == .QUOT:
                 m = reduce_quot(k, v, i)
             if m != NONE:
                 r = whnf_core(k, m, cheap)
@@ -1100,12 +1098,12 @@ def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if k.vals.k(f) != V_CONST or k.vals.k(g) != V_CONST or k.vals.ga(f) != k.vals.ga(g):
         return LUNDEF
     ref c = k.env.consts[Int(k.vals.ga(f))]
-    if c.kind == C_INDUCT:
+    if c.kind == .INDUCT:
         var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and is_def_eq_args(k, t, s)
         return LTRUE if same else LFALSE
-    if c.kind != C_DEFN or c.unfold_first:  # theorems are proofs
+    if c.kind != .DEFN or c.unfold_first:  # theorems are proofs
         return LUNDEF
-    var steps = ARGS_STEPS if c.hint_kind == H_REGULAR else ABBREV_ARGS_STEPS
+    var steps = ARGS_STEPS if c.hint_kind == .REGULAR else ABBREV_ARGS_STEPS
     var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and try_args(k, t, s, steps)
     return LTRUE if same else LUNDEF
 
@@ -1214,7 +1212,7 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
         elif hint_lt(d.hint_kind, d.hint_height, c.hint_kind, c.hint_height):
             unfold_s = has_argument(k, s, t)
             unfold_t = not unfold_s
-        elif i == j and k.vals.k(t) == V_APP and k.vals.k(s) == V_APP and c.hint_kind == H_REGULAR and not c.unfold_first:
+        elif i == j and k.vals.k(t) == V_APP and k.vals.k(s) == V_APP and c.hint_kind == .REGULAR and not c.unfold_first:
             var key = unordered(t, s)
             if k.vals.failure.get(key) != DIFFERENT:
                 if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
@@ -1311,7 +1309,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         return False
     # A recursor that lacks its major premise, and may not need it to reduce.
     var i = head_const(k, s)
-    if i < 0 or k.env.consts[i].kind != C_REC or len(k.env.consts[i].rule_ctor) == 0:
+    if i < 0 or k.env.consts[i].kind != .REC or len(k.env.consts[i].rule_ctor) == 0:
         return False
     if not k.env.consts[i].k and not is_non_rec_structure(k, k.env.consts[i].induct):
         return False
@@ -1394,7 +1392,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
             k.tick()  # `T := A → T`, unsafe, is not checked yet
             type = whnf(k, open(k, type, k.vals.local(k.vals.dep(type), domain(k, type))))
     var i = head_const(k, type)
-    if i < 0 or k.env.consts[i].kind != C_INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
+    if i < 0 or k.env.consts[i].kind != .INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
         return False
     var levels = head_levels(k, type)
     var c = constant(k, k.env.consts[i].ctors[0], levels)
