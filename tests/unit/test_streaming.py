@@ -88,7 +88,8 @@ def metadata(size):
 
 def compare_decoders(run, usual):
     """Both decoders must read the same from a file whose expressions have ids of 1 to 11 digits,
-    and from one with any byte of an application or a binder changed. `usual` has ids 0 to 4."""
+    and from one with any byte of an application or a binder, but its newline, changed. `usual`
+    has ids 0 to 4."""
     def shifted(by):
         return re.sub(rb'("(?:ie|fn|arg|body|type|value)":)(\d+)', lambda m: b"%s%d" % (m[1], int(m[2]) + by), usual)
 
@@ -103,7 +104,8 @@ def compare_decoders(run, usual):
     data = files[7]  # ids of 8 and 9 digits
     for record in re.finditer(rb'.*"(?:app|lam|forallE)".*\n', data):
         for i in range(record.start(), record.end() - 1):
-            files.append(data[:i] + (b":" if data[i:i + 1].isdigit() else b"0") + data[i + 1:])
+            for byte in (b"\xbb", b":") if data[i:i + 1].isdigit() else (b"\xbb",):
+                files.append(data[:i] + byte + data[i + 1:])
     for data in files:
         # Before a space, no layout is the usual one
         general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
@@ -142,12 +144,16 @@ def main(checker, options):
         ("application multiple indices", before + app[:-1] + b',"ie":5}', 1, "multiple indices"),
         ("application missing argument", before + app.replace(b'"arg":2', b'"arg":9'),
          1, "reference to undefined expression #9"),
+        ("application missing both", before + app.replace(b'"arg":2,"fn":3', b'"arg":9,"fn":8'),
+         1, "reference to undefined expression #8"),
         ("application without an argument", before + b'{"ie":4,"app":{"fn":0}}', 1,
          "reference to undefined expression #-1"),
         ("application overflow", before + app.replace(b'"fn":3', b'"fn":18446744073709551616'),
          1, "export integer exceeds the unsigned 64-bit range"),
         ("binders", binders, 0, "accepted 1 declarations"),
         ("binders split", metadata(BUFFER_SIZE - binders.index(pi) - 40) + binders, 0, "accepted 1 declarations"),
+        # After the last record, the buffer still holds newlines from the read before
+        ("binder at the end", b"\n" * BUFFER_SIZE + b"\n".join((*GOOD[1:3], pi)), 0, "accepted 0 declarations"),
         ("binder with unused fields of other kinds", binders.replace(b'"name":0,"type"', b'"name":-1,"type"')
          .replace(b'"default"', b'"defaults"').replace(b'"instImplicit"', b"null"), 0, "accepted 1 declarations"),
         ("binder with swapped operands", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
@@ -227,7 +233,7 @@ def main(checker, options):
             if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
         if not options:
-            compare_decoders(run, binders)
+            compare_decoders(run, binders.replace(b'"default"', b'"strictImplicit"'))
         # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
         # worker processes, instead of having them reaped out of its sight.
         path.write_bytes(FAIL_THEN_DUPLICATE)

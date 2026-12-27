@@ -38,26 +38,24 @@ def _word(p: ImmPointer[UInt8, _], at: Int) -> UInt64:
     return bitcast[DType.uint64, 1](p.unsafe_offset(at).unsafe_load[8]())
 
 
+def _literal_word(literal: StaticString, start: Int) -> UInt64:
+    """Up to 8 bytes of `literal` from `start` on, the last one highest."""
+    var bytes = literal.as_bytes()
+    var word: UInt64 = 0
+    for i in range(start, min(start + 8, len(bytes))):
+        word = (word >> 8) | (UInt64(bytes[i]) << 56)
+    return word
+
+
 @always_inline
 def differs[literal: StaticString](p: ImmPointer[UInt8, _], at: Int) -> UInt64:
-    """0 if the bytes at `at` are `literal`. Reads only those bytes."""
+    """0 if the bytes at `at` are `literal`. Reads up to 7 bytes after them."""
     comptime n = literal.byte_length()
-    var q = literal.as_bytes().unsafe_ptr()
     var bad: UInt64 = 0
-    # Whole blocks, then one that ends at the last byte and may overlap the one before
-    comptime if n >= 8:
-        comptime for i in range(0, n - 8, 8):
-            bad |= _word(p, at + i) ^ _word(q, i)
-        bad |= _word(p, at + n - 8) ^ _word(q, n - 8)
-    elif n >= 4:
-        comptime for i in [0, n - 4]:
-            bad |= UInt64(
-                bitcast[DType.uint32, 1](p.unsafe_offset(at + i).unsafe_load[4]())
-                ^ bitcast[DType.uint32, 1](q.unsafe_offset(i).unsafe_load[4]())
-            )
-    else:
-        comptime for i in range(n):
-            bad |= UInt64(p.unsafe_offset(at + i)[] ^ q.unsafe_offset(i)[])
+    comptime for i in range(0, n, 8):
+        comptime word = _literal_word(literal, i)
+        # The bytes after the literal are shifted out
+        bad |= (_word(p, at + i) << UInt64(8 * max(0, i + 8 - n))) ^ word
     return bad
 
 

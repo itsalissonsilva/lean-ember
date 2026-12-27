@@ -272,16 +272,16 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
 
 comptime WINDOW = 128
 """Bytes that `usual_records` may read from the start of a record, whatever they hold. The longest
-usual layout, a pi with numbers of 9 digits, takes 110."""
+usual layout, a pi with numbers of 9 digits, takes 110, and `differs` reads up to 7 more."""
 
 
 @always_inline
 def _app_record(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, mut idx: Int) -> Bool:
     """Match leanexport's usual layout of an application at `p`, up to its newline."""
-    var bad = differs['{"app":{"arg":'](p, at)
+    var bad: UInt64 = 0
+    skip['{"app":{"arg":'](p, at, bad)
     if bad != 0:
         return False
-    at += 14
     arg = short_number(p, at, bad)
     skip[',"fn":'](p, at, bad)
     f = short_number(p, at, bad)
@@ -319,15 +319,15 @@ def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut t
     if is_lam:
         at += 6
         idx = short_number(p, at, bad)
-        if differs[',"lam":'](p, at) != 0:
+        skip[',"lam":'](p, at, bad)
+        if bad != 0:
             return False
-        at += 7
         _binder_fields(p, at, type, body, bad)
         skip["}}\n"](p, at, bad)
     else:
-        if differs['{"forallE":'](p, at) != 0:
+        skip['{"forallE":'](p, at, bad)
+        if bad != 0:
             return False
-        at += 11
         _binder_fields(p, at, type, body, bad)
         skip['},"ie":'](p, at, bad)
         idx = short_number(p, at, bad)
