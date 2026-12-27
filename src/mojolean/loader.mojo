@@ -340,14 +340,49 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
     return start
 
 
+enum IndexKind(Equatable, TrivialRegisterPassable):
+    """What the index of a record numbers."""
+
+    case NONE
+    case NAME  # "in"
+    case LEVEL  # "il"
+    case EXPR  # "ie"
+
+
+enum RecordKind(Equatable, TrivialRegisterPassable):
+    """What a name, level or expression record holds."""
+
+    case NONE
+    # names
+    case NAME_STR
+    case NAME_NUM
+    # levels
+    case SUCC
+    case MAX
+    case IMAX
+    case PARAM
+    # expressions
+    case BVAR
+    case SORT
+    case CONST
+    case APP
+    case LAM
+    case PI
+    case LET
+    case PROJ
+    case NAT
+    case STR
+    case MDATA
+
+
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
     (consuming nothing that matters) for any other record, which then takes the general path."""
     j.cur_begin(start, end)
     j.c_expect(char["{"])
-    var which = 0  # 1 name, 2 level, 3 expr
+    var index_kind = IndexKind.NONE
     var idx = -1
-    var code = 0
+    var kind = RecordKind.NONE
     var x1 = 0
     var x2 = 0
     var x3 = 0
@@ -357,32 +392,32 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     while True:
         var key = j.c_key()
         if j.c_is(key, "ie"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 3
+            index_kind = .EXPR
             idx = j.c_int()
         elif j.c_is(key, "in"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 1
+            index_kind = .NAME
             idx = j.c_int()
         elif j.c_is(key, "il"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 2
+            index_kind = .LEVEL
             idx = j.c_int()
         elif j.c_is(key, "app"):
-            code = 13
+            kind = .APP
             var r = _obj_ints(j, "fn", "arg", "", "")
             x1 = r[0]
             x2 = r[1]
         elif j.c_is(key, "lam") or j.c_is(key, "forallE"):
-            code = 14 if j.c_is(key, "lam") else 15
+            kind = RecordKind.LAM if j.c_is(key, "lam") else RecordKind.PI
             var r = _obj_ints(j, "type", "body", "", "")
             x1 = r[0]
             x2 = r[1]
         elif j.c_is(key, "const"):
-            code = 12
+            kind = .CONST
             j.c_expect(char["{"])
             while True:
                 var ck = j.c_key()
@@ -403,32 +438,32 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                 if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "bvar"):
-            code = 10
+            kind = .BVAR
             x1 = j.c_int()
         elif j.c_is(key, "sort"):
-            code = 11
+            kind = .SORT
             x1 = j.c_int()
         elif j.c_is(key, "letE"):
-            code = 16
+            kind = .LET
             var r = _obj_ints(j, "type", "value", "body", "")
             x1 = r[0]
             x2 = r[1]
             x3 = r[2]
         elif j.c_is(key, "proj"):
-            code = 17
+            kind = .PROJ
             var r = _obj_ints(j, "typeName", "idx", "struct", "")
             x1 = r[0]
             x2 = r[1]
             x3 = r[2]
         elif j.c_is(key, "natVal") or j.c_is(key, "strVal"):
-            code = 18 if j.c_is(key, "natVal") else 19
+            kind = RecordKind.NAT if j.c_is(key, "natVal") else RecordKind.STR
             srng = j.c_string()
         elif j.c_is(key, "mdata"):
-            code = 20
+            kind = .MDATA
             var r = _obj_ints(j, "expr", "", "", "")
             x1 = r[0]
         elif j.c_is(key, "str"):
-            code = 1
+            kind = .NAME_STR
             j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
@@ -441,7 +476,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                 if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "num"):
-            code = 2
+            kind = .NAME_NUM
             j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
@@ -454,10 +489,10 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                 if not j.c_more(char["}"]):
                     break
         elif j.c_is(key, "succ"):
-            code = 3
+            kind = .SUCC
             x1 = j.c_int()
         elif j.c_is(key, "max") or j.c_is(key, "imax"):
-            code = 4 if j.c_is(key, "max") else 5
+            kind = RecordKind.MAX if j.c_is(key, "max") else RecordKind.IMAX
             j.c_expect(char["["])
             x1 = j.c_int()
             if not j.c_more(char["]"]):
@@ -466,63 +501,66 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             if j.c_more(char["]"]):
                 return False
         elif j.c_is(key, "param"):
-            code = 6
+            kind = .PARAM
             x1 = j.c_int()
         else:
             return False
         if not j.c_more(char["}"]):
             break
     j.c_end()
-    if which == 1:
+    if index_kind == .NAME:
         var id: UInt32
-        if code == 1:
+        if kind == .NAME_STR:
             id = k.names.mk_str(ld.name_map.get(x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
         else:
             id = k.names.mk_num(ld.name_map.get(x1, "name"), number)
         ld.name_map.set(idx, id, "name")
         return True
-    if which == 2:
+    if index_kind == .LEVEL:
         var id: UInt32
-        if code == 3:
+        if kind == .SUCC:
             id = k.levels.succ(ld.level_map.get(x1, "level"))
-        elif code == 4:
+        elif kind == .MAX:
             id = k.levels.max_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
-        elif code == 5:
+        elif kind == .IMAX:
             id = k.levels.imax_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
         else:
             id = k.levels.param(ld.name_map.get(x1, "name"))
         ld.level_map.set(idx, id, "level")
         return True
-    if which != 3:
+    if index_kind != .EXPR:
         return False
     var e: UInt32
-    if code == 10:
-        e = k.exprs.bvar(_expr_index(x1, "bound variable", MAX_BVAR))
-    elif code == 11:
-        e = k.mk_sort(ld.level_map.get(x1, "level"))
-    elif code == 12:
-        e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
-    elif code == 13:
-        e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 14:
-        e = k.exprs.lam(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 15:
-        e = k.exprs.pi(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 16:
-        e = k.exprs.let_(
-            ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"), ld.expr_map.get(x3, "expression")
-        )
-    elif code == 17:
-        e = k.exprs.proj(ld.name_map.get(x1, "name"), _expr_index(x2, "projection field"), ld.expr_map.get(x3, "expression"))
-    elif code == 18:
-        e = k.mk_nat(nat_from_decimal(j.range_string(srng[0], srng[1], srng[2])))
-    elif code == 19:
-        e = k.mk_str(j.range_string(srng[0], srng[1], srng[2]))
-    elif code == 20:
-        e = ld.expr_map.get(x1, "expression")
-    else:
-        # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
-        raise Error("DECLINE: unknown expression record (unsupported export format?)")
+    match kind:
+        case .BVAR:
+            e = k.exprs.bvar(_expr_index(x1, "bound variable", MAX_BVAR))
+        case .SORT:
+            e = k.mk_sort(ld.level_map.get(x1, "level"))
+        case .CONST:
+            e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
+        case .APP:
+            e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .LAM:
+            e = k.exprs.lam(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .PI:
+            e = k.exprs.pi(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .LET:
+            e = k.exprs.let_(
+                ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"), ld.expr_map.get(x3, "expression")
+            )
+        case .PROJ:
+            e = k.exprs.proj(
+                ld.name_map.get(x1, "name"), _expr_index(x2, "projection field"), ld.expr_map.get(x3, "expression")
+            )
+        case .NAT:
+            e = k.mk_nat(nat_from_decimal(j.range_string(srng[0], srng[1], srng[2])))
+        case .STR:
+            e = k.mk_str(j.range_string(srng[0], srng[1], srng[2]))
+        case .MDATA:
+            e = ld.expr_map.get(x1, "expression")
+        case .NONE | .NAME_STR | .NAME_NUM | .SUCC | .MAX | .IMAX | .PARAM:
+            # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
+            raise Error("DECLINE: unknown expression record (unsupported export format?)")
     ld.expr_map.set(idx, e, "expression")
     return True
 
