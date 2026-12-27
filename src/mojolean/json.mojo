@@ -158,9 +158,7 @@ struct Json(Movable):
         self.pos = start
         self.end = end
         var root = self._value()
-        self._ws()
-        if self.pos != self.end:
-            raise Error("trailing characters in JSON record")
+        self.c_end()
         return root
 
     def _new(mut self, k: JsonKind) -> Int:
@@ -284,46 +282,64 @@ struct Json(Movable):
             self.s_end[n] = r[1]
             self.s_esc[n] = r[2]
             return n
-        if c == 116:  # true
-            self.pos += 4
-            return self._new(.TRUE)
-        if c == 102:  # false
-            self.pos += 5
-            return self._new(.FALSE)
-        if c == 110:  # null
-            self.pos += 4
-            return self._new(.NULL)
-        var neg = False
-        if c == 45:
-            neg = True
-            self.pos += 1
-        var v: UInt64 = 0
-        var is_float = False
-        var overflow = False
-        while self.pos < self.end:
-            var d = self.buf[self.pos]
-            if d >= 48 and d <= 57:
-                var digit = UInt64(d - 48)
-                if not overflow:
-                    overflow = _append_overflows(v, digit)
-                    if not overflow:
-                        v = v * 10 + digit
-                self.pos += 1
-            elif d == 46 or d == 101 or d == 69 or d == 43 or d == 45:
-                is_float = True
-                self.pos += 1
-            else:
-                break
-        var tag = JsonKind.INT
-        if is_float:
-            tag = .FLOAT
-        elif neg:
-            tag = .NEG_INT
-        elif overflow:
-            tag = .INT_OVERFLOW
-        var n = self._new(tag)
-        self.ival[n] = v
+        var scalar = self._scalar()
+        var n = self._new(scalar[0])
+        self.ival[n] = scalar[1]
         return n
+
+    def _scalar(mut self) raises -> Tuple[JsonKind, UInt64]:
+        """Read `true`, `false`, `null` or a number, whose value is only right if it is an integer
+        that fits. Zeros may lead a number."""
+        var c = self.buf[self.pos]
+        if c == 116:
+            self._literal("true")
+            return (JsonKind.TRUE, 0)
+        if c == 102:
+            self._literal("false")
+            return (JsonKind.FALSE, 0)
+        if c == 110:
+            self._literal("null")
+            return (JsonKind.NULL, 0)
+        var kind = JsonKind.INT
+        if c == 45:
+            kind = .NEG_INT
+            self.pos += 1
+        var start = self.pos
+        self._digits()
+        var v: UInt64 = 0
+        for i in range(start, self.pos):
+            var digit = UInt64(self.buf[i] - 48)
+            if _append_overflows(v, digit):
+                if kind == .INT:
+                    kind = .INT_OVERFLOW
+                break
+            v = v * 10 + digit
+        if self.pos < self.end and self.buf[self.pos] == 46:
+            kind = .FLOAT
+            self.pos += 1
+            self._digits()
+        if self.pos < self.end and self.buf[self.pos] | 32 == 101:  # e or E
+            kind = .FLOAT
+            self.pos += 1
+            if self.pos < self.end and (self.buf[self.pos] == 43 or self.buf[self.pos] == 45):
+                self.pos += 1
+            self._digits()
+        return (kind, v)
+
+    def _literal(mut self, text: StaticString) raises:
+        """Move past `text`."""
+        for b in text.as_bytes():
+            if self.pos >= self.end or self.buf[self.pos] != b:
+                raise Error("malformed JSON")
+            self.pos += 1
+
+    def _digits(mut self) raises:
+        """Move past one or more digits."""
+        var start = self.pos
+        while self.pos < self.end and self.buf[self.pos] - 48 <= 9:
+            self.pos += 1
+        if self.pos == start:
+            raise Error("malformed JSON")
 
     # -- cursor API: direct decoding without building nodes (fast path) --
     # The hot ones are inlined, since a call copies every field of this struct in and out.
@@ -333,6 +349,12 @@ struct Json(Movable):
         debug_assert(0 <= start and end <= len(self.buf))
         self.pos = start
         self.end = end
+
+    def c_end(mut self) raises:
+        """Check that the record ends here."""
+        self._ws()
+        if self.pos != self.end:
+            raise Error("trailing characters in JSON record")
 
     def c_expect(mut self, c: UInt8) raises:
         self._expect(c)
@@ -435,11 +457,7 @@ struct Json(Movable):
                 self.c_skip()
                 if not self.c_more(close):
                     return
-        while self.pos < self.end:
-            var d = self.buf[self.pos]
-            if d == 44 or d == 125 or d == 93 or d == 32:
-                break
-            self.pos += 1
+        _ = self._scalar()
 
     def range_string(self, s: Int, e: Int, esc: Bool) raises -> String:
         """Decode the string with content range [s, e)."""
