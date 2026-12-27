@@ -11,7 +11,7 @@ from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.stats import STATS
 from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINE_BOTH
-from mojolean.loader import Loader, process_line, finish, drain
+from mojolean.loader import Loader, process_line, usual_records, finish, drain
 from mojolean.json import Json
 from mojolean.procs import WORKERS_SUPPORTED
 
@@ -45,7 +45,9 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
             var start = 0
             # The retained bytes have already been scanned for a newline.
             var scan = pending
-            while scan < limit:
+            while True:
+                start = usual_records(k, ld, j, start, limit)
+                scan = max(scan, start)
                 var end = j.line_end(scan, limit)
                 if end == limit:
                     break

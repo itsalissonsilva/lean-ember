@@ -7,7 +7,7 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 """
 
 from std.bit import count_trailing_zeros
-from std.memory import pack_bits
+from std.memory import bitcast, pack_bits
 
 comptime LINE_SCAN = 32
 """Bytes compared at a time in the search for the end of a line."""
@@ -33,8 +33,69 @@ def _append_overflows(value: UInt64, digit: UInt64) -> Bool:
 
 
 @always_inline
-def _differ[n: Int](p: ImmPointer[UInt8, _], q: ImmPointer[UInt8, _], at: Int) -> Bool:
-    return any(p.unsafe_offset(at).unsafe_load[n]().ne(q.unsafe_offset(at).unsafe_load[n]()))
+def _word(p: ImmPointer[UInt8, _], at: Int) -> UInt64:
+    """The 8 bytes at `at`, the first one lowest."""
+    return bitcast[DType.uint64, 1](p.unsafe_offset(at).unsafe_load[8]())
+
+
+def _literal_word(literal: StaticString, start: Int) -> UInt64:
+    """Up to 8 bytes of `literal` from `start` on, the last one highest."""
+    var bytes = literal.as_bytes()
+    var word: UInt64 = 0
+    for i in range(start, min(start + 8, len(bytes))):
+        word = (word >> 8) | (UInt64(bytes[i]) << 56)
+    return word
+
+
+@always_inline
+def differs[literal: StaticString](p: ImmPointer[UInt8, _], at: Int) -> UInt64:
+    """0 if the bytes at `at` are `literal`. Reads up to 7 bytes after them."""
+    comptime n = literal.byte_length()
+    var bad: UInt64 = 0
+    comptime for i in range(0, n, 8):
+        comptime word = _literal_word(literal, i)
+        # The bytes after the literal are shifted out
+        bad |= (_word(p, at + i) << UInt64(8 * max(0, i + 8 - n))) ^ word
+    return bad
+
+
+@always_inline
+def skip[literal: StaticString](p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64):
+    """Move past `literal`, and set `bad` if it is not there."""
+    bad |= differs[literal](p, at)
+    at += literal.byte_length()
+
+
+@always_inline
+def short_number(p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64) -> Int:
+    """Move past a number of 1 to 9 digits, and set `bad` if there is none. After 9 digits it stops,
+    so what follows must be matched too. Reads 9 bytes at most."""
+    var x = _word(p, at) ^ 0x3030303030303030  # a digit's byte is its value
+    # The top bit of each byte above 9. A carry only reaches bytes after the first such one
+    var others = ((x + 0x7676767676767676) | x) & 0x8080808080808080
+    if others != 0:
+        var bits = Int(count_trailing_zeros(others)) - 7
+        if bits == 0:
+            bad = 1
+            return 0
+        at += bits >> 3
+        return Int(_eight_digits(x << UInt64(64 - bits)))
+    var v = Int(_eight_digits(x))
+    at += 8
+    var ninth = p.unsafe_offset(at)[] - 48
+    if ninth <= 9:
+        v = v * 10 + Int(ninth)
+        at += 1
+    return v
+
+
+@always_inline
+def _eight_digits(x: UInt64) -> UInt64:
+    """The number whose digits are the bytes of `x`, the first one lowest: joins pairs of digits,
+    then pairs of those, then the two halves."""
+    var v = (x * 10 + (x >> 8)) & 0x00FF00FF00FF00FF
+    v = (v * 100 + (v >> 16)) & 0x0000FFFF0000FFFF
+    return (v * 10000 + (v >> 32)) & 0xFFFFFFFF
 
 
 struct Json(Movable):
@@ -292,33 +353,6 @@ struct Json(Movable):
         return True
 
     @always_inline
-    def c_match(mut self, literal: StringSpan) -> Bool:
-        """Consume a literal byte sequence only if it fits within this record."""
-        var bytes = literal.as_bytes()
-        var n = len(bytes)
-        if self.pos + n > self.end:
-            return False
-        debug_assert(self.end <= len(self.buf))
-        var p = self.buf.unsafe_ptr().unsafe_offset(self.pos)
-        var q = bytes.unsafe_ptr()
-        # Whole blocks, then one that ends at the last byte and may overlap the one before
-        if n >= 8:
-            for i in range(0, n - 8, 8):
-                if _differ[8](p, q, i):
-                    return False
-            if _differ[8](p, q, n - 8):
-                return False
-        elif n >= 4:
-            if _differ[4](p, q, 0) or _differ[4](p, q, n - 4):
-                return False
-        else:
-            for i in range(n):
-                if _differ[1](p, q, i):
-                    return False
-        self.pos += n
-        return True
-
-    @always_inline
     def c_int(mut self) raises -> Int:
         var value = self.c_uint()
         if value > INT_MAX_UNSIGNED:
@@ -363,14 +397,6 @@ struct Json(Movable):
             v = v * 10 + UInt64(digit)
             self.pos += 1
         return v
-
-    @always_inline
-    def c_digits(mut self) -> Bool:
-        """Skip a run of digits; False if there is none."""
-        var start = self.pos
-        while self.pos < self.end and self.buf.unsafe_get(self.pos) - 48 <= 9:
-            self.pos += 1
-        return self.pos > start
 
     def c_string(mut self) raises -> Tuple[Int, Int, Bool]:
         return self._scan_string()
