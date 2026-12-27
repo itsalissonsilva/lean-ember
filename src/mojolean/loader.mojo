@@ -34,7 +34,7 @@ from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
 from mojolean.env import NO_LIMIT
-from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
+from mojolean.json import Json, differs, skip, short_number, J_STR, J_OBJ, J_TRUE, J_FALSE
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -270,66 +270,98 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     return (r1, r2, r3, r4)
 
 
-@no_inline
-def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
-    """Match leanexport's usual application layout before scanning individual keys."""
-    j.cur_begin(start, end)
-    if not j.c_match('{"app":{"arg":'):
-        return False
-    var arg = j.c_int()
-    if not j.c_match(',"fn":'):
-        return False
-    var f = j.c_int()
-    if not j.c_match('},"ie":'):
-        return False
-    var idx = j.c_int()
-    if not j.c_match("}") or j.pos != j.end:
-        return False
-    # Only a complete record may change the stores. Use the same index checks
-    # as the general decoder, including for sparse or out-of-order references.
-    var e = k.exprs.app(ld.expr_map.get(f, "expression"), ld.expr_map.get(arg, "expression"))
-    ld.expr_map.set(idx, e, "expression")
-    return True
+comptime WINDOW = 128
+"""Bytes that `usual_records` may read from the start of a record, whatever they hold. The longest
+usual layout, a pi with numbers of 9 digits, takes 110, and `differs` reads up to 7 more."""
 
 
 @always_inline
-def _binder_fields(mut j: Json, mut type: Int, mut body: Int) raises -> Bool:
+def _app_record(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, mut idx: Int) -> Bool:
+    """Match leanexport's usual layout of an application at `p`, up to its newline."""
+    var bad: UInt64 = 0
+    skip['{"app":{"arg":'](p, at, bad)
+    if bad != 0:
+        return False
+    arg = short_number(p, at, bad)
+    skip[',"fn":'](p, at, bad)
+    f = short_number(p, at, bad)
+    skip['},"ie":'](p, at, bad)
+    idx = short_number(p, at, bad)
+    skip["}\n"](p, at, bad)
+    return bad == 0
+
+
+@always_inline
+def _binder_fields(p: ImmPointer[UInt8, _], mut at: Int, mut type: Int, mut body: Int, mut bad: UInt64):
     """Match the usual layout of a binder's fields. Its name and `binderInfo` are not used."""
-    if not j.c_match('{"binderInfo":"'):
-        return False
-    if not (j.c_match("default") or j.c_match("implicit") or j.c_match("instImplicit") or j.c_match("strictImplicit")):
-        return False
-    if not j.c_match('","body":'):
-        return False
-    body = j.c_int()
-    if not j.c_match(',"name":') or not j.c_digits() or not j.c_match(',"type":'):
-        return False
-    type = j.c_int()
-    return j.c_match("}")
-
-
-@no_inline
-def _binder_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
-    """Match leanexport's usual lambda and pi layouts, as `_app_record` does."""
-    j.cur_begin(start, end)
-    var type = 0
-    var body = 0
-    var idx = 0
-    var is_lam = j.c_match('{"ie":')
-    if is_lam:
-        idx = j.c_int()
-        if not j.c_match(',"lam":') or not _binder_fields(j, type, body):
-            return False
+    skip['{"binderInfo":"'](p, at, bad)
+    if differs["default"](p, at) == 0:
+        at += 7
+    elif differs["implicit"](p, at) == 0:
+        at += 8
+    elif differs["instImplicit"](p, at) == 0:
+        at += 12
     else:
-        if not j.c_match('{"forallE":') or not _binder_fields(j, type, body) or not j.c_match(',"ie":'):
+        skip["strictImplicit"](p, at, bad)
+    skip['","body":'](p, at, bad)
+    body = short_number(p, at, bad)
+    skip[',"name":'](p, at, bad)
+    _ = short_number(p, at, bad)
+    skip[',"type":'](p, at, bad)
+    type = short_number(p, at, bad)
+
+
+@always_inline
+def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut type: Int, mut body: Int, mut idx: Int) -> Bool:
+    """Match leanexport's usual lambda and pi layouts, as `_app_record` does."""
+    var bad: UInt64 = 0
+    is_lam = differs['{"ie":'](p, at) == 0
+    if is_lam:
+        at += 6
+        idx = short_number(p, at, bad)
+        skip[',"lam":'](p, at, bad)
+        if bad != 0:
             return False
-        idx = j.c_int()
-    if not j.c_match("}") or j.pos != j.end:
-        return False
-    var t = ld.expr_map.get(type, "expression")
-    var b = ld.expr_map.get(body, "expression")
-    ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
-    return True
+        _binder_fields(p, at, type, body, bad)
+        skip["}}\n"](p, at, bad)
+    else:
+        skip['{"forallE":'](p, at, bad)
+        if bad != 0:
+            return False
+        _binder_fields(p, at, type, body, bad)
+        skip['},"ie":'](p, at, bad)
+        idx = short_number(p, at, bad)
+        skip["}\n"](p, at, bad)
+    return bad == 0
+
+
+def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: Int) raises -> Int:
+    """Read applications and binders in the usual layout, nearly all the records, from `start0`
+    on. Returns where the first other record starts, or one too close to `limit`."""
+    debug_assert(0 <= start0 and limit <= len(j.buf))
+    var p = j.buf.unsafe_ptr()
+    var start = start0
+    while start + WINDOW <= limit:
+        var at = start
+        var x = 0
+        var y = 0
+        var idx = 0
+        var is_lam = False
+        # The references are checked as in the general decoder, sparse and undefined ones too
+        if _app_record(p, at, x, y, idx):
+            ld.line_no += 1
+            var e = k.exprs.app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression"))
+            ld.expr_map.set(idx, e, "expression")
+        else:
+            at = start
+            if not _binder_record(p, at, is_lam, x, y, idx):
+                break
+            ld.line_no += 1
+            var t = ld.expr_map.get(x, "expression")
+            var b = ld.expr_map.get(y, "expression")
+            ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
+        start = at
+    return start
 
 
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
@@ -517,16 +549,8 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     return True
 
 
-@always_inline
 def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
-    """Read one record. Nearly all are applications and binders in the usual layout, which skip
-    the large stack frames of the general decoders."""
-    if not _app_record(k, ld, j, start, end) and not _binder_record(k, ld, j, start, end):
-        _other_record(k, ld, j, start, end)
-
-
-@no_inline
-def _other_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
+    """Read one record in any layout."""
     if fast_record(k, ld, j, start, end):
         return
     var root = j.parse(start, end)
