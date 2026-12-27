@@ -14,7 +14,7 @@ defaults:
     shell: bash
 
 env:
-  BEFORE: b6b235969a29dbf6b56e7f911eb0ba276b792485
+  BEFORE: fa1f93c2d29218c899b70f5da001c8e1f7384460
   ARENA_REV: fce7cbcb32fcba1566edd18ed2eee3a9aa7cdc13
   EXPORT_SHA256: 69b9d2463f562f5aef126a74b64629fe55922370edccbbf00540c9c25a46c290
 
@@ -29,13 +29,13 @@ jobs:
         include:
           - name: mathlib
             tests: mathlib
-            rev: 4e6994233808302f38e55f57341f3adac66d6abb
+            rev: fe4a9da9ac90c5de64ca07955b71e963e4779110
           - name: cslib
             tests: cslib
-            rev: 4e6994233808302f38e55f57341f3adac66d6abb
+            rev: fe4a9da9ac90c5de64ca07955b71e963e4779110
           - name: small
             tests: init std
-            rev: 4e6994233808302f38e55f57341f3adac66d6abb
+            rev: fe4a9da9ac90c5de64ca07955b71e963e4779110
     steps:
       - uses: actions/checkout@v7
         with:
