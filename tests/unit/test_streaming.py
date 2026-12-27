@@ -19,14 +19,14 @@ GOOD = (
     b'{"ie":0,"sort":0}',
     b'{"bvar":0,"ie":1}',
     b'{"forallE":{"type":0,"body":1},"ie":2}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}',
 )
 BAD = (
     NAME,
     b'{"ie":0,"sort":0}',
     b'{"il":1,"succ":0}',
     b'{"ie":1,"sort":1}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
 )
 
 # The same with a name too long for a worker process to pass its message back (64 KiB): the
@@ -37,7 +37,7 @@ FORWARD_LONG = tuple(r.replace(b'"str":"b"', b'"str":"' + LONG + b'"') for r in 
     b'{"in":2,"str":{"pre":0,"str":"b"}}',
     b'{"ie":0,"sort":0}',
     b'{"ie":1,"const":{"name":2,"us":[]}}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
     b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
 ))
 
@@ -48,7 +48,7 @@ FORWARD = (
     b'{"in":2,"str":{"pre":0,"str":"b"}}',
     b'{"ie":0,"sort":0}',
     b'{"ie":1,"const":{"name":2,"us":[]}}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
     b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
 )
 
@@ -90,7 +90,8 @@ RECORDS = {
     "letE": ("ie", {"type": 0, "value": 0, "body": 0}), "proj": ("ie", {"typeName": 1, "idx": 0, "struct": 0}),
     "natVal": ("ie", "0"), "strVal": ("ie", ""), "mdata": ("ie", {"expr": 0}),
 }
-MISSING = {"str": (3, "expected string in export"), "i": (3, "expected integer in export")}  # else a bad reference
+MISSING = {"str": (3, "expected string in export"), "i": (3, "expected integer in export"),
+           "us": (3, "expected array in export")}  # else a bad reference
 AXIOM = {"isUnsafe": False, "levelParams": [], "name": 1, "type": 0}
 FALSE_THEOREM = ("thm", {"levelParams": [], "name": 1, "type": 0, "value": 0})
 
@@ -113,9 +114,8 @@ def ambiguous_records():
             members = [(k, json.dumps(v)) for k, v in body.items()]
             twice = obj(*members, (member, json.dumps(body[member])))
             yield f"{kind} with two {member}", obj(record[0], (kind, twice)), 1, "repeated member"
-            if member != "us":
-                rest = obj(*((k if k != member else "unused", v) for k, v in members))
-                yield f"{kind} without {member}", obj(record[0], (kind, rest)), *MISSING.get(member, (1, "REJECT: "))
+            rest = obj(*((k if k != member else "unused", v) for k, v in members))
+            yield f"{kind} without {member}", obj(record[0], (kind, rest)), *MISSING.get(member, (1, "REJECT: "))
     for kind in ("axiom", "def", "opaque", "quot", "inductive", "meta", "byteArrayVal"):
         yield f"{kind} and a theorem", obj((kind, {}), FALSE_THEOREM), 1, "more than one body"
     for member, value in AXIOM.items():
@@ -125,6 +125,46 @@ def ambiguous_records():
     for unused in ("", '"unused":0,'):
         record = r'{"ie":5,%s"mdata":{"data":{"\n":0,"\n":0},"expr":0}}' % unused
         yield f"escape in {record}", record, 0, "accepted"
+
+
+# The members of a declaration that the checker reads, and what it says if one is missing.
+INTEGER, STRING, ARRAY = (3, "expected integer"), (3, "expected string"), (3, "expected array")
+FLAG = (1, "missing or invalid flag")
+HEADER = {"name": INTEGER, "levelParams": ARRAY, "type": INTEGER}
+FIELDS = {
+    "axiom": {**HEADER, "isUnsafe": FLAG}, "thm": {**HEADER, "value": INTEGER},
+    "def": {**HEADER, "value": INTEGER, "safety": STRING, "hints": STRING},
+    "opaque": {**HEADER, "value": INTEGER, "isUnsafe": FLAG}, "quot": {**HEADER, "kind": STRING},
+    "inductive": {"types": ARRAY, "ctors": ARRAY, "recs": ARRAY},
+    "types": {**HEADER, "numParams": INTEGER, "numIndices": INTEGER, "numNested": INTEGER, "ctors": ARRAY,
+              "isRec": FLAG, "isReflexive": FLAG, "isUnsafe": FLAG},
+    "ctors": {**HEADER, "induct": INTEGER, "cidx": INTEGER, "numParams": INTEGER, "numFields": INTEGER},
+    "recs": {**HEADER, "numParams": INTEGER, "numIndices": INTEGER, "numMotives": INTEGER, "numMinors": INTEGER,
+             "k": FLAG, "rules": ARRAY},
+    "rules": {"ctor": INTEGER, "nfields": INTEGER, "rhs": INTEGER},
+}
+
+
+def incomplete_declarations():
+    """Declarations with a member missing: (name, export, exit code, diagnostic)."""
+    small = [line.decode() for line in GOOD[:2]]
+    quot = (Path(__file__).parents[1] / "extra" / "good" / "quot-kind.ndjson").read_text().splitlines()
+    good = {"levelParams": [], "name": 1, "type": 0, "value": 0, "isUnsafe": False, "safety": "safe", "hints": "opaque"}
+    for kind, fields in FIELDS.items():
+        if kind in ("axiom", "thm", "def", "opaque"):
+            before, record = small, json.dumps({kind: {field: good[field] for field in fields}})
+        else:
+            start = '{"quot"' if kind == "quot" else '{"inductive"'
+            at = next(i for i, line in enumerate(quot) if line.startswith(start))
+            before, record = quot[:at], quot[at]
+        for field, (code, diagnostic) in fields.items():
+            changed = json.loads(record)
+            body = changed.get(kind)
+            if body is None:
+                parts = changed["inductive"]["recs"][0] if kind == "rules" else changed["inductive"]
+                body = parts[kind][0]
+            del body[field]
+            yield f"{kind} without {field}", "\n".join((*before, json.dumps(changed))).encode(), code, diagnostic
 
 
 def unlimited_stack():
@@ -278,6 +318,12 @@ def main(checker, options):
         ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
         *((name, b"\n".join((*GOOD[:2], record.encode())), code, diagnostic)
           for name, record, code, diagnostic in ambiguous_records()),
+        ("unknown safety", b"\n".join(GOOD).replace(b'"safe"', b'"other"'), 3, "unknown safety in export: other"),
+        ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "unknown hints in export: other"),
+        ("escaped hints", b"\n".join(GOOD).replace(b'"abbrev"', rb'"\u0061bbrev"'), 0, "accepted 1 declarations"),
+        ("null levels", b"\n".join(GOOD).replace(b"[]", b"null"), *ARRAY),
+        ("null flag", b"\n".join((*GOOD[:2], b'{"axiom":{"isUnsafe":null,"levelParams":[],"name":1,"type":0}}')),
+         *FLAG),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
@@ -291,7 +337,8 @@ def main(checker, options):
 
         padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
                   if b'"app"' in data or b'"binderInfo"' in data]
-        for name, data, code, diagnostic in (*cases, *padded):
+        cases = (*cases, *padded, *incomplete_declarations())
+        for name, data, code, diagnostic in cases:
             start = time.monotonic()
             result = run(data)
             if result.returncode != code or diagnostic not in result.stdout:
@@ -334,7 +381,7 @@ def main(checker, options):
             output = result.stdout + result.stderr
             if result.returncode != code or diagnostic not in output:
                 raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
-    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases) + len(padded)} cases passed")
+    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases)} cases passed")
 
 
 if __name__ == "__main__":

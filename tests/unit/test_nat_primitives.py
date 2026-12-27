@@ -56,7 +56,7 @@ def main(command, prelude):
     add, pred = rows[add_index]["def"], rows[pred_index]["def"]
     nat_export = rows[nat_decl]["inductive"]
     nat_axiom = {"axiom": {key: nat_export["types"][0][key] for key in ("name", "type", "levelParams", "isUnsafe")}}
-    add_axiom = {"axiom": {key: add[key] for key in ("name", "type", "levelParams")}}
+    add_axiom = {"axiom": {**{key: add[key] for key in ("name", "type", "levelParams")}, "isUnsafe": False}}
     variable = {"ie": next_expr, "bvar": 0}
     identity = {"ie": next_expr + 1, "lam": {"type": nat_type, "body": next_expr}}
     constant = {"ie": next_expr + 2, "lam": {"type": nat_type, "body": next_expr + 1}}
