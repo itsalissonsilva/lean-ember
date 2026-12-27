@@ -596,11 +596,12 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
 
 
 comptime BODIES: List[StaticString] = [
+    "thm", "def", "inductive", "opaque", "axiom", "quot", "meta",
     "str", "num", "succ", "max", "imax", "param",
     "bvar", "sort", "const", "app", "lam", "forallE", "letE", "proj", "natVal", "strVal", "byteArrayVal", "mdata",
-    "meta", "axiom", "def", "thm", "opaque", "quot", "inductive",
 ]
-"""What a record may hold, besides its index: one of these."""
+"""What a record may hold, besides its index: one of these. The first ones are those that `fast_record`
+leaves to `process_line`."""
 
 
 def _is_body(j: Json, member: Int) raises -> Bool:

@@ -372,6 +372,7 @@ struct Json(Movable):
     def c_expect(mut self, c: UInt8) raises:
         self._expect(c)
 
+    @always_inline
     def c_key(mut self) raises -> Tuple[Int, Int]:
         """Read `"key":` and return the key's byte range."""
         var r = self._scan_string()
