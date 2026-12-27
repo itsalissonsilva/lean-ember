@@ -956,14 +956,15 @@ def match_size(k: Kernel, value: UInt32) -> Int:
         if not k.exprs.has_loose(e):
             continue
         size += 1
-        var kind = k.exprs.k(e)
-        if kind == .BVAR:
-            continue
-        if kind != .PROJ:
-            todo.append(k.exprs.ga(e))
-            todo.append(k.exprs.gb(e))
-        if kind == .LET or kind == .PROJ:
-            todo.append(k.exprs.gc(e))
+        match k.exprs.k(e):
+            case .APP | .LAM | .PI:
+                todo += [k.exprs.ga(e), k.exprs.gb(e)]
+            case .LET:
+                todo += [k.exprs.ga(e), k.exprs.gb(e), k.exprs.gc(e)]
+            case .PROJ:
+                todo.append(k.exprs.gc(e))
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                pass
     return size
 
 

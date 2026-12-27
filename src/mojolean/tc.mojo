@@ -791,13 +791,16 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
     k.count_whnf_core()
     k.tick()
     var kind = k.exprs.k(e)
-    if kind == .FVAR:
-        var v = k.fvar_value(e)
-        if v == NONE:
+    match kind:
+        case .FVAR:
+            var v = k.fvar_value(e)
+            if v == NONE:
+                return e
+            return whnf_core(k, v, cheap_proj)
+        case .BVAR | .SORT | .CONST | .LAM | .PI | .NAT | .STR:
             return e
-        return whnf_core(k, v, cheap_proj)
-    if kind != .APP and kind != .LET and kind != .PROJ:
-        return e
+        case .APP | .LET | .PROJ:
+            pass
     var hit = k.whnf_core_c.get(e)
     if hit != EMPTY32:
         return hit
@@ -1052,11 +1055,14 @@ def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
 
 def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
     k.count_whnf()
-    var kind = k.exprs.k(e)
-    if kind == .BVAR or kind == .SORT or kind == .PI or kind == .NAT or kind == .STR:
-        return e
-    if kind == .FVAR and k.fvar_value(e) == NONE:
-        return e
+    match k.exprs.k(e):
+        case .BVAR | .SORT | .PI | .NAT | .STR:
+            return e
+        case .FVAR:
+            if k.fvar_value(e) == NONE:
+                return e
+        case .CONST | .APP | .LAM | .LET | .PROJ:
+            pass
     var hit = k.whnf_c.get(e)
     if hit != EMPTY32:
         return hit

@@ -648,8 +648,9 @@ enum ExprKind(Equatable, TrivialRegisterPassable):
     @staticmethod
     @always_inline
     def of(info: UInt32) -> Self:
-        """The kind in the `info` of a `Node`."""
-        comptime assert size_of[Self]() == 1
+        """The kind in the `info` of a `Node`. Mojo does not promise that an enum is its case's index
+        in one byte."""
+        comptime assert size_of[Self]() == 1 and Self.PROJ.bits() == 10
         var bits = UInt8(info & KIND_MASK)
         debug_assert(UInt32(bits) <= Self.PROJ.bits(), "not a kind of expression")
         return Pointer(to=bits).unsafe_bitcast[Self]()[]
@@ -944,10 +945,11 @@ struct ExprStore(Movable):
         """The loose bound variables of `e`: bit `i` for variable `i`, and the last bit for all from
         31 on. Under binders, one of those also sets bits of variables that `e` may not read."""
         ref node = self.at(e)
-        var kind = ExprKind.of(node.info)
-        if kind != .LET and kind != .PROJ:
-            return node.c
-        return self.other_reads.get(e) if node.info >= ONE_LOOSE else 0
+        match ExprKind.of(node.info):
+            case .LET | .PROJ:  # `c` is an operand
+                return self.other_reads.get(e) if node.info >= ONE_LOOSE else 0
+            case .BVAR | .FVAR | .SORT | .CONST | .APP | .LAM | .PI | .NAT | .STR:
+                return node.c
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
         var info = _join(self.info(f), self.info(x))

@@ -150,12 +150,21 @@ def _check_uniform_occurrences(
                     if k.exprs.k(args[i]) != .BVAR or Int(k.exprs.ga(args[i])) != depth - 1 - i:
                         reject("inductive occurrence does not use the declared parameters")
                 return
-    if kind == .APP or kind == .LAM or kind == .PI or kind == .LET:
-        _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
-        var body_depth = depth + 1 if kind == .LAM or kind == .PI else depth
-        _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, body_depth, seen)
-    if kind == .LET or kind == .PROJ:
-        _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth + 1 if kind == .LET else depth, seen)
+    match kind:
+        case .APP:
+            _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
+            _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, depth, seen)
+        case .LAM | .PI:
+            _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
+            _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, depth + 1, seen)
+        case .LET:
+            _check_uniform_occurrences(k, k.exprs.ga(t), names, lvls, nparams, depth, seen)
+            _check_uniform_occurrences(k, k.exprs.gb(t), names, lvls, nparams, depth, seen)
+            _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth + 1, seen)
+        case .PROJ:
+            _check_uniform_occurrences(k, k.exprs.gc(t), names, lvls, nparams, depth, seen)
+        case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+            pass
 
 
 def valid_ind_app_idx(
