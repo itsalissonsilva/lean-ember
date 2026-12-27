@@ -12,11 +12,16 @@ from std.memory import bitcast, pack_bits
 comptime LINE_SCAN = 32
 """Bytes compared at a time in the search for the end of a line."""
 
-comptime char[text: StaticString]: UInt8 = text.as_bytes()[0]
+comptime char[text: StaticString]: UInt8 = _char[text]()
 """The byte of an ASCII character, as in `char["{"]`."""
 
 comptime UINT64_DECIMAL_PREFIX: UInt64 = 1844674407370955161
 comptime INT_MAX_UNSIGNED: UInt64 = 0x7FFFFFFFFFFFFFFF
+
+
+def _char[text: StaticString]() -> UInt8:
+    comptime assert text.byte_length() == 1, "expected one ASCII character"
+    return text.as_bytes()[0]
 
 
 enum JsonKind(Equatable, TrivialRegisterPassable):
@@ -220,7 +225,7 @@ struct Json(Movable):
                     and x != char["f"] and x != char["n"] and x != char["r"] and x != char["t"]
                 ):
                     raise Error("REJECT: invalid JSON string escape")
-            elif c < char[" "]:
+            elif c < 0x20:
                 raise Error("REJECT: unescaped control character in JSON string")
             elif c >= 0x80:
                 self.pos = _utf8_char_end(self.buf, self.pos, self.end)
