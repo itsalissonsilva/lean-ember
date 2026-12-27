@@ -12,9 +12,9 @@ from mojolean.hashmap import IntMap
 from mojolean.store import NONE, MAX_BVAR
 from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIMIT
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
-from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
+from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
-from mojolean.json import Json, differs, skip, short_number, J_STR, J_OBJ, J_TRUE, J_FALSE
+from mojolean.json import Json, differs, skip, short_number
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -25,12 +25,6 @@ from mojolean.primitives import (
     check_reserved_name, check_bool_inductives, is_string_primitive, check_string_primitive
 )
 
-
-comptime T_AXIOM: UInt8 = 0
-comptime T_DEF: UInt8 = 1  # safe definition: type and value
-comptime T_HEADER: UInt8 = 2  # unsafe or partial definition: type only (its value is checked in `finish`)
-comptime T_THM: UInt8 = 3
-comptime T_OPAQUE: UInt8 = 4
 
 # Reduction steps an inductive or quotient declaration may take while earlier declarations
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
@@ -81,7 +75,6 @@ struct Task(Copyable, Movable):
     before it (`idx`, its index in the environment) and with the reader's state at its line."""
 
     var idx: Int
-    var kind: UInt8
     var line: Int
     var safety: Safety
     var nat_validated: Bool
@@ -89,11 +82,9 @@ struct Task(Copyable, Movable):
     var string_prim: Bool
 
     def __init__(
-        out self, idx: Int, kind: UInt8, line: Int, safety: Safety, nat_validated: Bool, quot_init: Bool,
-        string_prim: Bool,
+        out self, idx: Int, line: Int, safety: Safety, nat_validated: Bool, quot_init: Bool, string_prim: Bool
     ):
         self.idx = idx
-        self.kind = kind
         self.line = line
         self.safety = safety
         self.nat_validated = nat_validated
@@ -174,7 +165,7 @@ struct Loader(Movable):
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
-    var engine: UInt8  # `--engine` (fast.mojo)
+    var engine: Engine  # `--engine` (fast.mojo)
     var jobs: Int  # worker processes that check queued declarations (1: none, check in-process)
     var flight: List[Flight]  # the batch workers are checking, if any: tasks next_task..launched
     var launched: Int
@@ -196,7 +187,7 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
-        self.engine = ENGINE_FAST
+        self.engine = .FAST
         self.jobs = 1
         self.flight = List[Flight]()
         self.launched = 0
@@ -226,9 +217,9 @@ def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
 
 def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
     var node = j.get(obj, key)
-    if node < 0 or (j.kind[node] != J_TRUE and j.kind[node] != J_FALSE):
+    if node < 0 or (j.kind[node] != .TRUE and j.kind[node] != .FALSE):
         reject("missing or invalid inductive flag: " + String(key))
-    return j.kind[node] == J_TRUE
+    return j.kind[node] == .TRUE
 
 
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
@@ -538,7 +529,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     if fast_record(k, ld, j, start, end):
         return
     var root = j.parse(start, end)
-    if j.kind[root] != J_OBJ:
+    if j.kind[root] != .OBJ:
         reject("export record is not an object")
     var index = -1
     var key = j.first[root]
@@ -842,7 +833,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.exprs.proj(sname, _expr_index(j.int_at(v, "idx"), "projection field"), _expr(ld, j, v, "struct"))
     v = j.get(root, "natVal")
     if v >= 0:
-        if j.kind[v] != J_STR:
+        if j.kind[v] != .STR:
             reject("natVal must be a string")
         return k.mk_nat(nat_from_decimal(j.string_of(v)))
     v = j.get(root, "strVal")
@@ -850,7 +841,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.mk_str(j.string_of(v))
     v = j.get(root, "byteArrayVal")
     if v >= 0 and k.lean_438_rules:
-        if j.kind[v] != J_STR:
+        if j.kind[v] != .STR:
             reject("byteArrayVal must be a hexadecimal string")
         return _read_byte_array(k, j.string_of(v))
     v = j.get(root, "mdata")
@@ -864,7 +855,7 @@ def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
     if h < 0:
         return (HintKind.OPAQUE, UInt32(0))
-    if j.kind[h] == J_STR:
+    if j.kind[h] == .STR:
         if j.str_eq(h, "abbrev"):
             return (HintKind.ABBREV, UInt32(0))
         return (HintKind.OPAQUE, UInt32(0))
@@ -1015,10 +1006,10 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     ci.cases_minors = minors^
 
 
-def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string_prim: Bool = False):
+def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, string_prim: Bool = False):
     """Add a declaration to the environment now and queue its check."""
     var safety = ci.safety
-    ld.tasks.append(Task(k.env.size(), kind, ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
+    ld.tasks.append(Task(k.env.size(), ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
     k.env.add(ci^)
 
 
@@ -1034,22 +1025,31 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
-    # the value of an unsafe or partial definition is checked in `finish`
-    var has_value = t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE
+    var kind = k.env.consts[t.idx].kind
+    var has_value: Bool
+    match kind:
+        case .AXIOM:
+            has_value = False
+        case .DEFN:
+            has_value = t.safety == .SAFE  # else `finish` checks the value
+        case .THM | .OPAQUE:
+            has_value = True
+        case .QUOT | .INDUCT | .CTOR | .REC:
+            raise Error("unexpected declaration")
     var accepted = False
-    if ld.engine != ENGINE_BASE and not t.string_prim:
-        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, t.kind == T_THM)
+    if ld.engine != .BASE and not t.string_prim:
+        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, kind == .THM)
         k.count_fast(accepted)
-        if accepted and ld.engine == ENGINE_FAST:
+        if accepted and ld.engine == .FAST:
             return
     try:
         check_header_type(k, lps, type, t.safety)
-        if t.kind == T_THM and not is_prop(k, type):
+        if kind == .THM and not is_prop(k, type):
             reject("theorem type is not a proposition")
         if has_value:
             check_value(k, type, value)
         if t.string_prim:
-            if t.kind == T_HEADER:
+            if not has_value:
                 reject("invalid definition for primitive " + k.name_str(name))
             check_string_primitive(k, k.env.consts[t.idx].copy())
     except err:
@@ -1377,7 +1377,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         check_header_names(k, name, lps)
         var ci = ConstInfo(DeclKind.AXIOM, name, lps^, type)
         ci.safety = safety
-        _defer(k, ld, ci^, T_AXIOM)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "def")
     if v >= 0:
@@ -1402,7 +1402,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
             ci.unfold_first = discards_argument(k, value)
             ci.match_size = match_size(k, value)
             find_cases_on(k, value, ci)
-            _defer(k, ld, ci^, T_DEF, string_prim)
+            _defer(k, ld, ci^, string_prim)
             # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
             # own check fails, that failure comes first anyway.
             if native_nat:
@@ -1410,7 +1410,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         else:
             # unsafe and partial definitions may be (mutually) recursive: their type is checked
             # in order, their value after everything else (`finish`)
-            _defer(k, ld, ci^, T_HEADER, string_prim)
+            _defer(k, ld, ci^, string_prim)
             ld.pending.append(Pending(idx, safety, ld.line_no))
         return
     v = j.get(root, "thm")
@@ -1423,7 +1423,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         check_header_names(k, name, lps)
         var ci = ConstInfo(DeclKind.THM, name, lps^, type)
         ci.value = value
-        _defer(k, ld, ci^, T_THM)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "opaque")
     if v >= 0:
@@ -1437,7 +1437,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var ci = ConstInfo(DeclKind.OPAQUE, name, lps^, type)
         ci.value = value
         ci.safety = safety
-        _defer(k, ld, ci^, T_OPAQUE)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "quot")
     if v >= 0:

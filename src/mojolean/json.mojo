@@ -12,19 +12,21 @@ from std.memory import bitcast, pack_bits
 comptime LINE_SCAN = 32
 """Bytes compared at a time in the search for the end of a line."""
 
-comptime J_NULL: UInt8 = 0
-comptime J_FALSE: UInt8 = 1
-comptime J_TRUE: UInt8 = 2
-comptime J_INT: UInt8 = 3
-comptime J_STR: UInt8 = 4
-comptime J_ARR: UInt8 = 5
-comptime J_OBJ: UInt8 = 6
-comptime J_FLOAT: UInt8 = 7
-comptime J_NEG_INT: UInt8 = 8
-comptime J_INT_OVERFLOW: UInt8 = 9
-
 comptime UINT64_DECIMAL_PREFIX: UInt64 = 1844674407370955161
 comptime INT_MAX_UNSIGNED: UInt64 = 0x7FFFFFFFFFFFFFFF
+
+
+enum JsonKind(Equatable, TrivialRegisterPassable):
+    case NULL
+    case FALSE
+    case TRUE
+    case INT
+    case STR
+    case ARR
+    case OBJ
+    case FLOAT
+    case NEG_INT
+    case INT_OVERFLOW
 
 
 @always_inline
@@ -100,7 +102,7 @@ def _eight_digits(x: UInt64) -> UInt64:
 
 struct Json(Movable):
     var buf: List[UInt8]
-    var kind: List[UInt8]
+    var kind: List[JsonKind]
     var ival: List[UInt64]
     var s_start: List[Int]  # string value byte range
     var s_end: List[Int]
@@ -114,7 +116,7 @@ struct Json(Movable):
 
     def __init__(out self, var buf: List[UInt8]):
         self.buf = buf^
-        self.kind = List[UInt8]()
+        self.kind = List[JsonKind]()
         self.ival = List[UInt64]()
         self.s_start = List[Int]()
         self.s_end = List[Int]()
@@ -161,7 +163,7 @@ struct Json(Movable):
             raise Error("trailing characters in JSON record")
         return root
 
-    def _new(mut self, k: UInt8) -> Int:
+    def _new(mut self, k: JsonKind) -> Int:
         self.kind.append(k)
         self.ival.append(0)
         self.s_start.append(0)
@@ -231,7 +233,7 @@ struct Json(Movable):
         var c = self.buf[self.pos]
         if c == 123:  # {
             self.pos += 1
-            var obj = self._new(J_OBJ)
+            var obj = self._new(.OBJ)
             self._ws()
             if self.pos < self.end and self.buf[self.pos] == 125:
                 self.pos += 1
@@ -256,7 +258,7 @@ struct Json(Movable):
                 return obj
         if c == 91:  # [
             self.pos += 1
-            var arr = self._new(J_ARR)
+            var arr = self._new(.ARR)
             self._ws()
             if self.pos < self.end and self.buf[self.pos] == 93:
                 self.pos += 1
@@ -277,20 +279,20 @@ struct Json(Movable):
                 return arr
         if c == 34:  # "
             var r = self._scan_string()
-            var n = self._new(J_STR)
+            var n = self._new(.STR)
             self.s_start[n] = r[0]
             self.s_end[n] = r[1]
             self.s_esc[n] = r[2]
             return n
         if c == 116:  # true
             self.pos += 4
-            return self._new(J_TRUE)
+            return self._new(.TRUE)
         if c == 102:  # false
             self.pos += 5
-            return self._new(J_FALSE)
+            return self._new(.FALSE)
         if c == 110:  # null
             self.pos += 4
-            return self._new(J_NULL)
+            return self._new(.NULL)
         var neg = False
         if c == 45:
             neg = True
@@ -312,13 +314,13 @@ struct Json(Movable):
                 self.pos += 1
             else:
                 break
-        var tag = J_INT
+        var tag = JsonKind.INT
         if is_float:
-            tag = J_FLOAT
+            tag = .FLOAT
         elif neg:
-            tag = J_NEG_INT
+            tag = .NEG_INT
         elif overflow:
-            tag = J_INT_OVERFLOW
+            tag = .INT_OVERFLOW
         var n = self._new(tag)
         self.ival[n] = v
         return n
@@ -489,7 +491,7 @@ struct Json(Movable):
 
     def get(self, obj: Int, key: StringSpan) -> Int:
         """Member `key` of object `obj`, or -1."""
-        if obj < 0 or self.kind[obj] != J_OBJ:
+        if obj < 0 or self.kind[obj] != .OBJ:
             return -1
         var c = self.first[obj]
         while c >= 0:
@@ -508,20 +510,24 @@ struct Json(Movable):
         return Int(value)
 
     def uint_of(self, v: Int) raises -> UInt64:
-        if v >= 0 and self.kind[v] == J_NEG_INT:
-            raise Error("REJECT: expected a nonnegative integer in export")
-        if v >= 0 and self.kind[v] == J_INT_OVERFLOW:
-            raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
-        if v < 0 or self.kind[v] != J_INT:
-            raise Error("expected integer in export")
-        return self.ival[v]
+        if v >= 0:
+            match self.kind[v]:
+                case .INT:
+                    return self.ival[v]
+                case .NEG_INT:
+                    raise Error("REJECT: expected a nonnegative integer in export")
+                case .INT_OVERFLOW:
+                    raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+                case .NULL | .FALSE | .TRUE | .STR | .ARR | .OBJ | .FLOAT:
+                    pass
+        raise Error("expected integer in export")
 
     def int_at(self, obj: Int, key: StringSpan) raises -> Int:
         return self.int_of(self.get(obj, key))
 
     def str_eq(self, v: Int, s: StringSpan) -> Bool:
         """Is node `v` a string equal to `s` (compared as raw bytes)?"""
-        if v < 0 or self.kind[v] != J_STR:
+        if v < 0 or self.kind[v] != .STR:
             return False
         var sb = s.as_bytes()
         var st = self.s_start[v]
@@ -534,7 +540,7 @@ struct Json(Movable):
         return True
 
     def string_of(self, v: Int) raises -> String:
-        if v < 0 or self.kind[v] != J_STR:
+        if v < 0 or self.kind[v] != .STR:
             raise Error("expected string in export")
         return self.range_string(self.s_start[v], self.s_end[v], self.s_esc[v])
 
@@ -543,11 +549,11 @@ struct Json(Movable):
 
     def bool_at(self, obj: Int, key: StringSpan) -> Bool:
         var v = self.get(obj, key)
-        return v >= 0 and self.kind[v] == J_TRUE
+        return v >= 0 and self.kind[v] == .TRUE
 
     def elems(self, arr: Int) -> List[Int]:
         var out = List[Int]()
-        if arr < 0 or self.kind[arr] != J_ARR:
+        if arr < 0 or self.kind[arr] != .ARR:
             return out^
         var c = self.first[arr]
         while c >= 0:
