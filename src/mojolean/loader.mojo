@@ -340,8 +340,8 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
     return start
 
 
-enum Table(Equatable, TrivialRegisterPassable):
-    """The table that a record adds to, given by the name of its index."""
+enum IndexKind(Equatable, TrivialRegisterPassable):
+    """What the index of a record numbers."""
 
     case NONE
     case NAME  # "in"
@@ -380,7 +380,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     (consuming nothing that matters) for any other record, which then takes the general path."""
     j.cur_begin(start, end)
     j.c_expect(char["{"])
-    var table = Table.NONE
+    var index_kind = IndexKind.NONE
     var idx = -1
     var kind = RecordKind.NONE
     var x1 = 0
@@ -392,19 +392,19 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     while True:
         var key = j.c_key()
         if j.c_is(key, "ie"):
-            if table != .NONE:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            table = .EXPR
+            index_kind = .EXPR
             idx = j.c_int()
         elif j.c_is(key, "in"):
-            if table != .NONE:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            table = .NAME
+            index_kind = .NAME
             idx = j.c_int()
         elif j.c_is(key, "il"):
-            if table != .NONE:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            table = .LEVEL
+            index_kind = .LEVEL
             idx = j.c_int()
         elif j.c_is(key, "app"):
             kind = .APP
@@ -508,7 +508,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
         if not j.c_more(char["}"]):
             break
     j.c_end()
-    if table == .NAME:
+    if index_kind == .NAME:
         var id: UInt32
         if kind == .NAME_STR:
             id = k.names.mk_str(ld.name_map.get(x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
@@ -516,7 +516,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             id = k.names.mk_num(ld.name_map.get(x1, "name"), number)
         ld.name_map.set(idx, id, "name")
         return True
-    if table == .LEVEL:
+    if index_kind == .LEVEL:
         var id: UInt32
         if kind == .SUCC:
             id = k.levels.succ(ld.level_map.get(x1, "level"))
@@ -528,7 +528,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             id = k.levels.param(ld.name_map.get(x1, "name"))
         ld.level_map.set(idx, id, "level")
         return True
-    if table != .EXPR:
+    if index_kind != .EXPR:
         return False
     var e: UInt32
     match kind:
