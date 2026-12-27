@@ -19,8 +19,13 @@ Lean 4.36.0 exports, on a laptop, instructions fall from 83.1 to 47.4 billion on
 141.3 to 86.9 billion on `std` with revision `7548354`. A faster reader (`7a54e71`)
 then cut them to 39.5 and 73.0 billion, and comparing arguments first to 36.5 and 67.7.
 
-On the Arena's 492 small tests of 26 December 2026 both engines give 491 correct verdicts and
-decline `bad/bugs/nat-pow-huge`. Their total time is about 4% higher with the fast engine.
+On the Arena's 492 small tests of 26 December 2026, both engines originally gave 491
+correct verdicts and declined `bad/bugs/nat-pow-huge`. The fast engine took about 4%
+longer overall on these tests.
+
+The sole decline at `b6b2359` was a claim that `2^(2^64) = 0` by reflexivity. Lean
+rejects the proof because evaluating the power requires an exponent that fits in 32 bits.
+After matching that verdict, Lean Ember passed all 492 tests locally.
 
 ## Lean 4.38.0-rc1 full Mathlib on `d22832c`
 

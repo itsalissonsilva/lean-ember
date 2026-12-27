@@ -246,4 +246,7 @@ file, so a failure in one reports the last line.
   and partial bodies are checked at the end of the file, against the whole environment, so they
   may use a literal before the definitions appear (Lean4Lean checks them in place); they carry
   no logical content.
-- Resource limits (huge `Nat.pow` exponents, fuel exhaustion) decline instead of rejecting.
+- When reducing `Nat.pow`, the checker rejects exponents above `2^32 - 1`, following
+  [Lean’s `reduce_pow`](https://github.com/leanprover/lean4/blob/v4.38.0-rc1/src/kernel/type_checker.cpp#L599-L614).
+  A proof that compares a power with itself can pass without evaluating it. If a computation
+  exceeds Lean Ember’s result size or fuel limit, the checker declines it.

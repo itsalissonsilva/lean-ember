@@ -44,10 +44,10 @@ def main(command, prelude):
                         eq, eq_refl = decl["name"], decl["ctors"][0]
             if "def" in row:
                 name = names[row["def"]["name"]]
-                if name in (("Nat", "add"), ("Nat", "pred"), ("Nat", "sub")):
+                if name in (("Nat", "add"), ("Nat", "pred"), ("Nat", "sub"), ("Nat", "pow")):
                     native[name[-1]] = len(rows)
             rows.append(row)
-            if "sub" in native:
+            if "sub" in native and "pow" in native:
                 break
 
     # Nat's constant expression can appear before the declaration that introduces it.
@@ -62,7 +62,7 @@ def main(command, prelude):
     constant = {"ie": next_expr + 2, "lam": {"type": nat_type, "body": next_expr + 1}}
 
     def rfl_theorem(op, a, b, value):
-        """`theorem natTest : op a b = value := rfl`, accepted only if `op a b` reduces to `value`."""
+        """Prove `op a b = value` by reflexivity. With None, compare the application to itself."""
         e = next_expr + 3
         out = [{"in": next_name, "str": {"pre": 0, "str": "natTest"}}]
         def node(kind, body):
@@ -73,7 +73,7 @@ def main(command, prelude):
         lhs = node("app", {"fn": node("app", {"fn": node("const", {"name": op, "us": []}),
                                               "arg": node("natVal", str(a))}),
                            "arg": node("natVal", str(b))})
-        rhs = node("natVal", str(value))
+        rhs = lhs if value is None else node("natVal", str(value))
         eq_c = node("const", {"name": eq, "us": [level_one]})
         ty = node("app", {"fn": node("app", {"fn": node("app", {"fn": eq_c, "arg": nat_type}), "arg": lhs}), "arg": rhs})
         refl = node("app", {"fn": node("app", {"fn": node("const", {"name": eq_refl, "us": [level_one]}), "arg": nat_type}),
@@ -87,6 +87,14 @@ def main(command, prelude):
         run(command, directory, "standard-prelude", [*rows, *rfl_theorem(add_name, 1, 2, 3)])
         # Only native reduction gets this far: unfolding would run out of fuel and decline.
         run(command, directory, "standard-prelude-native", [*rows, *rfl_theorem(add_name, 2**80, 2**80, 2**81)])
+        # Lean checks the exponent only when reducing the power. Base 1 keeps the boundary case small.
+        power = rows[native["pow"]]["def"]["name"]
+        run(command, directory, "pow-max", [*rows, *rfl_theorem(power, 1, 2**32 - 1, 1)])
+        run(command, directory, "pow-overflow", [*rows, *rfl_theorem(power, 1, 2**32, 1)],
+            1, "Nat.pow exponent does not fit in 32 bits")
+        run(command, directory, "pow-huge", [*rows, *rfl_theorem(power, 2, 2**64, 0)],
+            1, "Nat.pow exponent does not fit in 32 bits")
+        run(command, directory, "pow-unreduced", [*rows, *rfl_theorem(power, 2, 2**64, None)])
         run(command, directory, "nat-axiom", [*rows[:nat_decl], nat_axiom], 1, "invalid declaration for Nat primitive Nat")
         altered_nat = {**nat_export, "types": [{**nat_export["types"][0], "ctors": nat_export["types"][0]["ctors"][::-1]}]}
         run(command, directory, "nat-constructors", [*rows[:nat_decl], {"inductive": altered_nat}], 1, "invalid primitive inductive Nat")
@@ -102,7 +110,7 @@ def main(command, prelude):
         altered = [*rows[:pred_index], variable, identity, modified_pred, *rows[pred_index + 1:]]
         run(command, directory, "nat-sub-helper", [*altered, *rfl_theorem(sub_name, 3, 1, 3)])
         run(command, directory, "nat-sub-helper-native", [*altered, *rfl_theorem(sub_name, 3, 1, 2)], 1, "rejected: natTest")
-    print("Nat primitive validation: 9 cases passed")
+    print("Nat primitive validation: 13 cases passed")
 
 
 if __name__ == "__main__":

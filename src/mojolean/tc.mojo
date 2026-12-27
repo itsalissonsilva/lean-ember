@@ -1001,8 +1001,10 @@ def nat_bin_op(mut k: Kernel, op: UInt32, x: BigNat, y: BigNat) raises -> UInt32
     if op == k.n_Nat_xor:
         return k.mk_nat(nat_xor(x, y))
     if op == k.n_Nat_pow:
+        # Lean's reduce_pow requires a UInt32 exponent even for bases 0 and 1.
+        # Only the separate result-size guard below is a local resource limit.
         if not y.fits_u64() or y.to_u64() > 0xFFFFFFFF:
-            decline("Nat.pow exponent does not fit in 32 bits")
+            reject("Nat.pow exponent does not fit in 32 bits")
         if x.bit_length() > 1 and UInt64(x.bit_length()) * y.to_u64() > (1 << 30):
             decline("Nat.pow result too large")
         return k.mk_nat(nat_pow(x, y.to_u64()))
