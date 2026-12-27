@@ -380,6 +380,29 @@ def nat_mod(bad, prelude):
     return x
 
 
+def nat_sub_modified(bad, prelude, helper):
+    """`Nat.sub 3 1 = 2` by `rfl`, with `Nat.sub := fun x y => x` or, with `helper`, an opaque
+    `Nat.pred`, which does not unfold. The official kernel accepts both: it reduces any `Nat.sub`
+    natively."""
+    x = Export()
+    nat, b = x.const(x.name("Nat")), x.name("x")
+
+    def patch(rec):
+        body = rec.get("def", {})
+        if helper and body.get("name") == x.name("Nat", "pred"):
+            del rec["def"], body["hints"], body["safety"]
+            rec["opaque"] = {**body, "isUnsafe": False}
+        elif not helper and body.get("name") == x.name("Nat", "sub"):
+            body["value"] = x.lam(b, nat, x.lam(b, nat, x.bvar(1)))
+
+    x.import_closure(prelude, [("Nat", "sub"), ("Eq",)], patch if bad else None)
+    one, two = x.lnum(1), x.nat(2)
+    sub = x.app(x.const(x.name("Nat", "sub")), x.nat(3), x.nat(1))
+    x.thm(x.name("bad" if bad else "good"), x.app(x.const(x.name("Eq"), one), nat, sub, two),
+          x.app(x.const(x.name("Eq", "refl"), one), nat, two))
+    return x
+
+
 def ctor_param_lambda(bad, prelude):
     """Change the second parameter of And.intro from forall to fun. The outer
     forall is still present, so checking only the first binder misses the error."""
@@ -1787,6 +1810,8 @@ TESTS = {
     "applied-levels-inductive": applied_levels,
     "ctor-param-lambda": ctor_param_lambda,
     "nat-mod-literal": nat_mod,
+    "nat-sub-modified": lambda bad, prelude: nat_sub_modified(bad, prelude, False),
+    "nat-sub-opaque-helper": lambda bad, prelude: nat_sub_modified(bad, prelude, True),
     "prop-structure-eta": prop_structure_eta,
     "rec-levels": rec_levels,
     "missing-level-nested": lambda bad, prelude: rec_levels(bad, prelude, missing=True),
@@ -1877,7 +1902,7 @@ TESTS = {
 }
 
 # Bad tests that leanchecker accepts (see above).
-OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "nat-sub-modified", "nat-sub-opaque-helper", "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
                     "missing-level-projection", "missing-level-unit-like",
                     "loose-unsafe-value", "loose-partial-value",
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
