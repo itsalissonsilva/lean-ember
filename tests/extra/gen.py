@@ -1375,7 +1375,7 @@ def _parent_record(pre, extra=b"", index=2):
 GOOD_RECORDS = [  # after name 1, level 1 and expression 0
     _name_record(rb"\n", index=2), _name_record(rb"\u00e9", index=3), _name_record(rb"\ud83d\ude00", index=4),
     _name_record(b"\xc3\xa9", index=5), _name_record(b"\xe0\xa0\x80", index=6), _parent_record(b"1", index=7),
-    b'{"ie":1,"bvar":0}', b'{"il":2,"succ":1}',
+    b'{"ie":1,"bvar":0}', b'{"ie":2,"bvar":1048574}', b'{"il":2,"succ":1}',
 ]
 GOOD_GENERAL_RECORDS = [
     _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
@@ -1397,7 +1397,7 @@ BAD_RECORDS = {
     "integer-int64-general": _parent_record(b"9223372036854775808", b'"z":0,'),
     "integer-negative": _parent_record(b"-1"),
     "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
-    "bvar-range": b'{"ie":1,"bvar":4294967295}',
+    "bvar-range": b'{"ie":1,"bvar":1048575}',
     "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
     "undefined-index": _parent_record(b"7"),
     "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',

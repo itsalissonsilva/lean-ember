@@ -636,17 +636,19 @@ comptime E_CONST: UInt8 = 3
 comptime E_APP: UInt8 = 4
 comptime E_LAM: UInt8 = 5
 comptime E_PI: UInt8 = 6
-comptime E_LET: UInt8 = 7
-comptime E_NAT: UInt8 = 8
-comptime E_STR: UInt8 = 9
+comptime E_NAT: UInt8 = 7
+comptime E_STR: UInt8 = 8
+comptime E_LET: UInt8 = 9  # from here on, `c` is an operand
 comptime E_PROJ: UInt8 = 10
 
 comptime KIND_MASK: UInt32 = 15
 comptime F_FVAR: UInt32 = 16
 comptime F_LPARAM: UInt32 = 32
 comptime ONE_LOOSE: UInt32 = 64
-comptime MAX_BVAR = (1 << 26) - 2
-"""The largest index of a bound variable. The official parser allows less than 2^20."""
+comptime MAX_BVAR = (1 << 20) - 2
+"""The largest index of a bound variable in an export, as in Lean (`src/kernel/expr.cpp`)."""
+comptime MAX_NODE_BVAR = (1 << 26) - 2
+"""The largest that a `Node` can hold: instantiating moves variables under binders."""
 
 
 @fieldwise_init
@@ -654,7 +656,7 @@ struct Node(TrivialRegisterPassable):
     """An expression in 16 bytes. `info` has its kind in the low 4 bits, then F_FVAR and F_LPARAM if
     it has free variables or universe parameters, and in the other 26 bits one more than the
     largest index of its loose bound variables, 0 if it has none. `c` is the body of a `let`, the
-    structure of a projection, and else `ExprStore.reads`. The operands decide both."""
+    structure of a projection, and else `ExprStore.reads`. The kind and operands decide the rest."""
 
     var info: UInt32
     var a: UInt32
@@ -732,7 +734,9 @@ struct ExprStore(Movable):
     var mask: Int
     var temp_start: Int
     var temp_slots: List[UInt32]
-    var other_reads: U32Map  # `reads` of the `let`s and projections with loose variables
+    # `reads` of the `let`s and projections with loose variables. `rollback` leaves its entries, so
+    # making a node always writes its own.
+    var other_reads: U32Map
     var inst_map: GenMap
     var lift_map: GenMap
     var lower_map: GenMap
@@ -900,7 +904,7 @@ struct ExprStore(Movable):
     # -- constructors --
 
     def bvar(mut self, i: UInt32) -> UInt32:
-        if i > MAX_BVAR:  # only by moving a variable under as many binders
+        if i > MAX_NODE_BVAR:
             abort("bound variable index exceeds its limit")
         return self.intern(Node(UInt32(E_BVAR) | (i + 1) * ONE_LOOSE, i, 0, UInt32(1) << min(i, 31)))
 
@@ -922,8 +926,7 @@ struct ExprStore(Movable):
         """The loose bound variables of `e`: bit `i` for variable `i`, and the last bit for all from
         31 on. Under binders, one of those also sets bits of variables that `e` may not read."""
         ref node = self.at(e)
-        var kind = (node.info & KIND_MASK).cast[DType.uint8]()
-        if kind != E_LET and kind != E_PROJ:
+        if (node.info & KIND_MASK).cast[DType.uint8]() < E_LET:
             return node.c
         return self.other_reads.get(e) if node.info >= ONE_LOOSE else 0
 
@@ -954,7 +957,7 @@ struct ExprStore(Movable):
         return self.intern(Node(UInt32(E_STR), pool_id, 0, 0))
 
     def proj(mut self, sname: UInt32, idx: UInt32, e: UInt32) -> UInt32:
-        var r = self.intern(Node(UInt32(E_PROJ) | _join(self.info(e), 0), sname, idx, e))
+        var r = self.intern(Node(UInt32(E_PROJ) | (self.info(e) & ~KIND_MASK), sname, idx, e))
         if self.has_loose(e):
             self.other_reads.put(r, self.reads(e))
         return r

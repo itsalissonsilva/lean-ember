@@ -128,12 +128,17 @@ def shared_let_type() raises:
     var far = k.exprs.proj(0, 0, k.exprs.bvar(40))
     if k.exprs.reads(far) != 1 << 31 or k.exprs.reads(k.exprs.lam(prop, far)) >> 31 == 0:
         raise Error("lost a far variable")
-    # The second `let` takes the id of the first
-    for i in range(2, 4):
+    # After a rollback, a node takes the id of another
+    var id: UInt32 = 0
+    for i in range(4, 8):
         k.exprs.begin_temps()
-        var e = k.exprs.let_(k.exprs.bvar(6), k.exprs.bvar(UInt32(i)), k.exprs.bvar(1))
-        if k.exprs.reads(e) != 1 | (1 << UInt32(i)) | (1 << 6):
-            raise Error("wrong variables of a let")
+        var v = k.exprs.bvar(UInt32(i))
+        var e = k.exprs.let_(k.exprs.bvar(1), v, k.exprs.bvar(3)) if i < 6 else k.exprs.proj(0, 0, v)
+        if k.exprs.reads(e) != (1 << UInt32(i)) | UInt32(0b110 if i < 6 else 0):
+            raise Error("wrong variables of a let or a projection")
+        if i % 2 == 1 and e != id:
+            raise Error("the test must reuse the id")
+        id = e
         k.exprs.rollback()
 
 

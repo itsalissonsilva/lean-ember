@@ -486,7 +486,6 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
         return False
     var e: UInt32
     if code == 10:
-        # ExprStore records the loose-variable bound as the index plus one.
         e = k.exprs.bvar(_expr_index(x1, "bound variable", MAX_BVAR))
     elif code == 11:
         e = k.mk_sort(ld.level_map.get(x1, "level"))
