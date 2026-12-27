@@ -10,8 +10,8 @@ from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
 from mojolean.stats import STATS
-from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINE_BOTH
-from mojolean.loader import Loader, process_line, finish, drain
+from mojolean.fast import Engine
+from mojolean.loader import Loader, process_line, usual_records, finish, drain
 from mojolean.json import Json
 from mojolean.procs import WORKERS_SUPPORTED
 
@@ -45,7 +45,9 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
             var start = 0
             # The retained bytes have already been scanned for a newline.
             var scan = pending
-            while scan < limit:
+            while True:
+                start = usual_records(k, ld, j, start, limit)
+                scan = max(scan, start)
                 var end = j.line_end(scan, limit)
                 if end == limit:
                     break
@@ -82,7 +84,7 @@ def main():
     var show_stats = False
     var jobs = 1
     var expect_jobs = False
-    var engine = ENGINE_FAST
+    var engine = Engine.FAST
     var expect_engine = False
     for i in range(1, len(args)):
         var arg = String(args[i])
@@ -101,11 +103,11 @@ def main():
         if expect_engine:
             expect_engine = False
             if arg == "base":
-                engine = ENGINE_BASE
+                engine = .BASE
             elif arg == "fast":
-                engine = ENGINE_FAST
+                engine = .FAST
             elif arg == "both":
-                engine = ENGINE_BOTH
+                engine = .BOTH
             else:
                 usage_error(String("--engine expects base, fast or both, got ", arg))
             continue

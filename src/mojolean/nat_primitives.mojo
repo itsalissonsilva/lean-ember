@@ -1,7 +1,7 @@
 """Validate the declarations that the native Nat reducer depends on."""
 
 from std.collections import Dict, List
-from mojolean.env import ConstInfo, Env, C_DEFN, C_INDUCT, C_CTOR, C_REC
+from mojolean.env import ConstInfo, Env
 from mojolean.inductive import IndSpec
 from mojolean.kernel import Kernel
 from mojolean.tc import is_nat_bin_op, reject
@@ -51,30 +51,30 @@ def _same_ids(a: List[UInt32], b: List[UInt32]) -> Bool:
 def _matches(expected: ConstInfo, actual: ConstInfo, lean_438_rules: Bool) -> Bool:
     if expected.kind != actual.kind or expected.safety != actual.safety:
         return False
-    if expected.kind == C_REC:
-        # Recursors are derived from the matched inductive block, not imported.
-        return expected.induct == actual.induct
-    if expected.type != actual.type or not _same_ids(expected.lparams, actual.lparams):
+    # Recursors are derived from the matched inductive block, not imported.
+    if expected.kind != .REC and (expected.type != actual.type or not _same_ids(expected.lparams, actual.lparams)):
         return False
-    if expected.kind == C_DEFN:
-        return expected.value == actual.value
-    if expected.kind == C_INDUCT:
-        return (
-            expected.num_params == actual.num_params
-            and _same_ids(expected.all, actual.all) and _same_ids(expected.ctors, actual.ctors)
-            and (
-                not lean_438_rules or (
-                    expected.is_impredicative == actual.is_impredicative
-                    and expected.has_large_elim == actual.has_large_elim
-                    and expected.has_projections == actual.has_projections
-                    and expected.has_eta == actual.has_eta
-                    and expected.k == actual.k
+    match expected.kind:
+        case .DEFN:
+            return expected.value == actual.value
+        case .INDUCT:
+            return (
+                expected.num_params == actual.num_params
+                and _same_ids(expected.all, actual.all) and _same_ids(expected.ctors, actual.ctors)
+                and (
+                    not lean_438_rules or (
+                        expected.is_impredicative == actual.is_impredicative
+                        and expected.has_large_elim == actual.has_large_elim
+                        and expected.has_projections == actual.has_projections
+                        and expected.has_eta == actual.has_eta
+                        and expected.k == actual.k
+                    )
                 )
             )
-        )
-    if expected.kind == C_CTOR:
-        return expected.induct == actual.induct
-    return True
+        case .CTOR | .REC:
+            return expected.induct == actual.induct
+        case .AXIOM | .THM | .OPAQUE | .QUOT:
+            return True
 
 
 struct NatReference(Movable):

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
+import json
+import re
 import resource
 import signal
 import subprocess
@@ -17,14 +19,14 @@ GOOD = (
     b'{"ie":0,"sort":0}',
     b'{"bvar":0,"ie":1}',
     b'{"forallE":{"type":0,"body":1},"ie":2}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}',
 )
 BAD = (
     NAME,
     b'{"ie":0,"sort":0}',
     b'{"il":1,"succ":0}',
     b'{"ie":1,"sort":1}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
 )
 
 # The same with a name too long for a worker process to pass its message back (64 KiB): the
@@ -35,7 +37,7 @@ FORWARD_LONG = tuple(r.replace(b'"str":"b"', b'"str":"' + LONG + b'"') for r in 
     b'{"in":2,"str":{"pre":0,"str":"b"}}',
     b'{"ie":0,"sort":0}',
     b'{"ie":1,"const":{"name":2,"us":[]}}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
     b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
 ))
 
@@ -46,7 +48,7 @@ FORWARD = (
     b'{"in":2,"str":{"pre":0,"str":"b"}}',
     b'{"ie":0,"sort":0}',
     b'{"ie":1,"const":{"name":2,"us":[]}}',
-    b'{"def":{"levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
+    b'{"def":{"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":1}}',
     b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}',
 )
 
@@ -68,6 +70,103 @@ FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndj
 OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
 
 
+# After an application or a binder, it lets `usual_records` (loader.mojo) read them: a record
+# within 128 bytes of the end is left to the general decoder.
+PADDING = b'\n{"in":2,"str":{"pre":0,"str":"' + b"p" * 128 + b'"}}'
+
+# A record of each decoder with a member that it does not use.
+UNUSED = {"general": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"unused":%b}}',
+          "fast": b'{"in":2,"str":{"pre":0,"str":"x","unused":%b}}'}
+VALUES = (b"true", b"false", b"null", b"0", b"-0", b"007", b"-1.50", b"0.5e3", b"1E-5", b"2e+10", b"[ ]", b"[1,null]")
+MALFORMED = (b"", b"t", b"trux", b"truee", b"fxxxx", b"nul", b"x", b"-", b"+1", b"--1", b"1-2", b".5", b"1.", b"1.e3",
+             b"1e", b"1e+", b"1.2.3", b"[1,]", b"[,1]")
+
+# A record of each kind but declarations: its index, and the members of its body if it has any.
+RECORDS = {
+    "str": ("in", {"pre": 0, "str": "x"}), "num": ("in", {"pre": 0, "i": 0}),
+    "succ": ("il", 0), "max": ("il", [0, 0]), "imax": ("il", [0, 0]), "param": ("il", 1),
+    "bvar": ("ie", 0), "sort": ("ie", 0), "const": ("ie", {"name": 1, "us": []}), "app": ("ie", {"fn": 0, "arg": 0}),
+    "lam": ("ie", {"type": 0, "body": 0}), "forallE": ("ie", {"type": 0, "body": 0}),
+    "letE": ("ie", {"type": 0, "value": 0, "body": 0}), "proj": ("ie", {"typeName": 1, "idx": 0, "struct": 0}),
+    "natVal": ("ie", "0"), "strVal": ("ie", ""), "mdata": ("ie", {"expr": 0}),
+}
+MISSING = {"str": (3, "expected string in export"), "i": (3, "expected integer in export"),
+           "us": (3, "expected array in export")}  # else a bad reference
+AXIOM = {"isUnsafe": False, "levelParams": [], "name": 1, "type": 0}
+FALSE_THEOREM = ("thm", {"levelParams": [], "name": 1, "type": 0, "value": 0})
+
+
+def obj(*members):
+    """A JSON object, whose members may be repeated."""
+    return "{%s}" % ",".join(f"{json.dumps(k)}:{v if isinstance(v, str) else json.dumps(v)}" for k, v in members)
+
+
+def ambiguous_records():
+    """Records that another reader could take for something else: (name, record, exit code, diagnostic)."""
+    for kind, (index, body) in RECORDS.items():
+        record = ((index, 5), (kind, body if not isinstance(body, str) else json.dumps(body)))
+        yield f"{kind} and a theorem", obj(*record, FALSE_THEOREM), 1, "more than one body"
+        yield f"{kind} after a theorem", obj(FALSE_THEOREM, *record), 1, "more than one body"
+        yield f"{kind} twice", obj(*record, record[1]), 1, "more than one body"
+        other = {"in": "il", "il": "in", "ie": "in"}[index]
+        yield f"{kind} with another index", obj((other, 5), record[1]), 3, "expected integer in export"
+        for member in body if isinstance(body, dict) else ():
+            members = [(k, json.dumps(v)) for k, v in body.items()]
+            twice = obj(*members, (member, json.dumps(body[member])))
+            yield f"{kind} with two {member}", obj(record[0], (kind, twice)), 1, "repeated member"
+            rest = obj(*((k if k != member else "unused", v) for k, v in members))
+            yield f"{kind} without {member}", obj(record[0], (kind, rest)), *MISSING.get(member, (1, "REJECT: "))
+    for kind in ("axiom", "def", "opaque", "quot", "inductive", "meta", "byteArrayVal"):
+        yield f"{kind} and a theorem", obj((kind, {}), FALSE_THEOREM), 1, "more than one body"
+    for member, value in AXIOM.items():
+        yield f"axiom with two {member}", obj(("axiom", obj(*AXIOM.items(), (member, value)))), 1, "repeated member"
+    for escaped in (r'{"ie":5,"sort":0,"\u0074hm":0}', r'{"axiom":{"name":1,"type":0,"typ\u0065":0}}'):
+        yield f"escape in {escaped}", escaped, 2, "escape in the name of a member"
+    for unused in ("", '"unused":0,'):
+        record = r'{"ie":5,%s"mdata":{"data":{"\n":0,"\n":0},"expr":0}}' % unused
+        yield f"escape in {record}", record, 0, "accepted"
+
+
+# The members of a declaration that the checker reads, and what it says if one is missing.
+INTEGER, STRING, ARRAY = (3, "expected integer"), (3, "expected string"), (3, "expected array")
+FLAG = (1, "missing or invalid flag")
+HEADER = {"name": INTEGER, "levelParams": ARRAY, "type": INTEGER}
+FIELDS = {
+    "axiom": {**HEADER, "isUnsafe": FLAG}, "thm": {**HEADER, "value": INTEGER},
+    "def": {**HEADER, "value": INTEGER, "safety": STRING, "hints": STRING},
+    "opaque": {**HEADER, "value": INTEGER, "isUnsafe": FLAG}, "quot": {**HEADER, "kind": STRING},
+    "inductive": {"types": ARRAY, "ctors": ARRAY, "recs": ARRAY},
+    "types": {**HEADER, "numParams": INTEGER, "numIndices": INTEGER, "numNested": INTEGER, "ctors": ARRAY,
+              "isRec": FLAG, "isReflexive": FLAG, "isUnsafe": FLAG},
+    "ctors": {**HEADER, "induct": INTEGER, "cidx": INTEGER, "numParams": INTEGER, "numFields": INTEGER},
+    "recs": {**HEADER, "numParams": INTEGER, "numIndices": INTEGER, "numMotives": INTEGER, "numMinors": INTEGER,
+             "k": FLAG, "rules": ARRAY},
+    "rules": {"ctor": INTEGER, "nfields": INTEGER, "rhs": INTEGER},
+}
+
+
+def incomplete_declarations():
+    """Declarations with a member missing: (name, export, exit code, diagnostic)."""
+    small = [line.decode() for line in GOOD[:2]]
+    quot = (Path(__file__).parents[1] / "extra" / "good" / "quot-kind.ndjson").read_text().splitlines()
+    good = {"levelParams": [], "name": 1, "type": 0, "value": 0, "isUnsafe": False, "safety": "safe", "hints": "opaque"}
+    for kind, fields in FIELDS.items():
+        if kind in ("axiom", "thm", "def", "opaque"):
+            before, record = small, json.dumps({kind: {field: good[field] for field in fields}})
+        else:
+            start = '{"quot"' if kind == "quot" else '{"inductive"'
+            at = next(i for i, line in enumerate(quot) if line.startswith(start))
+            before, record = quot[:at], quot[at]
+        for field, (code, diagnostic) in fields.items():
+            changed = json.loads(record)
+            body = changed.get(kind)
+            if body is None:
+                parts = changed["inductive"]["recs"][0] if kind == "rules" else changed["inductive"]
+                body = parts[kind][0]
+            del body[field]
+            yield f"{kind} without {field}", "\n".join((*before, json.dumps(changed))).encode(), code, diagnostic
+
+
 def unlimited_stack():
     """Run the checker with the stack limit the Arena uses (`ulimit -s unlimited`, or the hard
     limit): a check that recurses without end then keeps running instead of overflowing."""
@@ -80,6 +179,33 @@ def metadata(size):
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
 
 
+def compare_decoders(run, usual):
+    """Both decoders must read the same from a file whose expressions have ids of 1 to 11 digits,
+    and from one with any byte of an application or a binder, but its newline, changed. `usual`
+    has ids 0 to 4."""
+    def shifted(by):
+        return re.sub(rb'("(?:ie|fn|arg|body|type|value)":)(\d+)', lambda m: b"%s%d" % (m[1], int(m[2]) + by), usual)
+
+    def outcome(data):
+        result = run(data)
+        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
+
+    files = [shifted(10**digits - 2) for digits in range(1, 11)]
+    for data in files:
+        if outcome(data)[0] != 0:
+            raise AssertionError(f"rejected: {data}")
+    data = files[7]  # ids of 8 and 9 digits
+    for record in re.finditer(rb'.*"(?:app|lam|forallE)".*\n', data):
+        for i in range(record.start(), record.end() - 1):
+            for byte in (b"\xbb", b":") if data[i:i + 1].isdigit() else (b"\xbb",):
+                files.append(data[:i] + byte + data[i + 1:])
+    for data in files:
+        # Before a space, no layout is the usual one
+        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
+        if general != fast:
+            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
+
+
 def main(checker, options):
     """Run every case with `options` (such as `--jobs 4`) before the case's own arguments."""
     checker = Path(checker).resolve()
@@ -90,6 +216,10 @@ def main(checker, options):
     before = b"\n".join((*GOOD[:-1], b'{"ie":3,"lam":{"type":0,"body":1}}')) + b"\n"
     app = b'{"app":{"arg":2,"fn":3},"ie":4}'
     after = b"\n" + GOOD[-1].replace(b'"value":2', b'"value":4')
+    # The layouts leanexport writes for binders, which the reader matches whole.
+    pi = b'{"forallE":{"binderInfo":"default","body":1,"name":0,"type":0},"ie":2}'
+    lam = b'{"ie":3,"lam":{"binderInfo":"instImplicit","body":1,"name":0,"type":0}}'
+    binders = b"\n".join((*GOOD[:3], pi, lam, app)) + after
     cases = (
         ("empty", b"", 0, "accepted 0 declarations"),
         ("blank and CRLF", b"\n" + b"\r\n".join(GOOD), 0, "accepted 1 declarations"),
@@ -107,10 +237,32 @@ def main(checker, options):
         ("application multiple indices", before + app[:-1] + b',"ie":5}', 1, "multiple indices"),
         ("application missing argument", before + app.replace(b'"arg":2', b'"arg":9'),
          1, "reference to undefined expression #9"),
+        ("application missing both", before + app.replace(b'"arg":2,"fn":3', b'"arg":9,"fn":8'),
+         1, "reference to undefined expression #8"),
         ("application without an argument", before + b'{"ie":4,"app":{"fn":0}}', 1,
          "reference to undefined expression #-1"),
         ("application overflow", before + app.replace(b'"fn":3', b'"fn":18446744073709551616'),
          1, "export integer exceeds the unsigned 64-bit range"),
+        ("binders", binders, 0, "accepted 1 declarations"),
+        ("binders split", metadata(BUFFER_SIZE - binders.index(pi) - 40) + binders, 0, "accepted 1 declarations"),
+        # After the last record, the buffer still holds newlines from the read before
+        ("binder at the end", b"\n" * BUFFER_SIZE + b"\n".join((*GOOD[1:3], pi)), 0, "accepted 0 declarations"),
+        ("binder with unused fields of other kinds", binders.replace(b'"name":0,"type"', b'"name":-1,"type"')
+         .replace(b'"default"', b'"defaults"').replace(b'"instImplicit"', b"null"), 0, "accepted 1 declarations"),
+        ("binder with swapped operands", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
+         b'"body":0,"name":0,"type":1},"ie"'), 1, "loose bound variable"),
+        ("binder missing body", binders.replace(b'"body":1', b'"body":9'), 1, "reference to undefined expression #9"),
+        ("binder missing both", binders.replace(b'"body":1,"name":0,"type":0},"ie"',
+         b'"body":9,"name":0,"type":8},"ie"'), 1, "reference to undefined expression #8"),
+        ("binder duplicate", binders.replace(b'"ie":3,"lam"', b'"ie":2,"lam"'), 1, "duplicate expression index #2"),
+        ("binder overflow", binders.replace(b'"type":0},"ie"', b'"type":18446744073709551616},"ie"'),
+         1, "export integer exceeds the unsigned 64-bit range"),
+        ("largest unsigned index", binders.replace(b'"type":0},"ie"', b'"type":18446744073709551615},"ie"'),
+         1, "export integer exceeds the signed 64-bit range"),
+        ("largest signed index", binders.replace(b'"type":0},"ie"', b'"type":9223372036854775807},"ie"'),
+         1, "reference to undefined expression #9223372036854775807"),
+        ("leading zeros", binders.replace(b'"type":0},"ie"', b'"type":' + b"0" * 30 + b'},"ie"'),
+         0, "accepted 1 declarations"),
         ("rejection line", split_utf8 + b"\n".join(BAD[:-1]) + b"\n\n" + BAD[-1],
          1, "rejected: cafÃ© (line 7): REJECT: declaration type mismatch"),
         ("truncated levels", metadata(BUFFER_SIZE) + b'{"ie":0,"const":{"name":0,"us":[',
@@ -152,21 +304,50 @@ def main(checker, options):
         ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
          "rejected: d (line 220): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
+        ("malformed flag", b"\n".join((*GOOD[:2], (UNUSED["general"] % b"0").replace(b"false", b"fxxxx"))),
+         3, "malformed JSON"),
+        *((f"unused {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 0, "accepted")
+          for value in VALUES for decoder, record in UNUSED.items()),
+        *((f"malformed {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 3, "(line 3): malformed JSON")
+          for value in MALFORMED for decoder, record in UNUSED.items()),
+        ("two records in a line", b"\n".join(BAD[:3]) + b"\n" + BAD[3] + BAD[4], 3, "(line 4): trailing characters"),
+        ("bytes after a declaration", good + b"x", 3, "(line 5): trailing characters"),
+        ("one level operand", b'{"il":1,"max":[0]}', 1, "expected two operands"),
+        ("three level operands", b'{"il":1,"imax":[0,0,0]}', 1, "expected two operands"),
+        ("level operands without an end", b'{"il":1,"max":[0,0,}', 3, "malformed JSON"),
+        ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
+        *((name, b"\n".join((*GOOD[:2], record.encode())), code, diagnostic)
+          for name, record, code, diagnostic in ambiguous_records()),
+        ("unknown safety", b"\n".join(GOOD).replace(b'"safe"', b'"other"'), 3, "unknown safety in export: other"),
+        ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "unknown hints in export: other"),
+        ("escaped hints", b"\n".join(GOOD).replace(b'"abbrev"', rb'"\u0061bbrev"'), 0, "accepted 1 declarations"),
+        ("null levels", b"\n".join(GOOD).replace(b"[]", b"null"), *ARRAY),
+        ("null flag", b"\n".join((*GOOD[:2], b'{"axiom":{"isUnsafe":null,"levelParams":[],"name":1,"type":0}}')),
+         *FLAG),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
-        for name, data, code, diagnostic in cases:
+
+        def run(data):
             path.write_bytes(data)
-            start = time.monotonic()
-            result = subprocess.run(
+            return subprocess.run(
                 [checker, *options, path], capture_output=True, text=True, encoding="utf-8", timeout=30,
                 preexec_fn=unlimited_stack,
             )
+
+        padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
+                  if b'"app"' in data or b'"binderInfo"' in data]
+        cases = (*cases, *padded, *incomplete_declarations())
+        for name, data, code, diagnostic in cases:
+            start = time.monotonic()
+            result = run(data)
             if result.returncode != code or diagnostic not in result.stdout:
                 raise AssertionError(f"{name}: exit {result.returncode}\n{result.stdout}{result.stderr}")
             # Without the early stop, the worker checking `e` runs until it runs out of memory.
             if data is OMEGA_UNFOLD and time.monotonic() - start > 3:
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
+        if not options:
+            compare_decoders(run, binders.replace(b'"default"', b'"strictImplicit"'))
         # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
         # worker processes, instead of having them reaped out of its sight.
         path.write_bytes(FAIL_THEN_DUPLICATE)

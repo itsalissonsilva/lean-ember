@@ -24,7 +24,7 @@ HEAD = """{"in":1,"str":{"pre":0,"str":"a"}}
 CASES = {
     "axiom": '{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":1}}',
     "opaque": '{"opaque":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"value":0}}',
-    "partial": '{"def":{"levelParams":[],"name":1,"safety":"partial","type":1,"value":0}}',
+    "partial": '{"def":{"hints":"opaque","levelParams":[],"name":1,"safety":"partial","type":1,"value":0}}',
     # a name too long for a worker to pass its message back
     "long": '{"in":2,"str":{"pre":0,"str":"' + "b" * 70000 + '"}}\n'
             '{"ie":2,"const":{"name":2,"us":[]}}\n'

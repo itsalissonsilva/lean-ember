@@ -10,21 +10,14 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 from mojolean.stats import STATS
 from mojolean.store import (
     NONE,
+    F_FVAR,
+    F_LPARAM,
     NameTable,
     LevelStore,
     LevelLists,
     ExprStore,
-    E_SORT,
-    E_CONST,
-    E_APP,
-    E_LAM,
-    E_PI,
-    E_LET,
-    E_PROJ,
-    L_PARAM,
-    L_SUCC,
 )
-from mojolean.env import Env, NO_LIMIT
+from mojolean.env import Env, Safety, NO_LIMIT
 from mojolean.bignat import BigNat
 from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
@@ -103,7 +96,7 @@ struct Kernel(Movable):
 
     # per-declaration checker state
     var lparams: List[UInt32]
-    var safety: UInt8
+    var safety: Safety
     var eager_reduce: Bool
     # reduction steps (whnf_core and is_def_eq_core calls), and the count past which they raise
     # SOFT_LIMIT. It bounds inductive checks in the reader (loader.mojo) and each `attempt`
@@ -201,7 +194,7 @@ struct Kernel(Movable):
         self.lc_type = List[UInt32]()
         self.lc_value = List[UInt32]()
         self.lparams = List[UInt32]()
-        self.safety = 0
+        self.safety = .SAFE
         self.eager_reduce = False
         self.steps = 0
         self.step_limit = NO_LIMIT
@@ -400,9 +393,9 @@ struct Kernel(Movable):
     @always_inline
     def remember_type(mut self, e: UInt32, t: UInt32):
         # Both ids must survive rollback. Neither may depend on the current
-        # universe parameters or local context. infer already checked lbr(e).
+        # universe parameters or local context. infer already checked that e has no loose variables.
         if Int(max(e, t)) < self.stable_limit:
-            if (self.exprs.flg(e) | self.exprs.flg(t)) == 0 and not self.exprs.has_loose(t):
+            if (self.exprs.info(e) | self.exprs.info(t)) & (F_FVAR | F_LPARAM) == 0 and not self.exprs.has_loose(t):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
 
     def freeze(mut self):
@@ -421,7 +414,7 @@ struct Kernel(Movable):
         self.vals = ValueStore()
         self.lp_map = GenMap()
 
-    def reset(mut self, var lparams: List[UInt32], safety: UInt8):
+    def reset(mut self, var lparams: List[UInt32], safety: Safety):
         self.lparams = lparams^
         self.safety = safety
         self.eager_reduce = False
@@ -478,14 +471,11 @@ struct Kernel(Movable):
         return self.nat_at(self.exprs.ga(e))
 
     def mk_str(mut self, s: String) -> UInt32:
-        var found = self.str_index.get(s)
-        var id: UInt32
-        if found:
-            id = found.value()
-        else:
-            id = UInt32(len(self.strs))
-            self.strs.append(s)
-            self.str_index[s] = id
+        if case .some(id) = self.str_index.get(s):
+            return self.exprs.strlit(id)
+        var id = UInt32(len(self.strs))
+        self.strs.append(s)
+        self.str_index[s] = id
         return self.exprs.strlit(id)
 
     def mk_local(mut self, type: UInt32, value: UInt32 = NONE) -> UInt32:
@@ -557,35 +547,36 @@ struct Kernel(Movable):
             return hit
         var k = self.exprs.k(e)
         var r: UInt32
-        if k == E_SORT:
-            r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
-        elif k == E_CONST:
-            var ls = self.const_levels(e)
-            for i in range(len(ls)):
-                ls[i] = self.levels.instantiate(ls[i], params, vals)
-            r = self.mk_const(self.exprs.ga(e), ls)
-        elif k == E_APP:
-            var f = self._inst_lp(self.exprs.ga(e), params, vals)
-            var x = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.app(f, x)
-        elif k == E_LAM:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.lam(t, bd)
-        elif k == E_PI:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-            r = self.exprs.pi(t, bd)
-        elif k == E_LET:
-            var t = self._inst_lp(self.exprs.ga(e), params, vals)
-            var v = self._inst_lp(self.exprs.gb(e), params, vals)
-            var bd = self._inst_lp(self.exprs.gc(e), params, vals)
-            r = self.exprs.let_(t, v, bd)
-        elif k == E_PROJ:
-            var s = self._inst_lp(self.exprs.gc(e), params, vals)
-            r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
-        else:
-            r = e
+        match k:
+            case .SORT:
+                r = self.mk_sort(self.levels.instantiate(self.exprs.ga(e), params, vals))
+            case .CONST:
+                var ls = self.const_levels(e)
+                for i in range(len(ls)):
+                    ls[i] = self.levels.instantiate(ls[i], params, vals)
+                r = self.mk_const(self.exprs.ga(e), ls)
+            case .APP:
+                var f = self._inst_lp(self.exprs.ga(e), params, vals)
+                var x = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.app(f, x)
+            case .LAM:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.lam(t, bd)
+            case .PI:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gb(e), params, vals)
+                r = self.exprs.pi(t, bd)
+            case .LET:
+                var t = self._inst_lp(self.exprs.ga(e), params, vals)
+                var v = self._inst_lp(self.exprs.gb(e), params, vals)
+                var bd = self._inst_lp(self.exprs.gc(e), params, vals)
+                r = self.exprs.let_(t, v, bd)
+            case .PROJ:
+                var s = self._inst_lp(self.exprs.gc(e), params, vals)
+                r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
+            case .BVAR | .FVAR | .NAT | .STR:
+                r = e
         self.lp_map.put(UInt64(e), r)
         return r
 
@@ -593,19 +584,22 @@ struct Kernel(Movable):
         """Every universe parameter in `l` is one of the current declaration's."""
         if not self.levels.has_param(l):
             return True
-        var k = self.levels.k(l)
-        if k == L_PARAM:
-            var n = self.levels.ga(l)
-            for i in range(len(self.lparams)):
-                if self.lparams[i] == n:
-                    return True
-            return False
-        if k == L_SUCC:
-            return self.level_params_ok(self.levels.ga(l))
-        return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
+        match self.levels.k(l):
+            case .ZERO:
+                return True
+            case .PARAM:
+                var n = self.levels.ga(l)
+                for i in range(len(self.lparams)):
+                    if self.lparams[i] == n:
+                        return True
+                return False
+            case .SUCC:
+                return self.level_params_ok(self.levels.ga(l))
+            case .MAX | .IMAX:
+                return self.level_params_ok(self.levels.ga(l)) and self.level_params_ok(self.levels.gb(l))
 
     def is_const_of(self, e: UInt32, n: UInt32) -> Bool:
-        return self.exprs.k(e) == E_CONST and self.exprs.ga(e) == n
+        return self.exprs.k(e) == .CONST and self.exprs.ga(e) == n
 
     def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
         return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity

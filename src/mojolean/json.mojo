@@ -6,19 +6,37 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 (escapes resolved) only when a caller asks for their value.
 """
 
-comptime J_NULL: UInt8 = 0
-comptime J_FALSE: UInt8 = 1
-comptime J_TRUE: UInt8 = 2
-comptime J_INT: UInt8 = 3
-comptime J_STR: UInt8 = 4
-comptime J_ARR: UInt8 = 5
-comptime J_OBJ: UInt8 = 6
-comptime J_FLOAT: UInt8 = 7
-comptime J_NEG_INT: UInt8 = 8
-comptime J_INT_OVERFLOW: UInt8 = 9
+from std.bit import count_trailing_zeros
+from std.memory import bitcast, pack_bits
+
+comptime LINE_SCAN = 32
+"""Bytes compared at a time in the search for the end of a line."""
+
+comptime ESCAPED_NAME = "DECLINE: escape in the name of a member"
+
+comptime char[text: StaticString]: UInt8 = _char[text]()
+"""The byte of an ASCII character, as in `char["{"]`."""
 
 comptime UINT64_DECIMAL_PREFIX: UInt64 = 1844674407370955161
 comptime INT_MAX_UNSIGNED: UInt64 = 0x7FFFFFFFFFFFFFFF
+
+
+def _char[text: StaticString]() -> UInt8:
+    comptime assert text.byte_length() == 1, "expected one ASCII character"
+    return text.as_bytes()[0]
+
+
+enum JsonKind(Equatable, TrivialRegisterPassable):
+    case NULL
+    case FALSE
+    case TRUE
+    case INT
+    case STR
+    case ARR
+    case OBJ
+    case FLOAT
+    case NEG_INT
+    case INT_OVERFLOW
 
 
 @always_inline
@@ -26,15 +44,81 @@ def _append_overflows(value: UInt64, digit: UInt64) -> Bool:
     return value > UINT64_DECIMAL_PREFIX or (value == UINT64_DECIMAL_PREFIX and digit > 5)
 
 
+@always_inline
+def _word(p: ImmPointer[UInt8, _], at: Int) -> UInt64:
+    """The 8 bytes at `at`, the first one lowest."""
+    return bitcast[DType.uint64, 1](p.unsafe_offset(at).unsafe_load[8]())
+
+
+def _literal_word(literal: StaticString, start: Int) -> UInt64:
+    """Up to 8 bytes of `literal` from `start` on, the last one highest."""
+    var bytes = literal.as_bytes()
+    var word: UInt64 = 0
+    for i in range(start, min(start + 8, len(bytes))):
+        word = (word >> 8) | (UInt64(bytes[i]) << 56)
+    return word
+
+
+@always_inline
+def differs[literal: StaticString](p: ImmPointer[UInt8, _], at: Int) -> UInt64:
+    """0 if the bytes at `at` are `literal`. Reads up to 7 bytes after them."""
+    comptime n = literal.byte_length()
+    var bad: UInt64 = 0
+    comptime for i in range(0, n, 8):
+        comptime word = _literal_word(literal, i)
+        # The bytes after the literal are shifted out
+        bad |= (_word(p, at + i) << UInt64(8 * max(0, i + 8 - n))) ^ word
+    return bad
+
+
+@always_inline
+def skip[literal: StaticString](p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64):
+    """Move past `literal`, and set `bad` if it is not there."""
+    bad |= differs[literal](p, at)
+    at += literal.byte_length()
+
+
+@always_inline
+def short_number(p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64) -> Int:
+    """Move past a number of 1 to 9 digits, and set `bad` if there is none. After 9 digits it stops,
+    so what follows must be matched too. Reads 9 bytes at most."""
+    var x = _word(p, at) ^ 0x3030303030303030  # a digit's byte is its value
+    # The top bit of each byte above 9. A carry only reaches bytes after the first such one
+    var others = ((x + 0x7676767676767676) | x) & 0x8080808080808080
+    if others != 0:
+        var bits = Int(count_trailing_zeros(others)) - 7
+        if bits == 0:
+            bad = 1
+            return 0
+        at += bits >> 3
+        return Int(_eight_digits(x << UInt64(64 - bits)))
+    var v = Int(_eight_digits(x))
+    at += 8
+    var ninth = p.unsafe_offset(at)[] - char["0"]
+    if ninth <= 9:
+        v = v * 10 + Int(ninth)
+        at += 1
+    return v
+
+
+@always_inline
+def _eight_digits(x: UInt64) -> UInt64:
+    """The number whose digits are the bytes of `x`, the first one lowest: joins pairs of digits,
+    then pairs of those, then the two halves."""
+    var v = (x * 10 + (x >> 8)) & 0x00FF00FF00FF00FF
+    v = (v * 100 + (v >> 16)) & 0x0000FFFF0000FFFF
+    return (v * 10000 + (v >> 32)) & 0xFFFFFFFF
+
+
 struct Json(Movable):
     var buf: List[UInt8]
-    var kind: List[UInt8]
+    var kind: List[JsonKind]
     var ival: List[UInt64]
     var s_start: List[Int]  # string value byte range
     var s_end: List[Int]
     var s_esc: List[Bool]
     var k_start: List[Int]  # object member key byte range
-    var k_end: List[Int]
+    var k_end: List[Int]  # -1 if the key has escapes
     var first: List[Int]
     var next: List[Int]
     var pos: Int
@@ -42,7 +126,7 @@ struct Json(Movable):
 
     def __init__(out self, var buf: List[UInt8]):
         self.buf = buf^
-        self.kind = List[UInt8]()
+        self.kind = List[JsonKind]()
         self.ival = List[UInt64]()
         self.s_start = List[Int]()
         self.s_end = List[Int]()
@@ -59,8 +143,15 @@ struct Json(Movable):
 
     def line_end(self, start: Int, limit: Int) -> Int:
         """Find the next newline between `start` and `limit`, or return `limit`."""
+        debug_assert(0 <= start and limit <= len(self.buf))
         var i = start
-        while i < limit and self.buf[i] != 10:
+        var p = self.buf.unsafe_ptr()
+        while i + LINE_SCAN <= limit:
+            var newlines = p.unsafe_offset(i).unsafe_load[LINE_SCAN]().eq(char["\n"])
+            if any(newlines):
+                return i + Int(count_trailing_zeros(pack_bits(newlines)))
+            i += LINE_SCAN
+        while i < limit and p.unsafe_offset(i)[] != char["\n"]:
             i += 1
         return i
 
@@ -77,12 +168,10 @@ struct Json(Movable):
         self.pos = start
         self.end = end
         var root = self._value()
-        self._ws()
-        if self.pos != self.end:
-            raise Error("trailing characters in JSON record")
+        self.c_end()
         return root
 
-    def _new(mut self, k: UInt8) -> Int:
+    def _new(mut self, k: JsonKind) -> Int:
         self.kind.append(k)
         self.ival.append(0)
         self.s_start.append(0)
@@ -98,7 +187,7 @@ struct Json(Movable):
     def _ws(mut self):
         while self.pos < self.end:
             var c = self.buf.unsafe_get(self.pos)
-            if c == 32 or c == 9 or c == 13:
+            if c == char[" "] or c == char["\t"] or c == char["\r"]:
                 self.pos += 1
             else:
                 break
@@ -113,7 +202,7 @@ struct Json(Movable):
     def _scan_string(mut self) raises -> Tuple[Int, Int, Bool]:
         """At an opening quote: return the content range and whether it has escapes."""
         self._ws()
-        if self.pos >= self.end or self.buf[self.pos] != 34:
+        if self.pos >= self.end or self.buf[self.pos] != char['"']:
             raise Error("expected JSON string")
         self.pos += 1
         var s = self.pos
@@ -122,20 +211,23 @@ struct Json(Movable):
             if self.pos >= self.end:
                 raise Error("unterminated JSON string")
             var c = self.buf.unsafe_get(self.pos)
-            if c == 34:
+            if c == char['"']:
                 break
-            if c == 92:
+            if c == char["\\"]:
                 esc = True
                 self.pos += 1
                 if self.pos >= self.end:
                     raise Error("REJECT: incomplete JSON string escape")
                 var x = self.buf[self.pos]
                 self.pos += 1
-                if x == 117:
+                if x == char["u"]:
                     self.pos = _unicode_escape(self.buf, self.pos, self.end)[1]
-                elif x != 34 and x != 47 and x != 92 and x != 98 and x != 102 and x != 110 and x != 114 and x != 116:
+                elif (
+                    x != char['"'] and x != char["/"] and x != char["\\"] and x != char["b"]
+                    and x != char["f"] and x != char["n"] and x != char["r"] and x != char["t"]
+                ):
                     raise Error("REJECT: invalid JSON string escape")
-            elif c < 32:
+            elif c < 0x20:
                 raise Error("REJECT: unescaped control character in JSON string")
             elif c >= 0x80:
                 self.pos = _utf8_char_end(self.buf, self.pos, self.end)
@@ -150,36 +242,36 @@ struct Json(Movable):
         if self.pos >= self.end:
             raise Error("unexpected end of JSON")
         var c = self.buf[self.pos]
-        if c == 123:  # {
+        if c == char["{"]:
             self.pos += 1
-            var obj = self._new(J_OBJ)
+            var obj = self._new(.OBJ)
             self._ws()
-            if self.pos < self.end and self.buf[self.pos] == 125:
+            if self.pos < self.end and self.buf[self.pos] == char["}"]:
                 self.pos += 1
                 return obj
             var last = -1
             while True:
                 var kr = self._scan_string()
-                self._expect(58)  # :
+                self._expect(char[":"])
                 var v = self._value()
                 self.k_start[v] = kr[0]
-                self.k_end[v] = kr[1]
+                self.k_end[v] = -1 if kr[2] else kr[1]
                 if last < 0:
                     self.first[obj] = v
                 else:
                     self.next[last] = v
                 last = v
                 self._ws()
-                if self.pos < self.end and self.buf[self.pos] == 44:
+                if self.pos < self.end and self.buf[self.pos] == char[","]:
                     self.pos += 1
                     continue
-                self._expect(125)
+                self._expect(char["}"])
                 return obj
-        if c == 91:  # [
+        if c == char["["]:
             self.pos += 1
-            var arr = self._new(J_ARR)
+            var arr = self._new(.ARR)
             self._ws()
-            if self.pos < self.end and self.buf[self.pos] == 93:
+            if self.pos < self.end and self.buf[self.pos] == char["]"]:
                 self.pos += 1
                 return arr
             var last = -1
@@ -191,58 +283,76 @@ struct Json(Movable):
                     self.next[last] = v
                 last = v
                 self._ws()
-                if self.pos < self.end and self.buf[self.pos] == 44:
+                if self.pos < self.end and self.buf[self.pos] == char[","]:
                     self.pos += 1
                     continue
-                self._expect(93)
+                self._expect(char["]"])
                 return arr
-        if c == 34:  # "
+        if c == char['"']:
             var r = self._scan_string()
-            var n = self._new(J_STR)
+            var n = self._new(.STR)
             self.s_start[n] = r[0]
             self.s_end[n] = r[1]
             self.s_esc[n] = r[2]
             return n
-        if c == 116:  # true
-            self.pos += 4
-            return self._new(J_TRUE)
-        if c == 102:  # false
-            self.pos += 5
-            return self._new(J_FALSE)
-        if c == 110:  # null
-            self.pos += 4
-            return self._new(J_NULL)
-        var neg = False
-        if c == 45:
-            neg = True
-            self.pos += 1
-        var v: UInt64 = 0
-        var is_float = False
-        var overflow = False
-        while self.pos < self.end:
-            var d = self.buf[self.pos]
-            if d >= 48 and d <= 57:
-                var digit = UInt64(d - 48)
-                if not overflow:
-                    overflow = _append_overflows(v, digit)
-                    if not overflow:
-                        v = v * 10 + digit
-                self.pos += 1
-            elif d == 46 or d == 101 or d == 69 or d == 43 or d == 45:
-                is_float = True
-                self.pos += 1
-            else:
-                break
-        var tag = J_INT
-        if is_float:
-            tag = J_FLOAT
-        elif neg:
-            tag = J_NEG_INT
-        elif overflow:
-            tag = J_INT_OVERFLOW
-        var n = self._new(tag)
-        self.ival[n] = v
+        var scalar = self._scalar()
+        var n = self._new(scalar[0])
+        self.ival[n] = scalar[1]
         return n
+
+    def _scalar(mut self) raises -> Tuple[JsonKind, UInt64]:
+        """Read `true`, `false`, `null` or a number, whose value is only right if it is an integer
+        that fits. Zeros may lead a number."""
+        var c = self.buf[self.pos]
+        if c == char["t"]:
+            self._literal("true")
+            return (JsonKind.TRUE, 0)
+        if c == char["f"]:
+            self._literal("false")
+            return (JsonKind.FALSE, 0)
+        if c == char["n"]:
+            self._literal("null")
+            return (JsonKind.NULL, 0)
+        var kind = JsonKind.INT
+        if c == char["-"]:
+            kind = .NEG_INT
+            self.pos += 1
+        var start = self.pos
+        self._digits()
+        var v: UInt64 = 0
+        for i in range(start, self.pos):
+            var digit = UInt64(self.buf[i] - char["0"])
+            if _append_overflows(v, digit):
+                if kind == .INT:
+                    kind = .INT_OVERFLOW
+                break
+            v = v * 10 + digit
+        if self.pos < self.end and self.buf[self.pos] == char["."]:
+            kind = .FLOAT
+            self.pos += 1
+            self._digits()
+        if self.pos < self.end and self.buf[self.pos] | 32 == char["e"]:  # or E
+            kind = .FLOAT
+            self.pos += 1
+            if self.pos < self.end and (self.buf[self.pos] == char["+"] or self.buf[self.pos] == char["-"]):
+                self.pos += 1
+            self._digits()
+        return (kind, v)
+
+    def _literal(mut self, text: StaticString) raises:
+        """Move past `text`."""
+        for b in text.as_bytes():
+            if self.pos >= self.end or self.buf[self.pos] != b:
+                raise Error("malformed JSON")
+            self.pos += 1
+
+    def _digits(mut self) raises:
+        """Move past one or more digits."""
+        var start = self.pos
+        while self.pos < self.end and self.buf[self.pos] - char["0"] <= 9:
+            self.pos += 1
+        if self.pos == start:
+            raise Error("malformed JSON")
 
     # -- cursor API: direct decoding without building nodes (fast path) --
     # The hot ones are inlined, since a call copies every field of this struct in and out.
@@ -253,13 +363,22 @@ struct Json(Movable):
         self.pos = start
         self.end = end
 
+    def c_end(mut self) raises:
+        """Check that the record ends here."""
+        self._ws()
+        if self.pos != self.end:
+            raise Error("trailing characters in JSON record")
+
     def c_expect(mut self, c: UInt8) raises:
         self._expect(c)
 
+    @always_inline
     def c_key(mut self) raises -> Tuple[Int, Int]:
         """Read `"key":` and return the key's byte range."""
         var r = self._scan_string()
-        self._expect(58)
+        if r[2]:
+            raise Error(ESCAPED_NAME)
+        self._expect(char[":"])
         return (r[0], r[1])
 
     @always_inline
@@ -271,29 +390,6 @@ struct Json(Movable):
         for i in range(n):
             if self.buf.unsafe_get(r[0] + i) != kb.unsafe_get(i):
                 return False
-        return True
-
-    @always_inline
-    def c_match(mut self, literal: StringSpan) -> Bool:
-        """Consume a literal byte sequence only if it fits within this record."""
-        var bytes = literal.as_bytes()
-        var n = len(bytes)
-        if self.pos + n > self.end:
-            return False
-        debug_assert(self.end <= len(self.buf))
-        # Eight bytes at a time while they last
-        var p = self.buf.unsafe_ptr().unsafe_offset(self.pos)
-        var q = bytes.unsafe_ptr()
-        var i = 0
-        while i + 8 <= n:
-            if any(p.unsafe_offset(i).unsafe_load[8]().ne(q.unsafe_offset(i).unsafe_load[8]())):
-                return False
-            i += 8
-        while i < n:
-            if p.unsafe_offset(i)[] != q.unsafe_offset(i)[]:
-                return False
-            i += 1
-        self.pos += n
         return True
 
     @always_inline
@@ -310,20 +406,36 @@ struct Json(Movable):
         var v: UInt64 = 0
         var start = self.pos
         var i = start
-        if i < self.end and self.buf.unsafe_get(i) == 45:
+        if i < self.end and self.buf.unsafe_get(i) == char["-"]:
             raise Error("REJECT: expected a nonnegative integer in export")
-        while i < self.end:
-            var digit = self.buf.unsafe_get(i) - 48  # wraps, so other bytes are above 9
+        # 19 digits always fit
+        var short = min(self.end, start + 19)
+        while i < short:
+            var digit = self.buf.unsafe_get(i) - char["0"]  # wraps, so other bytes are above 9
             if digit > 9:
                 break
-            # 19 digits always fit
-            if i - start >= 19 and _append_overflows(v, UInt64(digit)):
-                raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
             v = v * 10 + UInt64(digit)
             i += 1
+        if i == start + 19:
+            return self._long_uint(v)
         if i == start:
             raise Error("expected integer in export")
         self.pos = i
+        return v
+
+    @no_inline
+    def _long_uint(mut self, first: UInt64) raises -> UInt64:
+        """The rest of an integer of 19 digits or more, whose first 19 have been read."""
+        var v = first
+        self.pos += 19
+        while self.pos < self.end:
+            var digit = self.buf.unsafe_get(self.pos) - char["0"]
+            if digit > 9:
+                break
+            if _append_overflows(v, UInt64(digit)):
+                raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+            v = v * 10 + UInt64(digit)
+            self.pos += 1
         return v
 
     def c_string(mut self) raises -> Tuple[Int, Int, Bool]:
@@ -333,7 +445,7 @@ struct Json(Movable):
     def c_more(mut self, close: UInt8) raises -> Bool:
         """After a member/element: True if a comma follows, False if `close` was consumed."""
         self._ws()
-        if self.pos < self.end and self.buf[self.pos] == 44:
+        if self.pos < self.end and self.buf[self.pos] == char[","]:
             self.pos += 1
             return True
         self._expect(close)
@@ -345,27 +457,24 @@ struct Json(Movable):
         if self.pos >= self.end:
             raise Error("expected JSON value")
         var c = self.buf[self.pos]
-        if c == 34:
+        if c == char['"']:
             _ = self._scan_string()
             return
-        if c == 123 or c == 91:
-            var close: UInt8 = 125 if c == 123 else 93
+        if c == char["{"] or c == char["["]:
+            var close = char["}"] if c == char["{"] else char["]"]
             self.pos += 1
             self._ws()
             if self.pos < self.end and self.buf[self.pos] == close:
                 self.pos += 1
                 return
             while True:
-                if c == 123:
-                    _ = self.c_key()
+                if c == char["{"]:
+                    _ = self._scan_string()
+                    self._expect(char[":"])
                 self.c_skip()
                 if not self.c_more(close):
                     return
-        while self.pos < self.end:
-            var d = self.buf[self.pos]
-            if d == 44 or d == 125 or d == 93 or d == 32:
-                break
-            self.pos += 1
+        _ = self._scalar()
 
     def range_string(self, s: Int, e: Int, esc: Bool) raises -> String:
         """Decode the string with content range [s, e)."""
@@ -379,22 +488,22 @@ struct Json(Movable):
         while i < e:
             var c = self.buf[i]
             i += 1
-            if c != 92:
+            if c != char["\\"]:
                 out.append(c)
                 continue
             var x = self.buf[i]
             i += 1
-            if x == 110:
-                out.append(10)
-            elif x == 116:
-                out.append(9)
-            elif x == 114:
-                out.append(13)
-            elif x == 98:
-                out.append(8)
-            elif x == 102:
-                out.append(12)
-            elif x == 117:
+            if x == char["n"]:
+                out.append(char["\n"])
+            elif x == char["t"]:
+                out.append(char["\t"])
+            elif x == char["r"]:
+                out.append(char["\r"])
+            elif x == char["b"]:
+                out.append(char["\b"])
+            elif x == char["f"]:
+                out.append(char["\f"])
+            elif x == char["u"]:
                 var decoded = _unicode_escape(self.buf, i, e)
                 i = decoded[1]
                 _utf8(out, decoded[0])
@@ -404,9 +513,11 @@ struct Json(Movable):
 
     # -- accessors --
 
-    def _key_is(self, node: Int, key: StringSpan) -> Bool:
+    def _key_is(self, node: Int, key: StringSpan) raises -> Bool:
         var kb = key.as_bytes()
         var s = self.k_start[node]
+        if self.k_end[node] < 0:
+            raise Error(ESCAPED_NAME)
         var n = self.k_end[node] - s
         if n != len(kb):
             return False
@@ -415,18 +526,21 @@ struct Json(Movable):
                 return False
         return True
 
-    def get(self, obj: Int, key: StringSpan) -> Int:
-        """Member `key` of object `obj`, or -1."""
-        if obj < 0 or self.kind[obj] != J_OBJ:
+    def get(self, obj: Int, key: StringSpan) raises -> Int:
+        """Member `key` of object `obj`, or -1. Rejects a repeated one, as `_once` does (loader.mojo)."""
+        if obj < 0 or self.kind[obj] != .OBJ:
             return -1
+        var found = -1
         var c = self.first[obj]
         while c >= 0:
             if self._key_is(c, key):
-                return c
+                if found >= 0:
+                    raise Error("REJECT: repeated member in an export record")
+                found = c
             c = self.next[c]
-        return -1
+        return found
 
-    def has(self, obj: Int, key: StringSpan) -> Bool:
+    def has(self, obj: Int, key: StringSpan) raises -> Bool:
         return self.get(obj, key) >= 0
 
     def int_of(self, v: Int) raises -> Int:
@@ -436,20 +550,24 @@ struct Json(Movable):
         return Int(value)
 
     def uint_of(self, v: Int) raises -> UInt64:
-        if v >= 0 and self.kind[v] == J_NEG_INT:
-            raise Error("REJECT: expected a nonnegative integer in export")
-        if v >= 0 and self.kind[v] == J_INT_OVERFLOW:
-            raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
-        if v < 0 or self.kind[v] != J_INT:
-            raise Error("expected integer in export")
-        return self.ival[v]
+        if v >= 0:
+            match self.kind[v]:
+                case .INT:
+                    return self.ival[v]
+                case .NEG_INT:
+                    raise Error("REJECT: expected a nonnegative integer in export")
+                case .INT_OVERFLOW:
+                    raise Error("REJECT: export integer exceeds the unsigned 64-bit range")
+                case .NULL | .FALSE | .TRUE | .STR | .ARR | .OBJ | .FLOAT:
+                    pass
+        raise Error("expected integer in export")
 
     def int_at(self, obj: Int, key: StringSpan) raises -> Int:
         return self.int_of(self.get(obj, key))
 
     def str_eq(self, v: Int, s: StringSpan) -> Bool:
         """Is node `v` a string equal to `s` (compared as raw bytes)?"""
-        if v < 0 or self.kind[v] != J_STR:
+        if v < 0 or self.kind[v] != .STR:
             return False
         var sb = s.as_bytes()
         var st = self.s_start[v]
@@ -462,21 +580,25 @@ struct Json(Movable):
         return True
 
     def string_of(self, v: Int) raises -> String:
-        if v < 0 or self.kind[v] != J_STR:
+        if v < 0 or self.kind[v] != .STR:
             raise Error("expected string in export")
         return self.range_string(self.s_start[v], self.s_end[v], self.s_esc[v])
 
     def str_at(self, obj: Int, key: StringSpan) raises -> String:
         return self.string_of(self.get(obj, key))
 
-    def bool_at(self, obj: Int, key: StringSpan) -> Bool:
+    def bool_at(self, obj: Int, key: StringSpan) raises -> Bool:
         var v = self.get(obj, key)
-        return v >= 0 and self.kind[v] == J_TRUE
+        if v >= 0 and self.kind[v] == .TRUE:
+            return True
+        if v < 0 or self.kind[v] != .FALSE:
+            raise Error("REJECT: missing or invalid flag: ", key)
+        return False
 
-    def elems(self, arr: Int) -> List[Int]:
+    def elems(self, arr: Int) raises -> List[Int]:
+        if arr < 0 or self.kind[arr] != .ARR:
+            raise Error("expected array in export")
         var out = List[Int]()
-        if arr < 0 or self.kind[arr] != J_ARR:
-            return out^
         var c = self.first[arr]
         while c >= 0:
             out.append(c)
@@ -491,13 +613,13 @@ def _hex4(buf: List[UInt8], i: Int, end: Int) raises -> UInt32:
     for j in range(4):
         var c = buf[i + j]
         r <<= 4
-        if c >= 48 and c <= 57:
-            r |= UInt32(c - 48)
-        elif c >= 97 and c <= 102:
-            r |= UInt32(c - 87)
-        elif c >= 65 and c <= 70:
-            r |= UInt32(c - 55)
-        elif c == 34:
+        if c >= char["0"] and c <= char["9"]:
+            r |= UInt32(c - char["0"])
+        elif c >= char["a"] and c <= char["f"]:
+            r |= UInt32(c - char["a"] + 10)
+        elif c >= char["A"] and c <= char["F"]:
+            r |= UInt32(c - char["A"] + 10)
+        elif c == char['"']:
             raise Error("incomplete Unicode escape in JSON string")
         else:
             raise Error("REJECT: invalid hexadecimal digit in JSON string escape")
@@ -509,7 +631,7 @@ def _unicode_escape(buf: List[UInt8], i: Int, end: Int) raises -> Tuple[UInt32, 
     var next = i + 4
     if hi < 0xD800 or hi >= 0xE000:
         return (hi, next)
-    if hi >= 0xDC00 or next + 1 >= end or buf[next] != 92 or buf[next + 1] != 117:
+    if hi >= 0xDC00 or next + 1 >= end or buf[next] != char["\\"] or buf[next + 1] != char["u"]:
         raise Error("REJECT: unpaired Unicode surrogate in JSON string")
     var lo = _hex4(buf, next + 2, end)
     if lo < 0xDC00 or lo >= 0xE000:

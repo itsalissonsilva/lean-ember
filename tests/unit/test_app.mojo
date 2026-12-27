@@ -1,10 +1,9 @@
 """Regression tests for dependent applications and the closed type cache."""
 
-from mojolean.env import SAFE, UNSAFE, ConstInfo, C_DEFN, H_REGULAR
+from mojolean.env import ConstInfo, DeclKind
 from mojolean.loader import discards_argument
 from mojolean.hashmap import EMPTY32
 from mojolean.kernel import Kernel, CLOSED_SLOTS
-from mojolean.store import E_PI
 from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step, RS_TRUE
 
 
@@ -31,7 +30,7 @@ def applications() raises:
     var fp = k.exprs.app(f, prop)
     if infer(k, k.exprs.app(fp, p), False) != prop:
         raise Error("lost a dependent argument while exposing a Pi")
-    if k.exprs.k(whnf(k, infer(k, fp, False))) != E_PI:
+    if k.exprs.k(whnf(k, infer(k, fp, False))) != .PI:
         raise Error("partial application lost its function type")
     expect_bad_arg(k, k.exprs.app(fp, prop))
 
@@ -123,6 +122,23 @@ def shared_let_type() raises:
     var both = k.exprs.pi(shared, shared)
     if not k.exprs.has_loose_bvar(both, 0):
         raise Error("missed a loose variable under a binder")
+    if k.exprs.reads(both) != 0b1111:
+        raise Error("wrong variables of a binder")
+    var far = k.exprs.proj(0, 0, k.exprs.bvar(40))
+    if k.exprs.reads(far) != 1 << 31 or k.exprs.reads(k.exprs.lam(prop, far)) >> 31 == 0:
+        raise Error("lost a far variable")
+    # After a rollback, a node takes the id of another
+    var id: UInt32 = 0
+    for i in range(4, 8):
+        k.exprs.begin_temps()
+        var v = k.exprs.bvar(UInt32(i))
+        var e = k.exprs.let_(k.exprs.bvar(1), v, k.exprs.bvar(3)) if i < 6 else k.exprs.proj(0, 0, v)
+        if k.exprs.reads(e) != (1 << UInt32(i)) | UInt32(0b110 if i < 6 else 0):
+            raise Error("wrong variables of a let or a projection")
+        if i % 2 == 1 and e != id:
+            raise Error("the test must reuse the id")
+        id = e
+        k.exprs.rollback()
 
 
 def cache_lifetime() raises:
@@ -134,7 +150,7 @@ def cache_lifetime() raises:
     var poly = k.mk_sort(u)
     var permanent = k.exprs.size()
     k.exprs.begin_temps()
-    k.reset(List[UInt32](), SAFE)
+    k.reset(List[UInt32](), .SAFE)
     k.stable_limit = permanent
     if infer(k, prop, False) != type0:
         raise Error("wrong type of Prop")
@@ -144,7 +160,7 @@ def cache_lifetime() raises:
     _ = infer(k, local, False)
     k.remember_type(poly, prop)
     k.exprs.rollback()
-    k.reset(List[UInt32](), UNSAFE)
+    k.reset(List[UInt32](), .UNSAFE)
     if k.checked_type(prop) != EMPTY32:
         raise Error("a reset must disable sharing until the next safe header")
     var reused = k.exprs.pi(prop, prop)
@@ -155,7 +171,7 @@ def cache_lifetime() raises:
     while k.exprs.size() <= Int(collision):
         _ = k.exprs.bvar(UInt32(k.exprs.size()))
     k.exprs.begin_temps()
-    k.reset(List[UInt32](), SAFE)
+    k.reset(List[UInt32](), .SAFE)
     k.stable_limit = k.exprs.temp_start
     if k.checked_type(prop) != type0:
         raise Error("lost a closed type across declarations")
@@ -178,9 +194,9 @@ def unfolding() raises:
     var arrow = k.exprs.pi(prop, prop)
     var ty = k.exprs.pi(prop, arrow)
     var name = k.names.intern_dotted("dropFirst")
-    var ci = ConstInfo(C_DEFN, name, List[UInt32](), ty)
+    var ci = ConstInfo(DeclKind.DEFN, name, List[UInt32](), ty)
     ci.value = k.exprs.lam(prop, identity)
-    ci.hint_kind = H_REGULAR
+    ci.hint_kind = .REGULAR
     ci.unfold_first = discards_argument(k, ci.value)
     k.env.add(ci^)
     var f = k.mk_const(name, List[UInt32]())
@@ -199,14 +215,14 @@ def unfolding() raises:
     # The target has the higher hint, but unfolding idProp first settles
     # the comparison immediately in both directions.
     var id_name = k.names.intern_dotted("idProp")
-    var id_fn = ConstInfo(C_DEFN, id_name, List[UInt32](), arrow)
+    var id_fn = ConstInfo(DeclKind.DEFN, id_name, List[UInt32](), arrow)
     id_fn.value = identity
-    id_fn.hint_kind = H_REGULAR
+    id_fn.hint_kind = .REGULAR
     k.env.add(id_fn^)
     var target_name = k.names.intern_dotted("target")
-    var target_def = ConstInfo(C_DEFN, target_name, List[UInt32](), prop)
+    var target_def = ConstInfo(DeclKind.DEFN, target_name, List[UInt32](), prop)
     target_def.value = k.exprs.pi(prop, x)
-    target_def.hint_kind = H_REGULAR
+    target_def.hint_kind = .REGULAR
     target_def.hint_height = 2
     k.env.add(target_def^)
     var target = k.mk_const(target_name, List[UInt32]())

@@ -4,6 +4,8 @@
 #   scripts/test.sh --ci [--part PART] [--jobs N] [--timeout SECONDS]
 # The CI workflow runs each PART (release, checked, base, both, workers) on its own machine, then `compare`
 # on their results. Without --part, all of them run here.
+#   scripts/test.sh --ci --part mutants [--shard I/N]
+# The mutation workflow runs the mutation selftest, one shard per machine.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$MOJO_LEAN_ROOT"
@@ -70,14 +72,15 @@ extra_tests() {
 run_ci() {
   TIMEOUT=900
   PART=all
+  SHARD=0/1
   while [ $# -gt 0 ]; do
     case "$1" in
-      --jobs|--timeout|--part)
+      --jobs|--timeout|--part|--shard)
         if [ $# -lt 2 ]; then
           echo "expected a value for $1" >&2
           exit 2
         fi
-        case "$1" in --jobs) JOBS=$2 ;; --timeout) TIMEOUT=$2 ;; --part) PART=$2 ;; esac
+        case "$1" in --jobs) JOBS=$2 ;; --timeout) TIMEOUT=$2 ;; --part) PART=$2 ;; --shard) SHARD=$2 ;; esac
         shift 2
         ;;
       *) echo "unknown argument $1" >&2; exit 2 ;;
@@ -91,6 +94,7 @@ run_ci() {
     workers) pinned_suite; build_checked; workers_part ;;
     base|both) pinned_suite; build_checked; engine_part "$PART" ;;
     compare) compare_part ;;
+    mutants) pinned_suite; python3 -u tests/mutation/selftest.py --tests "$PIN/suite" --jobs "$JOBS" --shard "$SHARD" ;;
     *) echo "unknown part $PART" >&2; exit 2 ;;
   esac
 }
@@ -164,9 +168,12 @@ build_checked() {
   # environment as read so far. Its low step bound for inductives read while declarations wait
   # (-D SOFT_STEPS) makes some of them roll back and check the waiting declarations first.
   # Its expression tables count as large from the start (-D LARGE_TABLE), so they fill to 15/16.
+  # The fast engine soon gives up comparing arguments and unfolds instead (-D ARGS_STEPS).
+  # Warnings are errors here: a `match` that misses a kind of expression only gives a warning.
   echo "== build with every index checked and every declaration checked at the end"
-  mojo build -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
+  mojo build --Werror -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
     -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
+    -D ARGS_STEPS=64 \
     -I src src/main.mojo -o build/mojolean-checked
 }
 

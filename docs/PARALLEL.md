@@ -51,7 +51,10 @@ fails to check and does not terminate. Two rules keep this from changing the ver
   operations charge their work in 64-bit limbs, and String literal expansion one step per 8
   bytes, so one step stays short. Past the bound the inductive is rolled back, the waiting
   tasks are checked, and the inductive runs again without the bound. No inductive in `init`
-  or `std` reaches it (`--stats` of a `-D STATS` build counts rollbacks).
+  or `std` reaches it (`--stats` of a `-D STATS` build counts rollbacks). While workers check
+  a batch, reading does not wait for it, nor counts a rollback, if a forked process first
+  accepts the inductive without the bound within 0.5 s (`_ends_alone`). 16 inductives in a
+  2.9 GB Mathlib prefix pass the bound, and all end within 0.08 s.
 - With workers, the first failure is final once every task before it is checked; the
   workers still running are then killed. A worker that dies (a stack overflow, for
   instance) fails only the task it was checking.
@@ -67,10 +70,11 @@ A worker sees the reader's state as it was at the `fork`. Entries of `env.consts
 inductive checking edits later are never seen half done, and every constant a task uses comes
 before it, so it was read before the fork.
 
-- **Claiming.** Workers claim tasks in file order from a counter in one anonymous shared
-  mapping. The mapping also holds the first failed task, each worker's current task,
-  failure message and work counters, and one byte per task set once it is checked. Its
-  layout is described above `NO_FAILURE` in `loader.mojo`.
+- **Claiming.** Workers claim tasks in file order, up to 8 at a time, from a counter in one
+  anonymous shared mapping. Neighbouring tasks use the same definitions, whose values the
+  fast engine then finds in its cache. The mapping also holds the first failed task, each
+  worker's current task, failure message and work counters, and one byte per task set once
+  it is checked. Its layout is described above `NO_FAILURE` in `loader.mojo`.
 - **Overlap.** After each declaration it reads, the reader collects a finished or failed
   batch (`_overlap`). It starts a new batch once none is running and at least 2,048 tasks
   (`-D PAR_BATCH`) and a quarter of all tasks started so far are waiting. Batches grow
@@ -81,10 +85,10 @@ before it, so it was read before the fork.
   reading, waits until the failure is final, and reports it.
 - **Memory.** `Kernel.freeze` keeps the inherited expression table read only (a worker
   hash-conses new expressions in its own table, probed first) and gives the worker empty
-  per-declaration caches and traversal memos, so it copies few pages. Store columns only
+  per-declaration caches and traversal memos, so it copies few pages. The nodes only
   grow at their end; the smaller tables (levels, Nat and String literals, the closed-type
-  cache) are written as before. Without `freeze`, peak memory with 4 and 12 workers was 1.9
-  and 4.0 GB.
+  cache, the variables that `let`s and projections read) are written as before. Without
+  `freeze`, peak memory with 4 and 12 workers was 1.9 and 4.0 GB.
 - **Cleanup.** A worker is killed when its parent exits (`PR_SET_PDEATHSIG`), so a run
   stopped by a timeout leaves none behind. SIGCHLD is reset to its default, so workers are
   not reaped out of the parent's sight.

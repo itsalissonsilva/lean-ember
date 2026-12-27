@@ -9,7 +9,7 @@ declarations before it. The first failure rejects the file.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Algorithmic foundation | Port of [Lean4Lean](https://github.com/digama0/lean4lean) (the reference kernel in readable Lean) | Correctness first: it is the closest readable statement of what the official kernel accepts, and every function name maps 1:1, so the port can be audited side by side. The NbE of faster checkers is a separate engine that can only accept ([NBE.md](NBE.md)). |
-| Term representation | Hash-consed structure-of-arrays store, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
+| Term representation | Hash-consed nodes of 16 bytes, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
 | Binding | Locally nameless (de Bruijn bound variables, free variables for opened binders) | Same as the reference kernel, so the port stays faithful. |
 | Caches | Flat open-addressing `UInt32`/`UInt64` maps (`hashmap.mojo`) | Mojo's general `Dict` was the main constant-factor cost; replacing it halved the run time. |
 | Big numbers | Own `BigNat` (base 2^32, Knuth algorithm D), differentially tested against Python | Mojo has no standard bignum; GMP via FFI is a possible later swap. |
@@ -172,8 +172,9 @@ followed by what it means:
     declaration: name #1, type expr #0, value expr #2
 ```
 
-`fast_record` in `loader.mojo` decodes the name, level and expression records and interns
-each one in the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
+`usual_records` in `loader.mojo` decodes applications and binders written as leanexport writes
+them, and `fast_record` the other name, level and expression records. Each one is interned in
+the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
 `ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
 appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
 (`p`) and binder info, since they do not affect the kernel.
@@ -246,4 +247,7 @@ file, so a failure in one reports the last line.
   and partial bodies are checked at the end of the file, against the whole environment, so they
   may use a literal before the definitions appear (Lean4Lean checks them in place); they carry
   no logical content.
-- Resource limits (huge `Nat.pow` exponents, fuel exhaustion) decline instead of rejecting.
+- When reducing `Nat.pow`, the checker rejects exponents above `2^32 - 1`, following
+  [Lean’s `reduce_pow`](https://github.com/leanprover/lean4/blob/v4.38.0-rc1/src/kernel/type_checker.cpp#L599-L614).
+  A proof that compares a power with itself can pass without evaluating it. If a computation
+  exceeds Lean Ember’s result size or fuel limit, the checker declines it.

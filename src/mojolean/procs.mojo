@@ -15,6 +15,7 @@ comptime WORKERS_SUPPORTED = CompilationTarget.is_linux()
 comptime _PROT_READ_WRITE: Int32 = 0x1 | 0x2
 comptime _MAP_SHARED_ANONYMOUS: Int32 = 0x01 | 0x20
 comptime _PR_SET_PDEATHSIG: Int32 = 1
+comptime _PR_SET_DUMPABLE: Int32 = 4
 comptime _WNOHANG: Int32 = 1
 comptime SIGKILL: Int32 = 9
 
@@ -71,6 +72,14 @@ def fork_worker() -> Int:
 def exit_now(status: Int):
     """End a worker without running exit handlers, which belong to the parent (open files)."""
     external_call["_exit", NoneType](Int32(status))
+
+
+def crash_quietly():
+    """If this process crashes, end it without a core file or the runtime's report."""
+    comptime if WORKERS_SUPPORTED:
+        _ = external_call["prctl", Int32](_PR_SET_DUMPABLE, 0, 0, 0, 0)
+        for sig in range(4, 12):  # SIGILL to SIGSEGV
+            _ = external_call["signal", Int](Int32(sig), Int(0))
 
 
 def reap(pid: Int, mut status: Int32, block: Bool) -> Int:

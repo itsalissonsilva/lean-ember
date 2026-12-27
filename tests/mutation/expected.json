@@ -171,10 +171,6 @@
   "status": "crashes",
   "why": "loader.mojo _read_byte_array: removes reject(\"byte array literal requires the ByteArray structure\")"
  },
- "drop-reject:loader:_required_bool:missing-or-invalid-inductive-flag": {
-  "status": "crashes",
-  "why": "loader.mojo _required_bool: removes reject(\"missing or invalid inductive flag: \" + String(key))"
- },
  "drop-reject:loader:_set_sparse:negative": {
   "status": "survived",
   "why": "the JSON reader rejects negative and overflowing indices first"

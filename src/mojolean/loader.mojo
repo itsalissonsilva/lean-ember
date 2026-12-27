@@ -9,32 +9,12 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
-from mojolean.store import NONE, E_LAM, E_PI, E_SORT, E_APP, E_CONST, E_BVAR, E_LET, E_PROJ
-from mojolean.env import (
-    ConstInfo,
-    C_AXIOM,
-    C_DEFN,
-    C_THM,
-    C_OPAQUE,
-    C_INDUCT,
-    C_CTOR,
-    C_REC,
-    H_OPAQUE,
-    H_ABBREV,
-    H_REGULAR,
-    SAFE,
-    UNSAFE,
-    PARTIAL,
-    Q_TYPE,
-    Q_CTOR,
-    Q_LIFT,
-    Q_IND,
-)
+from mojolean.store import NONE, MAX_BVAR
+from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIMIT
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
-from mojolean.fast import ENGINE_BASE, ENGINE_FAST, ENGINES_DISAGREE, fast_accepts
-from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld
-from mojolean.env import NO_LIMIT
-from mojolean.json import Json, J_STR, J_OBJ, J_TRUE, J_FALSE
+from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
+from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
+from mojolean.json import Json, char, differs, skip, short_number
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -46,16 +26,15 @@ from mojolean.primitives import (
 )
 
 
-comptime T_AXIOM: UInt8 = 0
-comptime T_DEF: UInt8 = 1  # safe definition: type and value
-comptime T_HEADER: UInt8 = 2  # unsafe or partial definition: type only (its value is checked in `finish`)
-comptime T_THM: UInt8 = 3
-comptime T_OPAQUE: UInt8 = 4
-
 # Reduction steps an inductive or quotient declaration may take while earlier declarations
 # are still unchecked (`_read_bounded`); `-D SOFT_STEPS=N` changes it. No inductive in
 # `init` or `std` reaches it (the `--stats` of a `-D STATS` build counts rollbacks).
 comptime SOFT_STEPS = get_defined_int["SOFT_STEPS", 4096]()
+
+# How long a process that tries such a declaration without the bound may take (`_ends_alone`).
+# Those of a Mathlib prefix take at most 0.08 s.
+comptime TRIAL_US = 500_000
+
 comptime MATCH_SIZE_LIMIT: Int = 4096
 
 # Queued declarations are checked once this many are waiting, while their expressions are
@@ -69,6 +48,11 @@ comptime TASK_BATCH = get_defined_int["TASK_BATCH", 64]()
 # again, so batches grow to keep the starts few. `-D PAR_BATCH=N` changes it.
 comptime PAR_BATCH = get_defined_int["PAR_BATCH", 2048]()
 comptime PAR_GROWTH = 4
+
+# A worker claims at most this many declarations at a time, fewer from a small batch. Neighbours
+# use the same definitions, and the fast engine keeps their values in the worker that checks them.
+# More would save more work, but leave more slow neighbours to one worker.
+comptime CLAIM = 8
 
 # The memory shared with worker processes (`_launch`): words 0, 1 and 2 are the next queued
 # declaration to claim, the first one that failed (or NO_FAILURE) and how many workers have
@@ -91,19 +75,16 @@ struct Task(Copyable, Movable):
     before it (`idx`, its index in the environment) and with the reader's state at its line."""
 
     var idx: Int
-    var kind: UInt8
     var line: Int
-    var safety: UInt8
+    var safety: Safety
     var nat_validated: Bool
     var quot_init: Bool
     var string_prim: Bool
 
     def __init__(
-        out self, idx: Int, kind: UInt8, line: Int, safety: UInt8, nat_validated: Bool, quot_init: Bool,
-        string_prim: Bool,
+        out self, idx: Int, line: Int, safety: Safety, nat_validated: Bool, quot_init: Bool, string_prim: Bool
     ):
         self.idx = idx
-        self.kind = kind
         self.line = line
         self.safety = safety
         self.nat_validated = nat_validated
@@ -113,10 +94,10 @@ struct Task(Copyable, Movable):
 
 struct Pending(Copyable, Movable):
     var idx: Int
-    var safety: UInt8
+    var safety: Safety
     var line: Int
 
-    def __init__(out self, idx: Int, safety: UInt8, line: Int):
+    def __init__(out self, idx: Int, safety: Safety, line: Int):
         self.idx = idx
         self.safety = safety
         self.line = line
@@ -175,7 +156,7 @@ struct Loader(Movable):
     var pending: List[Pending]
     var tasks: List[Task]  # declarations read but not yet checked, in file order
     var next_task: Int  # the first of `tasks` not yet checked
-    var rollbacks: Int  # declarations `_read_bounded` rolled back
+    var rollbacks: Int  # declarations for which `_read_bounded` checked the queued ones first
     var failed: Bool  # a queued declaration failed; it is the verdict
     var nat_refs: List[NatReference]
     var decls: Int
@@ -184,7 +165,7 @@ struct Loader(Movable):
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
-    var engine: UInt8  # `--engine` (fast.mojo)
+    var engine: Engine  # `--engine` (fast.mojo)
     var jobs: Int  # worker processes that check queued declarations (1: none, check in-process)
     var flight: List[Flight]  # the batch workers are checking, if any: tasks next_task..launched
     var launched: Int
@@ -206,7 +187,7 @@ struct Loader(Movable):
         self.current = String("")
         self.check_ns = 0
         self.has_meta = False
-        self.engine = ENGINE_FAST
+        self.engine = .FAST
         self.jobs = 1
         self.flight = List[Flight]()
         self.launched = 0
@@ -234,260 +215,417 @@ def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
     return ld.expr_map.get(j.int_at(obj, key), "expression")
 
 
-def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
-    var node = j.get(obj, key)
-    if node < 0 or (j.kind[node] != J_TRUE and j.kind[node] != J_FALSE):
-        reject("missing or invalid inductive flag: " + String(key))
-    return j.kind[node] == J_TRUE
+def _once(seen: Bool) raises:
+    """Reject a member that was already read: other readers may take the first or the last one."""
+    if seen:
+        reject("repeated member in an export record")
 
 
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
-    """Decode an object with up to four integer members (any order; other members skipped)."""
+    """Decode an object with up to four integer members (any order; other members skipped). A missing
+    one is -1."""
     var r1 = -1
     var r2 = -1
     var r3 = -1
     var r4 = -1
-    j.c_expect(123)
+    j.c_expect(char["{"])
     while True:
         var key = j.c_key()
         if j.c_is(key, k1):
+            _once(r1 >= 0)
             r1 = j.c_int()
         elif j.c_is(key, k2):
+            _once(r2 >= 0)
             r2 = j.c_int()
         elif j.c_is(key, k3):
+            _once(r3 >= 0)
             r3 = j.c_int()
         elif j.c_is(key, k4):
+            _once(r4 >= 0)
             r4 = j.c_int()
         else:
             j.c_skip()
-        if not j.c_more(125):
+        if not j.c_more(char["}"]):
             break
     return (r1, r2, r3, r4)
 
 
-# Not inlined: most records are applications, and `fast_record` has a large stack frame.
-@no_inline
-def _app_record(mut k: Kernel, mut ld: Loader, mut j: Json) raises -> Bool:
-    """Match leanexport's usual application layout before scanning individual keys."""
-    if not j.c_match('{"app":{"arg":'):
+comptime WINDOW = 128
+"""Bytes that `usual_records` may read from the start of a record, whatever they hold. The longest
+usual layout, a pi with numbers of 9 digits, takes 110, and `differs` reads up to 7 more."""
+
+
+@always_inline
+def _app_record(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, mut idx: Int) -> Bool:
+    """Match leanexport's usual layout of an application at `p`, up to its newline."""
+    var bad: UInt64 = 0
+    skip['{"app":{"arg":'](p, at, bad)
+    if bad != 0:
         return False
-    var arg = j.c_int()
-    if not j.c_match(',"fn":'):
-        return False
-    var f = j.c_int()
-    if not j.c_match('},"ie":'):
-        return False
-    var idx = j.c_int()
-    if not j.c_match("}") or j.pos != j.end:
-        return False
-    # Only a complete record may change the stores. Use the same index checks
-    # as the general decoder, including for sparse or out-of-order references.
-    var e = k.exprs.app(ld.expr_map.get(f, "expression"), ld.expr_map.get(arg, "expression"))
-    ld.expr_map.set(idx, e, "expression")
-    return True
+    arg = short_number(p, at, bad)
+    skip[',"fn":'](p, at, bad)
+    f = short_number(p, at, bad)
+    skip['},"ie":'](p, at, bad)
+    idx = short_number(p, at, bad)
+    skip["}\n"](p, at, bad)
+    return bad == 0
+
+
+@always_inline
+def _binder_fields(p: ImmPointer[UInt8, _], mut at: Int, mut type: Int, mut body: Int, mut bad: UInt64):
+    """Match the usual layout of a binder's fields. Its name and `binderInfo` are not used."""
+    skip['{"binderInfo":"'](p, at, bad)
+    if differs["default"](p, at) == 0:
+        at += 7
+    elif differs["implicit"](p, at) == 0:
+        at += 8
+    elif differs["instImplicit"](p, at) == 0:
+        at += 12
+    else:
+        skip["strictImplicit"](p, at, bad)
+    skip['","body":'](p, at, bad)
+    body = short_number(p, at, bad)
+    skip[',"name":'](p, at, bad)
+    _ = short_number(p, at, bad)
+    skip[',"type":'](p, at, bad)
+    type = short_number(p, at, bad)
+
+
+@always_inline
+def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut type: Int, mut body: Int, mut idx: Int) -> Bool:
+    """Match leanexport's usual lambda and pi layouts, as `_app_record` does."""
+    var bad: UInt64 = 0
+    is_lam = differs['{"ie":'](p, at) == 0
+    if is_lam:
+        at += 6
+        idx = short_number(p, at, bad)
+        skip[',"lam":'](p, at, bad)
+        if bad != 0:
+            return False
+        _binder_fields(p, at, type, body, bad)
+        skip["}}\n"](p, at, bad)
+    else:
+        skip['{"forallE":'](p, at, bad)
+        if bad != 0:
+            return False
+        _binder_fields(p, at, type, body, bad)
+        skip['},"ie":'](p, at, bad)
+        idx = short_number(p, at, bad)
+        skip["}\n"](p, at, bad)
+    return bad == 0
+
+
+def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: Int) raises -> Int:
+    """Read applications and binders in the usual layout, nearly all the records, from `start0`
+    on. Returns where the first other record starts, or one too close to `limit`."""
+    debug_assert(0 <= start0 and limit <= len(j.buf))
+    var p = j.buf.unsafe_ptr()
+    var start = start0
+    while start + WINDOW <= limit:
+        var at = start
+        var x = 0
+        var y = 0
+        var idx = 0
+        var is_lam = False
+        # The references are checked as in the general decoder, sparse and undefined ones too
+        if _app_record(p, at, x, y, idx):
+            ld.line_no += 1
+            var e = k.exprs.app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression"))
+            ld.expr_map.set(idx, e, "expression")
+        else:
+            at = start
+            if not _binder_record(p, at, is_lam, x, y, idx):
+                break
+            ld.line_no += 1
+            var t = ld.expr_map.get(x, "expression")
+            var b = ld.expr_map.get(y, "expression")
+            ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
+        start = at
+    return start
+
+
+enum IndexKind(Equatable, TrivialRegisterPassable):
+    """What the index of a record numbers."""
+
+    case NONE
+    case NAME  # "in"
+    case LEVEL  # "il"
+    case EXPR  # "ie"
+
+
+enum RecordKind(Equatable, TrivialRegisterPassable):
+    """What a name, level or expression record holds."""
+
+    case NONE
+    # names
+    case NAME_STR
+    case NAME_NUM
+    # levels
+    case SUCC
+    case MAX
+    case IMAX
+    case PARAM
+    # expressions
+    case BVAR
+    case SORT
+    case CONST
+    case APP
+    case LAM
+    case PI
+    case LET
+    case PROJ
+    case NAT
+    case STR
+    case MDATA
 
 
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
-    (consuming nothing that matters) for any other record, which then takes the general path."""
+    (consuming nothing that matters) for any other record, which then takes the general path. So
+    does one with two bodies, or whose body is not of its index: the general path reports it."""
     j.cur_begin(start, end)
-    if _app_record(k, ld, j):
-        return True
-    j.cur_begin(start, end)
-    j.c_expect(123)
-    var which = 0  # 1 name, 2 level, 3 expr
+    j.c_expect(char["{"])
+    var index_kind = IndexKind.NONE
     var idx = -1
-    var code = 0
-    var x1 = 0
-    var x2 = 0
-    var x3 = 0
+    var kind = RecordKind.NONE
+    # -1 until read
+    var x1 = -1
+    var x2 = -1
+    var x3 = -1
     var number: UInt64 = 0
-    var srng = (0, 0, False)
+    var srng = (-1, 0, False)
     var lvls = List[UInt32]()
     while True:
         var key = j.c_key()
         if j.c_is(key, "ie"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 3
+            index_kind = .EXPR
             idx = j.c_int()
         elif j.c_is(key, "in"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 1
+            index_kind = .NAME
             idx = j.c_int()
         elif j.c_is(key, "il"):
-            if which != 0:
+            if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            which = 2
+            index_kind = .LEVEL
             idx = j.c_int()
+        elif kind != .NONE:
+            return False
         elif j.c_is(key, "app"):
-            code = 13
+            kind = .APP
             var r = _obj_ints(j, "fn", "arg", "", "")
             x1 = r[0]
             x2 = r[1]
         elif j.c_is(key, "lam") or j.c_is(key, "forallE"):
-            code = 14 if j.c_is(key, "lam") else 15
+            kind = RecordKind.LAM if j.c_is(key, "lam") else RecordKind.PI
             var r = _obj_ints(j, "type", "body", "", "")
             x1 = r[0]
             x2 = r[1]
         elif j.c_is(key, "const"):
-            code = 12
-            j.c_expect(123)
+            kind = .CONST
+            j.c_expect(char["{"])
             while True:
                 var ck = j.c_key()
                 if j.c_is(ck, "name"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(ck, "us"):
-                    j.c_expect(91)
+                    _once(x2 >= 0)
+                    x2 = 0
+                    j.c_expect(char["["])
                     j._ws()
-                    if j.pos < j.end and j.buf[j.pos] == 93:
+                    if j.pos < j.end and j.buf[j.pos] == char["]"]:
                         j.pos += 1
                     else:
                         while True:
                             lvls.append(ld.level_map.get(j.c_int(), "level"))
-                            if not j.c_more(93):
+                            if not j.c_more(char["]"]):
                                 break
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
+            if x2 < 0:
+                return False
         elif j.c_is(key, "bvar"):
-            code = 10
+            kind = .BVAR
             x1 = j.c_int()
         elif j.c_is(key, "sort"):
-            code = 11
+            kind = .SORT
             x1 = j.c_int()
         elif j.c_is(key, "letE"):
-            code = 16
+            kind = .LET
             var r = _obj_ints(j, "type", "value", "body", "")
             x1 = r[0]
             x2 = r[1]
             x3 = r[2]
         elif j.c_is(key, "proj"):
-            code = 17
+            kind = .PROJ
             var r = _obj_ints(j, "typeName", "idx", "struct", "")
             x1 = r[0]
             x2 = r[1]
             x3 = r[2]
         elif j.c_is(key, "natVal") or j.c_is(key, "strVal"):
-            code = 18 if j.c_is(key, "natVal") else 19
+            kind = RecordKind.NAT if j.c_is(key, "natVal") else RecordKind.STR
             srng = j.c_string()
         elif j.c_is(key, "mdata"):
-            code = 20
+            kind = .MDATA
             var r = _obj_ints(j, "expr", "", "", "")
             x1 = r[0]
         elif j.c_is(key, "str"):
-            code = 1
-            j.c_expect(123)
+            kind = .NAME_STR
+            j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(nk, "str"):
+                    _once(srng[0] >= 0)
                     srng = j.c_string()
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
+            if srng[0] < 0:
+                return False
         elif j.c_is(key, "num"):
-            code = 2
-            j.c_expect(123)
+            kind = .NAME_NUM
+            j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(nk, "i"):
+                    _once(x2 >= 0)
+                    x2 = 0
                     number = j.c_uint()
                 else:
                     j.c_skip()
-                if not j.c_more(125):
+                if not j.c_more(char["}"]):
                     break
+            if x2 < 0:
+                return False
         elif j.c_is(key, "succ"):
-            code = 3
+            kind = .SUCC
             x1 = j.c_int()
         elif j.c_is(key, "max") or j.c_is(key, "imax"):
-            code = 4 if j.c_is(key, "max") else 5
-            j.c_expect(91)
+            kind = RecordKind.MAX if j.c_is(key, "max") else RecordKind.IMAX
+            j.c_expect(char["["])
             x1 = j.c_int()
-            _ = j.c_more(93)
+            if not j.c_more(char["]"]):
+                return False
             x2 = j.c_int()
-            _ = j.c_more(93)
+            if j.c_more(char["]"]):
+                return False
         elif j.c_is(key, "param"):
-            code = 6
+            kind = .PARAM
             x1 = j.c_int()
         else:
             return False
-        if not j.c_more(125):
+        if not j.c_more(char["}"]):
             break
-    if which == 1:
+    j.c_end()
+    if index_kind == .NAME:
         var id: UInt32
-        if code == 1:
+        if kind == .NAME_STR:
             id = k.names.mk_str(ld.name_map.get(x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
-        else:
+        elif kind == .NAME_NUM:
             id = k.names.mk_num(ld.name_map.get(x1, "name"), number)
+        else:
+            return False
         ld.name_map.set(idx, id, "name")
         return True
-    if which == 2:
+    if index_kind == .LEVEL:
         var id: UInt32
-        if code == 3:
+        if kind == .SUCC:
             id = k.levels.succ(ld.level_map.get(x1, "level"))
-        elif code == 4:
+        elif kind == .MAX:
             id = k.levels.max_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
-        elif code == 5:
+        elif kind == .IMAX:
             id = k.levels.imax_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
-        else:
+        elif kind == .PARAM:
             id = k.levels.param(ld.name_map.get(x1, "name"))
+        else:
+            return False
         ld.level_map.set(idx, id, "level")
         return True
-    if which != 3:
+    if index_kind != .EXPR:
         return False
     var e: UInt32
-    if code == 10:
-        # ExprStore records the loose-variable bound as the index plus one.
-        e = k.exprs.bvar(_expr_index(x1, "bound variable", 0xFFFFFFFE))
-    elif code == 11:
-        e = k.mk_sort(ld.level_map.get(x1, "level"))
-    elif code == 12:
-        e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
-    elif code == 13:
-        e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 14:
-        e = k.exprs.lam(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 15:
-        e = k.exprs.pi(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
-    elif code == 16:
-        e = k.exprs.let_(
-            ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"), ld.expr_map.get(x3, "expression")
-        )
-    elif code == 17:
-        e = k.exprs.proj(ld.name_map.get(x1, "name"), _expr_index(x2, "projection field"), ld.expr_map.get(x3, "expression"))
-    elif code == 18:
-        e = k.mk_nat(nat_from_decimal(j.range_string(srng[0], srng[1], srng[2])))
-    elif code == 19:
-        e = k.mk_str(j.range_string(srng[0], srng[1], srng[2]))
-    elif code == 20:
-        e = ld.expr_map.get(x1, "expression")
-    else:
-        # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
-        raise Error("DECLINE: unknown expression record (unsupported export format?)")
+    match kind:
+        case .BVAR:
+            e = k.exprs.bvar(_expr_index(x1, "bound variable", MAX_BVAR))
+        case .SORT:
+            e = k.mk_sort(ld.level_map.get(x1, "level"))
+        case .CONST:
+            e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
+        case .APP:
+            e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .LAM:
+            e = k.exprs.lam(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .PI:
+            e = k.exprs.pi(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
+        case .LET:
+            e = k.exprs.let_(
+                ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"), ld.expr_map.get(x3, "expression")
+            )
+        case .PROJ:
+            e = k.exprs.proj(
+                ld.name_map.get(x1, "name"), _expr_index(x2, "projection field"), ld.expr_map.get(x3, "expression")
+            )
+        case .NAT:
+            e = k.mk_nat(nat_from_decimal(j.range_string(srng[0], srng[1], srng[2])))
+        case .STR:
+            e = k.mk_str(j.range_string(srng[0], srng[1], srng[2]))
+        case .MDATA:
+            e = ld.expr_map.get(x1, "expression")
+        case .NONE | .NAME_STR | .NAME_NUM | .SUCC | .MAX | .IMAX | .PARAM:
+            return False
     ld.expr_map.set(idx, e, "expression")
     return True
 
 
+comptime BODIES: List[StaticString] = [
+    "thm", "def", "inductive", "opaque", "axiom", "quot", "meta",
+    "str", "num", "succ", "max", "imax", "param",
+    "bvar", "sort", "const", "app", "lam", "forallE", "letE", "proj", "natVal", "strVal", "byteArrayVal", "mdata",
+]
+"""What a record may hold, besides its index: one of these. The first ones are the usual ones in
+`process_line`, since `fast_record` reads most of the others."""
+
+
+def _is_body(j: Json, member: Int) raises -> Bool:
+    comptime for i in range(len(BODIES)):
+        comptime name = BODIES[i]
+        if j._key_is(member, name):
+            return True
+    return False
+
+
 def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
+    """Read one record in any layout."""
     if fast_record(k, ld, j, start, end):
         return
     var root = j.parse(start, end)
-    if j.kind[root] != J_OBJ:
+    if j.kind[root] != .OBJ:
         reject("export record is not an object")
     var index = -1
+    var body = -1
     var key = j.first[root]
     while key >= 0:
         if j._key_is(key, "in") or j._key_is(key, "il") or j._key_is(key, "ie"):
             if index >= 0:
                 reject("multiple indices in one export record")
             index = key
+        elif _is_body(j, key):
+            if body >= 0:
+                reject("more than one body in an export record")
+            body = key
         key = j.next[key]
     # names
     var in_ = j.get(root, "in")
@@ -584,7 +722,7 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
     fails, so a non-terminating one could stall it. It runs with a bound on reduction steps,
     which also bounds the recursion depth; past it, the declaration is rolled back, the queued
     declarations are checked (the first failure is the verdict), and it runs again without
-    the bound."""
+    the bound. If workers are checking a batch, it need not end first if `_ends_alone`."""
     var mark_env = k.env.size()
     var quot_added = k.env.quot_added
     var quot_init = k.env.quot_init
@@ -598,16 +736,45 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
         k.exprs.rollback()
         if String(err) != SOFT_LIMIT:
             raise err^
-        ld.rollbacks += 1
         k.env.truncate(mark_env)
         k.env.quot_added = quot_added
         k.env.quot_init = quot_init
         k.lc_truncate(mark_lc)
-        drain(k, ld)
+        if len(ld.flight) == 0 or not _ends_alone(k, ld, j, root):
+            ld.rollbacks += 1
+            drain(k, ld)
         read_decl(k, ld, j, root)
         return
     k.exprs.commit_temps()
     k.step_limit = NO_LIMIT
+
+
+def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, root: Int) -> Bool:
+    """Whether a forked process accepts the declaration within TRIAL_US. Then so does this one,
+    which is in the same state. If the check does not terminate, or runs out of stack, only
+    that process does."""
+    default_sigchld()
+    var pid = fork_worker()
+    if pid == 0:
+        crash_quietly()
+        try:
+            read_decl(k, ld, j, root)
+        except:
+            exit_now(1)
+        exit_now(0)
+    if pid < 0:
+        return False
+    var end = perf_counter_ns() + TRIAL_US * 1000
+    var status = Int32(0)
+    while True:
+        var ended = reap(pid, status, False)
+        if ended != 0:
+            return ended == pid and exited_normally(status)
+        if perf_counter_ns() > end:
+            kill(pid, SIGKILL)
+            _ = reap(pid, status, True)
+            return False
+        sleep_us(200)
 
 
 def load_nat_reference(mut k: Kernel, mut ld: Loader) raises:
@@ -633,40 +800,43 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
             var node = j.get(root, "reference")
             var name = _name(refs, j, j.get(node, "name"))
             var kind = j.str_at(node, "kind")
-            var tag: UInt8
+            var tag: DeclKind
             if kind == "def":
-                tag = C_DEFN
+                tag = .DEFN
             elif kind == "ind":
-                tag = C_INDUCT
+                tag = .INDUCT
             elif kind == "ctor":
-                tag = C_CTOR
+                tag = .CTOR
             elif kind == "rec":
-                tag = C_REC
+                tag = .REC
             elif kind == "thm":
-                tag = C_THM
+                tag = .THM
             elif kind == "opaque":
-                tag = C_OPAQUE
+                tag = .OPAQUE
             elif kind == "axiom":
-                tag = C_AXIOM
+                tag = .AXIOM
             else:
                 raise Error("invalid built-in Nat reference")
             var ci = ConstInfo(tag, name, _names(refs, j, j.get(node, "levelParams")), _expr(refs, j, node, "type"))
-            ci.safety = UNSAFE if j.bool_at(node, "unsafe") else SAFE
-            if tag == C_DEFN:
-                ci.value = _expr(refs, j, node, "value")
-            elif tag == C_INDUCT:
-                ci.num_params = j.int_at(node, "numParams")
-                ci.ctors = _names(refs, j, j.get(node, "ctors"))
-                ci.all = _names(refs, j, j.get(node, "all"))
-                if j.has(node, "hasLargeElim"):
-                    reference.lean_438_rules = True
-                    ci.is_impredicative = _required_bool(j, node, "isImpredicative")
-                    ci.k = _required_bool(j, node, "isK")
-                    ci.has_projections = _required_bool(j, node, "hasProjections")
-                    ci.has_eta = _required_bool(j, node, "hasEta")
-                    ci.has_large_elim = _required_bool(j, node, "hasLargeElim")
-            elif tag == C_CTOR or tag == C_REC:
-                ci.induct = _name(refs, j, j.get(node, "induct"))
+            ci.safety = Safety.UNSAFE if j.bool_at(node, "unsafe") else Safety.SAFE
+            match tag:
+                case .DEFN:
+                    ci.value = _expr(refs, j, node, "value")
+                case .INDUCT:
+                    ci.num_params = j.int_at(node, "numParams")
+                    ci.ctors = _names(refs, j, j.get(node, "ctors"))
+                    ci.all = _names(refs, j, j.get(node, "all"))
+                    if j.has(node, "hasLargeElim"):
+                        reference.lean_438_rules = True
+                        ci.is_impredicative = j.bool_at(node, "isImpredicative")
+                        ci.k = j.bool_at(node, "isK")
+                        ci.has_projections = j.bool_at(node, "hasProjections")
+                        ci.has_eta = j.bool_at(node, "hasEta")
+                        ci.has_large_elim = j.bool_at(node, "hasLargeElim")
+                case .CTOR | .REC:
+                    ci.induct = _name(refs, j, j.get(node, "induct"))
+                case .AXIOM | .THM | .OPAQUE | .QUOT:
+                    pass
             reference.env.add(ci^)
             var deps = j.get(node, "requires")
             if deps >= 0:
@@ -676,11 +846,11 @@ def _load_nat_reference(mut k: Kernel, source: String) raises -> NatReference:
 
 
 def _hex_digit(c: UInt8) raises -> UInt64:
-    if c >= 48 and c <= 57:
-        return UInt64(c - 48)
-    if c < 97 or c > 102:
+    if c >= char["0"] and c <= char["9"]:
+        return UInt64(c - char["0"])
+    if c < char["a"] or c > char["f"]:
         reject("byte array literals require lowercase hexadecimal digits")
-    return UInt64(c - 87)
+    return UInt64(c - char["a"] + 10)
 
 
 def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
@@ -700,8 +870,8 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
         reject("byte array literal requires the ByteArray structure")
     var ctor_type = k.exprs.pi(array_type, k.mk_const(name, none))
     if (
-        k.env.consts[ind].kind != C_INDUCT or not k.env.consts[ind].has_eta
-        or k.env.consts[ctor].kind != C_CTOR or k.env.consts[ctor].induct != name
+        k.env.consts[ind].kind != .INDUCT or not k.env.consts[ind].has_eta
+        or k.env.consts[ctor].kind != .CTOR or k.env.consts[ctor].induct != name
         or k.env.consts[ctor].type != ctor_type
     ):
         reject("byte array literal requires the standard ByteArray constructor type")
@@ -723,7 +893,7 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     var v = j.get(root, "bvar")
     if v >= 0:
-        return k.exprs.bvar(_expr_index(j.int_of(v), "bound variable", 0xFFFFFFFE))
+        return k.exprs.bvar(_expr_index(j.int_of(v), "bound variable", MAX_BVAR))
     v = j.get(root, "sort")
     if v >= 0:
         return k.mk_sort(ld.level_map.get(j.int_of(v), "level"))
@@ -751,7 +921,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.exprs.proj(sname, _expr_index(j.int_at(v, "idx"), "projection field"), _expr(ld, j, v, "struct"))
     v = j.get(root, "natVal")
     if v >= 0:
-        if j.kind[v] != J_STR:
+        if j.kind[v] != .STR:
             reject("natVal must be a string")
         return k.mk_nat(nat_from_decimal(j.string_of(v)))
     v = j.get(root, "strVal")
@@ -759,7 +929,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.mk_str(j.string_of(v))
     v = j.get(root, "byteArrayVal")
     if v >= 0 and k.lean_438_rules:
-        if j.kind[v] != J_STR:
+        if j.kind[v] != .STR:
             reject("byteArrayVal must be a hexadecimal string")
         return _read_byte_array(k, j.string_of(v))
     v = j.get(root, "mdata")
@@ -769,15 +939,16 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
     raise Error("DECLINE: unknown expression record (unsupported export format?)")
 
 
-def _hints(j: Json, v: Int) raises -> Tuple[UInt8, UInt32]:
+def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
-    if h < 0:
-        return (H_OPAQUE, UInt32(0))
-    if j.kind[h] == J_STR:
-        if j.str_eq(h, "abbrev"):
-            return (H_ABBREV, UInt32(0))
-        return (H_OPAQUE, UInt32(0))
-    return (H_REGULAR, UInt32(j.int_at(h, "regular")))
+    if h >= 0 and j.kind[h] == .OBJ:
+        return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
+    var hints = j.string_of(h)
+    if hints == "abbrev":
+        return (HintKind.ABBREV, UInt32(0))
+    if hints != "opaque":
+        raise Error("unknown hints in export: ", hints)
+    return (HintKind.OPAQUE, UInt32(0))
 
 
 def check_header_names(
@@ -792,11 +963,11 @@ def check_header_names(
     check_dup_lparams(k, lparams)
 
 
-def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: UInt8) raises:
+def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety: Safety) raises:
     k.reset(lparams.copy(), safety)
     # Here the environment grows only by adding fresh names. The inductive
     # checker, which can temporarily add and remove names, leaves this disabled.
-    if safety == SAFE:
+    if safety == .SAFE:
         k.stable_limit = k.exprs.temp_mark()
     var s = infer(k, type, False)
     _ = ensure_sort(k, s, type)
@@ -810,15 +981,15 @@ def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
 
 def discards_argument(k: Kernel, value: UInt32) -> Bool:
     """Recognize a constant function, including a call to an earlier one."""
-    if k.exprs.k(value) != E_LAM:
+    if k.exprs.k(value) != .LAM:
         return False
     var body = k.exprs.gb(value)
     if not k.exprs.has_loose(body):
         return True
-    if k.exprs.k(body) != E_APP:
+    if k.exprs.k(body) != .APP:
         return False
     var f = k.exprs.ga(body)
-    if k.exprs.k(f) != E_CONST:
+    if k.exprs.k(f) != .CONST:
         return False
     var i = k.env.find(k.exprs.ga(f))
     return i >= 0 and k.env.consts[i].unfold_first
@@ -829,13 +1000,13 @@ def match_size(k: Kernel, value: UInt32) -> Int:
     of a non-recursive type, or an earlier match, as `cond` and `dite` do. The size counts the
     terms that unfolding instantiates, up to a limit."""
     var body = value
-    while k.exprs.k(body) == E_LAM:
+    while k.exprs.k(body) == .LAM:
         body = k.exprs.gb(body)
     var f = k.exprs.app_fn(body)
-    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == E_CONST else -1
+    var i = k.env.find(k.exprs.ga(f)) if body != value and k.exprs.k(f) == .CONST else -1
     if i < 0:
         return 0
-    if k.env.consts[i].kind == C_REC:
+    if k.env.consts[i].kind == .REC:
         var ind = k.env.find(k.env.consts[i].induct)
         if ind < 0 or k.env.consts[ind].is_rec:
             return 0
@@ -848,14 +1019,15 @@ def match_size(k: Kernel, value: UInt32) -> Int:
         if not k.exprs.has_loose(e):
             continue
         size += 1
-        var kind = k.exprs.k(e)
-        if kind == E_BVAR:
-            continue
-        if kind != E_PROJ:
-            todo.append(k.exprs.ga(e))
-            todo.append(k.exprs.gb(e))
-        if kind == E_LET or kind == E_PROJ:
-            todo.append(k.exprs.gc(e))
+        match k.exprs.k(e):
+            case .APP | .LAM | .PI:
+                todo += [k.exprs.ga(e), k.exprs.gb(e)]
+            case .LET:
+                todo += [k.exprs.ga(e), k.exprs.gb(e), k.exprs.gc(e)]
+            case .PROJ:
+                todo.append(k.exprs.gc(e))
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                pass
     return size
 
 
@@ -868,53 +1040,53 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
         return
     var body = value
     var arity = 0
-    while k.exprs.k(body) == E_LAM:
+    while k.exprs.k(body) == .LAM:
         body = k.exprs.gb(body)
         arity += 1
     var f = k.exprs.app_fn(body)
-    if arity == 0 or k.exprs.k(f) != E_CONST:
+    if arity == 0 or k.exprs.k(f) != .CONST:
         return
     var r = k.env.find(k.exprs.ga(f))
     if r < 0:
         return
     ref c = k.env.consts[r]
-    if c.kind != C_REC or c.k or c.num_motives != 1 or len(c.rule_ctor) != c.num_minors:
+    if c.kind != .REC or c.k or c.num_motives != 1 or len(c.rule_ctor) != c.num_minors:
         return
     var ind = k.env.find(c.induct)
     if ind < 0:
         return
     var sort = k.env.consts[ind].type
-    while k.exprs.k(sort) == E_PI:
+    while k.exprs.k(sort) == .PI:
         sort = k.exprs.gb(sort)
-    if k.exprs.k(sort) != E_SORT or not k.levels.is_not_zero(k.exprs.ga(sort)):
+    if k.exprs.k(sort) != .SORT or not k.levels.is_not_zero(k.exprs.ga(sort)):
         return
     var args = k.exprs.app_args(body)
     if len(args) != c.num_params + 1 + c.num_minors + c.num_indices + 1:
         return
     var major = args[len(args) - 1]
-    if k.exprs.k(major) != E_BVAR:
+    if k.exprs.k(major) != .BVAR:
         return
     var minors = List[Int](capacity=c.num_minors)
     for j in range(c.num_minors):
         var m = args[c.num_params + 1 + j]
         var depth = 0
-        while k.exprs.k(m) == E_LAM:
+        while k.exprs.k(m) == .LAM:
             m = k.exprs.gb(m)
             depth += 1
         var nf = c.rule_nfields[j]
         # The body of the recursor's rule applies the minor premise to the fields and hypotheses.
         var rhs = c.rule_rhs[j]
-        while k.exprs.k(rhs) == E_LAM:
+        while k.exprs.k(rhs) == .LAM:
             rhs = k.exprs.gb(rhs)
         if depth != k.exprs.app_nargs(rhs) or k.exprs.app_nargs(m) != nf:
             return
         # the last field first: field `q` is bound variable `depth - 1 - q`
         for i in range(depth - nf, depth):
             var a = k.exprs.gb(m)
-            if k.exprs.k(a) != E_BVAR or Int(k.exprs.ga(a)) != i:
+            if k.exprs.k(a) != .BVAR or Int(k.exprs.ga(a)) != i:
                 return
             m = k.exprs.ga(m)
-        if k.exprs.k(m) != E_BVAR or Int(k.exprs.ga(m)) < depth:
+        if k.exprs.k(m) != .BVAR or Int(k.exprs.ga(m)) < depth:
             return
         minors.append(arity - 1 - (Int(k.exprs.ga(m)) - depth))
     ci.cases_rec = r
@@ -923,10 +1095,10 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     ci.cases_minors = minors^
 
 
-def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, kind: UInt8, string_prim: Bool = False):
+def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, string_prim: Bool = False):
     """Add a declaration to the environment now and queue its check."""
     var safety = ci.safety
-    ld.tasks.append(Task(k.env.size(), kind, ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
+    ld.tasks.append(Task(k.env.size(), ld.line_no, safety, k.nat_validated, k.env.quot_init, string_prim))
     k.env.add(ci^)
 
 
@@ -942,22 +1114,31 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
-    # the value of an unsafe or partial definition is checked in `finish`
-    var has_value = t.kind == T_DEF or t.kind == T_THM or t.kind == T_OPAQUE
+    var kind = k.env.consts[t.idx].kind
+    var has_value: Bool
+    match kind:
+        case .AXIOM:
+            has_value = False
+        case .DEFN:
+            has_value = t.safety == .SAFE  # else `finish` checks the value
+        case .THM | .OPAQUE:
+            has_value = True
+        case .QUOT | .INDUCT | .CTOR | .REC:
+            raise Error("unexpected declaration")
     var accepted = False
-    if ld.engine != ENGINE_BASE and not t.string_prim:
-        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, t.kind == T_THM)
+    if ld.engine != .BASE and not t.string_prim:
+        accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, kind == .THM)
         k.count_fast(accepted)
-        if accepted and ld.engine == ENGINE_FAST:
+        if accepted and ld.engine == .FAST:
             return
     try:
         check_header_type(k, lps, type, t.safety)
-        if t.kind == T_THM and not is_prop(k, type):
+        if kind == .THM and not is_prop(k, type):
             reject("theorem type is not a proposition")
         if has_value:
             check_value(k, type, value)
         if t.string_prim:
-            if t.kind == T_HEADER:
+            if not has_value:
                 reject("invalid definition for primitive " + k.name_str(name))
             check_string_primitive(k, k.env.consts[t.idx].copy())
     except err:
@@ -1038,8 +1219,13 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
     var first = ld.next_task
     var mark_lc = k.lc_size()
     k.freeze()
+    var claim = max(1, min(CLAIM, n // (8 * ld.jobs)))
+    var i = 0
+    var claimed = 0  # the end of the declarations claimed; `i` is the next of them
     while True:
-        var i = Int(sh.word(0)[].fetch_add(1))
+        if i == claimed:
+            i = Int(sh.word(0)[].fetch_add(Int64(claim)))
+            claimed = i + claim
         if i >= n or i > Int(sh.word(1)[].load()):
             break
         sh.word(at)[].store(Int64(i))
@@ -1065,6 +1251,7 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
         k.exprs.rollback()
         k.lc_truncate(mark_lc)
         sh.byte(done_at + i)[] = 1
+        i += 1
     var c = k.counters()
     for j in range(N_COUNTERS):
         sh.word(at + 3 + j)[].store(Int64(c[j]))
@@ -1229,7 +1416,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
                 c[j] = Int(f.sh.word(HEADER_WORDS + w * WORKER_WORDS + 3 + j)[].load())
             k.add_counters(c, f.base)
     # Every declaration before the verdict must be checked (a worker could die after claiming
-    # one and before recording it).
+    # some and before recording them).
     for i in range(min(fail, n)):
         if f.sh.byte(done_at + i)[] != 1:
             var lost = ld.tasks[ld.next_task + i].copy()
@@ -1275,11 +1462,11 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ld.current = k.name_str(name)
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
-        var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
+        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_AXIOM, name, lps^, type)
+        var ci = ConstInfo(DeclKind.AXIOM, name, lps^, type)
         ci.safety = safety
-        _defer(k, ld, ci^, T_AXIOM)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "def")
     if v >= 0:
@@ -1289,10 +1476,16 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         var sf = j.str_at(v, "safety")
-        var safety = UNSAFE if sf == "unsafe" else (PARTIAL if sf == "partial" else SAFE)
+        var safety = Safety.SAFE
+        if sf == "unsafe":
+            safety = .UNSAFE
+        elif sf == "partial":
+            safety = .PARTIAL
+        elif sf != "safe":
+            raise Error("unknown safety in export: ", sf)
         var hints = _hints(j, v)
         check_header_names(k, name, lps, definition=True)
-        var ci = ConstInfo(C_DEFN, name, lps.copy(), type)
+        var ci = ConstInfo(DeclKind.DEFN, name, lps.copy(), type)
         ci.value = value
         ci.safety = safety
         ci.hint_kind = hints[0]
@@ -1300,11 +1493,11 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
         var string_prim = is_string_primitive(k, name)
         var idx = k.env.size()
-        if safety == SAFE:
+        if safety == .SAFE:
             ci.unfold_first = discards_argument(k, value)
             ci.match_size = match_size(k, value)
             find_cases_on(k, value, ci)
-            _defer(k, ld, ci^, T_DEF, string_prim)
+            _defer(k, ld, ci^, string_prim)
             # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
             # own check fails, that failure comes first anyway.
             if native_nat:
@@ -1312,7 +1505,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         else:
             # unsafe and partial definitions may be (mutually) recursive: their type is checked
             # in order, their value after everything else (`finish`)
-            _defer(k, ld, ci^, T_HEADER, string_prim)
+            _defer(k, ld, ci^, string_prim)
             ld.pending.append(Pending(idx, safety, ld.line_no))
         return
     v = j.get(root, "thm")
@@ -1323,9 +1516,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_THM, name, lps^, type)
+        var ci = ConstInfo(DeclKind.THM, name, lps^, type)
         ci.value = value
-        _defer(k, ld, ci^, T_THM)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "opaque")
     if v >= 0:
@@ -1334,12 +1527,12 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
-        var safety = UNSAFE if j.bool_at(v, "isUnsafe") else SAFE
+        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
         check_header_names(k, name, lps)
-        var ci = ConstInfo(C_OPAQUE, name, lps^, type)
+        var ci = ConstInfo(DeclKind.OPAQUE, name, lps^, type)
         ci.value = value
         ci.safety = safety
-        _defer(k, ld, ci^, T_OPAQUE)
+        _defer(k, ld, ci^)
         return
     v = j.get(root, "quot")
     if v >= 0:
@@ -1348,15 +1541,15 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var ks = j.str_at(v, "kind")
-        var kind = Q_TYPE
+        var kind = QuotKind.TYPE
         if ks == "type":
-            kind = Q_TYPE
+            kind = .TYPE
         elif ks == "ctor":
-            kind = Q_CTOR
+            kind = .CTOR
         elif ks == "lift":
-            kind = Q_LIFT
+            kind = .LIFT
         elif ks == "ind":
-            kind = Q_IND
+            kind = .IND
         else:
             reject("unknown quotient kind: " + ks)
         add_quot(k, name, lps^, type, kind)
@@ -1405,11 +1598,11 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         spec.num_indices = j.int_at(t, "numIndices")
         spec.is_rec = j.bool_at(t, "isRec")
         if k.lean_438_rules:
-            spec.is_impredicative = _required_bool(j, t, "isImpredicative")
-            spec.is_k = _required_bool(j, t, "isK")
-            spec.has_projections = _required_bool(j, t, "hasProjections")
-            spec.has_eta = _required_bool(j, t, "hasEta")
-            spec.has_large_elim = _required_bool(j, t, "hasLargeElim")
+            spec.is_impredicative = j.bool_at(t, "isImpredicative")
+            spec.is_k = j.bool_at(t, "isK")
+            spec.has_projections = j.bool_at(t, "hasProjections")
+            spec.has_eta = j.bool_at(t, "hasEta")
+            spec.has_large_elim = j.bool_at(t, "hasLargeElim")
         else:
             spec.is_reflexive = j.bool_at(t, "isReflexive")
         spec.num_nested = j.int_at(t, "numNested")

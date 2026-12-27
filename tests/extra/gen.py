@@ -15,9 +15,9 @@ their shapes; their good twin is one unbroken environment, and the two that prov
 `∀ p : Prop, p` from a string literal break it in more than one place (see there).
 
 Every test here must be rejected (bad) or accepted (good) by the official kernel too,
-except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel does not check those primitives, and
-leanchecker skips unsafe and partial declarations, invalid UTF-8 and some flags) and the good ones
-in OFFICIAL_REJECTS. To check that against leanchecker:
+except the bad tests in OFFICIAL_ACCEPTS (the C++ kernel checks neither those primitives nor the
+definitions of the Nat operations, and leanchecker skips unsafe and partial declarations, invalid
+UTF-8 and some flags) and the good ones in OFFICIAL_REJECTS. To check that against leanchecker:
     python3 tests/extra/gen.py --check-official PATH/TO/leanchecker
 """
 import json
@@ -106,6 +106,10 @@ class Export:
     def lam(self, binder, dom, body, info="default"):
         return self._expr(("lam", binder, dom, body, info),
                           {"lam": {"binderInfo": info, "body": body, "name": binder, "type": dom}})
+
+    def let(self, binder, type_, value, body):
+        return self._expr(("letE", binder, type_, value, body),
+                          {"letE": {"name": binder, "type": type_, "value": value, "body": body, "nondep": False}})
 
     def nat(self, n):
         return self._expr(("natVal", n), {"natVal": str(n)})
@@ -343,6 +347,25 @@ def const_levels(bad):
     return x
 
 
+def applied_levels(bad, prelude=None):
+    """So are the constants of applications with equal arguments: `ULift.{0, 1} A` is not
+    `ULift.{1, 1} A`, nor, without the prelude, `F.{0} A` `F.{1} A`, where `F.{u} x` is `C.{u} x`."""
+    x = Export()
+    A, c, v = x.name("A"), x.name("c"), x.name("x")
+    one, two = x.lnum(1), x.sort(x.lnum(2))
+    if prelude:
+        x.import_closure(prelude, [("ULift",)])
+        F, rest = x.name("ULift"), (one,)
+    else:
+        C, F, u, rest = x.name("C"), x.name("F"), x.name("u"), ()
+        x.axiom(C, x.pi(v, two, two), [u])
+        x.defn(F, x.pi(v, two, two), x.lam(v, two, x.app(x.const(C, x.lparam(u)), x.bvar(0))), [u])
+    x.axiom(A, two)
+    x.axiom(c, x.app(x.const(F, 0, *rest), x.const(A)))
+    x.defn(x.name("bad" if bad else "good"), x.app(x.const(F, one if bad else 0, *rest), x.const(A)), x.const(c))
+    return x
+
+
 def nat_mod(bad, prelude):
     """Nat.mod on literals computes the remainder: `7 % 2` is 1, so `7 % 2 = 3` has no `rfl` proof."""
     x = Export()
@@ -354,6 +377,30 @@ def nat_mod(bad, prelude):
     stmt = x.app(x.const(x.name("Eq"), one), nat, lhs, rhs)
     proof = x.app(x.const(x.name("Eq", "refl"), one), nat, rhs)
     x.thm(x.name("bad" if bad else "good"), stmt, proof)
+    return x
+
+
+def nat_sub_modified(bad, prelude, helper):
+    """`Nat.sub 3 1 = 2` by `rfl`, with `Nat.sub := fun x y => x` or, with `helper`, an opaque
+    `Nat.pred`, which does not unfold. The official kernel accepts both: it reduces any `Nat.sub`
+    natively."""
+    x = Export()
+    nat, b = x.const(x.name("Nat")), x.name("x")
+    sub, pred = x.name("Nat", "sub"), x.name("Nat", "pred")
+
+    def patch(rec):
+        body = rec.get("def", {})
+        if helper and body.get("name") == pred:
+            del rec["def"], body["hints"], body["safety"]
+            rec["opaque"] = {**body, "isUnsafe": False}
+        elif not helper and body.get("name") == sub:
+            body["value"] = x.lam(b, nat, x.lam(b, nat, x.bvar(1)))
+
+    x.import_closure(prelude, [("Nat", "sub"), ("Eq",)], patch if bad else None)
+    one, two = x.lnum(1), x.nat(2)
+    lhs = x.app(x.const(sub), x.nat(3), x.nat(1))
+    x.thm(x.name("bad" if bad else "good"), x.app(x.const(x.name("Eq"), one), nat, lhs, two),
+          x.app(x.const(x.name("Eq", "refl"), one), nat, two))
     return x
 
 
@@ -1110,8 +1157,7 @@ def let_value(bad):
     """The value of a `let` must have its type: `let y : A := b; c`, where `b : B`."""
     x = _axioms()
     y, A, v = x.name("y"), x.const(x.name("A")), x.const(x.name("b" if bad else "a"))
-    c = x.const(x.name("c"))
-    let = x._expr(("letE", y, A, v, c), {"letE": {"name": y, "type": A, "value": v, "body": c, "nondep": False}})
+    let = x.let(y, A, v, x.const(x.name("c")))
     x.defn(x.name("bad" if bad else "good"), x.const(x.name("C")), let)
     return x
 
@@ -1217,8 +1263,8 @@ def read_variable(bad, unread, inner):
 
 
 def far_variable(bad, inner):
-    """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
-    `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
+    """`Q x` is `P (H fun z… => let y : A := x; y)`, with `H : (A → … → A) → A` and `inner` binders.
+    `Q b` is not `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
     missing variable is noticed."""
     x = Export()
     n, z = x.name, x.name("z")
@@ -1227,7 +1273,7 @@ def far_variable(bad, inner):
     x.axiom(n("a"), A)
     x.axiom(n("b"), A)
     x.axiom(n("P"), x.pi(z, A, x.sort(0)))
-    fun, body = A, x.bvar(inner)
+    fun, body = A, x.let(z, A, x.bvar(inner), x.bvar(0))
     for _ in range(inner):
         fun, body = x.pi(z, A, fun), x.lam(z, A, body)
     x.axiom(n("H"), x.pi(z, fun, A))
@@ -1340,7 +1386,7 @@ def proj_no_projections(bad):
 # -- malformed records -------------------------------------------------------------------
 # Each bad test has one malformed record. The good test has well-formed records of the same kinds.
 # A record with a member the fast decoder (`fast_record`) does not know, here "z", takes the
-# general one; leanchecker's parser rejects those and repeated members, so they are in another file.
+# general one; leanchecker's parser rejects those, so they are in another file.
 
 def _name_record(value, extra=b"", index=2):
     return b'{"in":%d,%b"str":{"pre":0,"str":"%b"}}' % (index, extra, value)
@@ -1353,10 +1399,11 @@ def _parent_record(pre, extra=b"", index=2):
 GOOD_RECORDS = [  # after name 1, level 1 and expression 0
     _name_record(rb"\n", index=2), _name_record(rb"\u00e9", index=3), _name_record(rb"\ud83d\ude00", index=4),
     _name_record(b"\xc3\xa9", index=5), _name_record(b"\xe0\xa0\x80", index=6), _parent_record(b"1", index=7),
-    b'{"ie":1,"bvar":0}', b'{"il":2,"succ":1}',
+    b'{"ie":1,"bvar":0}', b'{"ie":2,"bvar":1048574}', b'{"il":2,"succ":1}',
 ]
 GOOD_GENERAL_RECORDS = [
-    _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+    _parent_record(b"0", b'"z":0,', index=2), b'{"il":2,"z":0,"max":[0,1]}',
+    b'{"ie":1, "bvar":1048574}',
 ]
 BAD_RECORDS = {
     "json-escape": _name_record(rb"\q"),
@@ -1375,13 +1422,18 @@ BAD_RECORDS = {
     "integer-int64-general": _parent_record(b"9223372036854775808", b'"z":0,'),
     "integer-negative": _parent_record(b"-1"),
     "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
-    "bvar-range": b'{"ie":1,"bvar":4294967295}',
+    "bvar-range": b'{"ie":1,"bvar":1048575}',
+    "bvar-range-general": b'{"ie":1, "bvar":1048575}',
     "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
     "undefined-index": _parent_record(b"7"),
     "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',
     "two-indices-in": b'{"ie":1,"in":2,"str":{"pre":0,"str":"y"}}',
     "two-indices-il": b'{"ie":1,"il":2,"succ":1}',
     "two-indices-general": _name_record(b"y", b'"z":0,"ie":1,'),
+    "repeated-member": _parent_record(b'0,"pre":0'),
+    "repeated-member-general": _parent_record(b'0,"pre":0', b'"z":0,'),
+    "two-bodies": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":0,"type":0},'
+                  b'"thm":{"all":[0],"levelParams":[],"name":0,"type":0,"value":0}}',
     "level-operands": b'{"il":2,"z":0,"max":[0,1,0]}',
     "metadata-twice": json.dumps(META).encode(),
 }
@@ -1759,8 +1811,12 @@ def untaken_endless_type(bad, prelude):
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
+    "applied-levels-definition": lambda bad, prelude: applied_levels(bad),
+    "applied-levels-inductive": applied_levels,
     "ctor-param-lambda": ctor_param_lambda,
     "nat-mod-literal": nat_mod,
+    "nat-sub-modified": lambda bad, prelude: nat_sub_modified(bad, prelude, False),
+    "nat-sub-opaque-helper": lambda bad, prelude: nat_sub_modified(bad, prelude, True),
     "prop-structure-eta": prop_structure_eta,
     "rec-levels": rec_levels,
     "missing-level-nested": lambda bad, prelude: rec_levels(bad, prelude, missing=True),
@@ -1852,6 +1908,7 @@ TESTS = {
 
 # Bad tests that leanchecker accepts (see above).
 OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "primitive-ctor-name",
+                    "nat-sub-modified", "nat-sub-opaque-helper",
                     "missing-level-projection", "missing-level-unit-like",
                     "loose-unsafe-value", "loose-partial-value",
                     "json-low-surrogate-first", "json-high-surrogate-alone", "json-utf8-lead",
@@ -1860,7 +1917,7 @@ OFFICIAL_ACCEPTS = {*PRIMITIVE_DOCS, "bool-shape", "primitive-inductive-name", "
                     "flag-no-projections", "flag-mutual-impredicative", "flag-mutual-k",
                     "flag-impredicative-large", "flag-large-elim"}
 
-# Good tests that leanchecker 4.36 rejects: its parser takes no unknown or repeated member, and byte
+# Good tests that leanchecker 4.36 rejects: its parser takes no unknown member, and byte
 # array literals and Prop recursors without rules are newer.
 OFFICIAL_REJECTS = {"records-general", "byte-array-digits", "flag-impredicative-type",
                     "flag-large-elim"}

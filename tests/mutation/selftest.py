@@ -3,7 +3,7 @@
 
     python3 tests/mutation/selftest.py [--tests tests/arena] [--extra-tests tests/extra]
                                        [--jobs N] [--timeout SECONDS]
-                                       [--filter SUBSTRING] [--all-killers] [--list]
+                                       [--filter SUBSTRING] [--shard I/N] [--all-killers] [--list]
                                        [--json build/mutation-report.json]
 
 Mutants:
@@ -11,8 +11,8 @@ Mutants:
     src/mojolean is replaced, one at a time, by `pass`. Each must start its own line; the
     run fails if the source has a rejection in any other form, so none is missed silently;
   * the hand-written mutants in tests/mutation/mutants.py, which weaken rules that are
-    not a single rejection (definitional equality, reduction, universe levels). Those of the
-    fast engine run with `--engine fast`, the others with `--engine base`, and the unmutated
+    not a single rejection (definitional equality, reduction, universe levels). Those named
+    `fast-` run with `--engine fast`, the others with `--engine base`, and the unmutated
     control with `--engine both`.
 
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
@@ -54,7 +54,6 @@ sys.path.insert(0, str(HERE))
 from mutants import MUTANTS  # noqa: E402
 
 PKG = "mojolean"
-FAST_FILES = ("fast.mojo", "values.mojo")  # their mutants run with `--engine fast`
 REJECT_START = re.compile(r'^(?P<indent>[ \t]*)(?:reject\(|raise Error\("REJECT:)', re.M)
 DEF_LINE = re.compile(r"^[ \t]*def (\w+)", re.M)
 
@@ -268,7 +267,7 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
         res["status"] = "control"
     else:
         stop = not args.all_killers
-        options = ("--engine", "fast" if mutant["file"] in FAST_FILES else "base")
+        options = ("--engine", "fast" if mutant["id"].startswith("fast-") else "base")
         for kind, tests in (("bad", bad), ("good", good)):
             if kind == "good" and res["killers"] and stop:
                 break
@@ -306,6 +305,14 @@ def compare(results: list, expected: dict) -> list:
     return problems
 
 
+def shard(text: str) -> slice:
+    """The mutants of part I of N, for `I/N` with I from 0."""
+    i, n = map(int, text.split("/"))
+    if not 0 <= i < n:
+        raise ValueError(text)
+    return slice(i, None, n)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--tests", default=str(ROOT / "tests" / "arena"))
@@ -318,11 +325,11 @@ def main(argv=None) -> int:
     ap.add_argument("--quick-good", default=str(HERE / "quick-good.txt"),
                     help="the good tests every mutant runs, one per line")
     ap.add_argument("--filter", default="", help="only mutants whose id contains this")
+    ap.add_argument("--shard", type=shard, default="0/1", help="only part I of N of them, as I/N with I from 0")
     ap.add_argument("--all-killers", action="store_true", help="run every test on caught mutants too")
     ap.add_argument("--list", action="store_true", help="list the mutants and exit")
     ap.add_argument("--keep", action="store_true", help="keep the mutant builds")
     ap.add_argument("--workdir", default=str(ROOT / "build" / "mutants"))
-    ap.add_argument("--shard", default="0/1", help="I/N: every Nth mutant from the Ith")
     ap.add_argument("--expected", default=str(HERE / "expected.json"))
     ap.add_argument("--json", default=str(ROOT / "build" / "mutation-report.json"))
     args = ap.parse_args(argv)
@@ -338,9 +345,7 @@ def main(argv=None) -> int:
             print(f"{m['id']:<90} {m['why']}")
         print(f"{len(muts)} mutants")
         return 0
-    selected = [m for m in muts if args.filter in m["id"]]
-    shard, shards = map(int, args.shard.split("/"))
-    selected = selected[shard::shards]
+    selected = [m for m in muts if args.filter in m["id"]][args.shard]
     if not selected:
         print(f"selftest: FAIL: no mutant matches {args.filter!r}")
         return 1
@@ -397,10 +402,12 @@ def main(argv=None) -> int:
         return 1
     print(f"control: OK; mutants also run the {len(quick_good)} good tests in {args.quick_good}")
 
+    # a caught mutant stops at the test that catches it, so the fast tests go first
+    bad, good = (sorted(tests, key=lambda t: control["secs_by_test"][t[0]]) for tests in (suite["bad"], quick_good))
     print(f"running {len(selected)} mutants, {args.jobs} at a time")
     results = []
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futs = [pool.submit(evaluate, m, files, suite["bad"], quick_good, args, mojo, control) for m in selected]
+        futs = [pool.submit(evaluate, m, files, bad, good, args, mojo, control) for m in selected]
         for fut in cf.as_completed(futs):
             r = fut.result()
             results.append(r)
@@ -418,8 +425,7 @@ def main(argv=None) -> int:
             print(f"  {r['status']:<11} {r['id']}\n              {r['why']}")
             for name, msg in list(r["changed"].items())[:3]:
                 print(f"              {name}: {msg[:140]}")
-    scoped = {k: v for k, v in expected.items() if k in {m["id"] for m in selected}}
-    problems = compare(results, scoped)
+    problems = compare(results, expected)
     if stale:
         problems += [f"{s}: listed in expected.json but no such mutant exists" for s in stale]
     print(f"report: {args.json}")
