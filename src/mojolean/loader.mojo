@@ -460,9 +460,11 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             code = 4 if j.c_is(key, "max") else 5
             j.c_expect(91)
             x1 = j.c_int()
-            _ = j.c_more(93)
+            if not j.c_more(93):
+                return False
             x2 = j.c_int()
-            _ = j.c_more(93)
+            if j.c_more(93):
+                return False
         elif j.c_is(key, "param"):
             code = 6
             x1 = j.c_int()
@@ -470,6 +472,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             return False
         if not j.c_more(125):
             break
+    j.c_end()
     if which == 1:
         var id: UInt32
         if code == 1:

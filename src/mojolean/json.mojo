@@ -158,9 +158,7 @@ struct Json(Movable):
         self.pos = start
         self.end = end
         var root = self._value()
-        self._ws()
-        if self.pos != self.end:
-            raise Error("trailing characters in JSON record")
+        self.c_end()
         return root
 
     def _new(mut self, k: JsonKind) -> Int:
@@ -351,6 +349,12 @@ struct Json(Movable):
         debug_assert(0 <= start and end <= len(self.buf))
         self.pos = start
         self.end = end
+
+    def c_end(mut self) raises:
+        """Check that the record ends here."""
+        self._ws()
+        if self.pos != self.end:
+            raise Error("trailing characters in JSON record")
 
     def c_expect(mut self, c: UInt8) raises:
         self._expect(c)

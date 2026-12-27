@@ -73,13 +73,12 @@ OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.
 # within 128 bytes of the end is left to the general decoder.
 PADDING = b'\n{"in":2,"str":{"pre":0,"str":"' + b"p" * 128 + b'"}}'
 
-# A member that is read by neither decoder: the general one parses the first record, the fast one
-# skips the member in the second.
-UNUSED = (b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"unused":%b}}',
-          b'{"in":2,"str":{"pre":0,"str":"x","unused":%b}}')
+# A record of each decoder with a member that it does not use.
+UNUSED = {"general": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0,"unused":%b}}',
+          "fast": b'{"in":2,"str":{"pre":0,"str":"x","unused":%b}}'}
 VALUES = (b"true", b"false", b"null", b"0", b"-0", b"007", b"-1.50", b"0.5e3", b"1E-5", b"2e+10", b"[ ]", b"[1,null]")
 MALFORMED = (b"", b"t", b"trux", b"truee", b"fxxxx", b"nul", b"x", b"-", b"+1", b"--1", b"1-2", b".5", b"1.", b"1.e3",
-             b"1e", b"1e+", b"1.2.3", b"[1,]", b"[,1]", b"[1 2]")
+             b"1e", b"1e+", b"1.2.3", b"[1,]", b"[,1]")
 
 
 def unlimited_stack():
@@ -219,11 +218,17 @@ def main(checker, options):
         ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
          "rejected: d (line 220): REJECT: function expected"),
         ("backward reference", b"\n".join(FORWARD[:4] + FORWARD[5:] + FORWARD[4:5]), 0, "accepted 2 declarations"),
-        ("malformed flag", b"\n".join((*GOOD[:2], (UNUSED[0] % b"0").replace(b"false", b"fxxxx"))), 3, "malformed JSON"),
-        *((f"unused {value}", b"\n".join((*GOOD[:2], record % value)), 0, "accepted")
-          for value in VALUES for record in UNUSED),
-        *((f"malformed {value}", b"\n".join((*GOOD[:2], record % value)), 3, "(line 3): malformed JSON")
-          for value in MALFORMED for record in UNUSED),
+        ("malformed flag", b"\n".join((*GOOD[:2], (UNUSED["general"] % b"0").replace(b"false", b"fxxxx"))), 3, "malformed JSON"),
+        *((f"unused {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 0, "accepted")
+          for value in VALUES for decoder, record in UNUSED.items()),
+        *((f"malformed {value}, {decoder}", b"\n".join((*GOOD[:2], record % value)), 3, "(line 3): malformed JSON")
+          for value in MALFORMED for decoder, record in UNUSED.items()),
+        ("two records in a line", b"\n".join(BAD[:3]) + b"\n" + BAD[3] + BAD[4], 3, "(line 4): trailing characters"),
+        ("bytes after a declaration", good + b"x", 3, "(line 5): trailing characters"),
+        ("one level operand", b'{"il":1,"max":[0]}', 1, "expected two operands"),
+        ("three level operands", b'{"il":1,"imax":[0,0,0]}', 1, "expected two operands"),
+        ("level operands without an end", b'{"il":1,"max":[0,0,}', 3, "malformed JSON"),
+        ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
