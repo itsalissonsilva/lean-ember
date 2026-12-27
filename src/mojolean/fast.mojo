@@ -12,7 +12,7 @@ from std.bit import count_leading_zeros, count_trailing_zeros
 from std.sys import get_defined_int, is_defined
 from mojolean.kernel import Kernel
 from mojolean.hashmap import EMPTY32
-from mojolean.store import NONE, L_PARAM, L_SUCC, L_MAX
+from mojolean.store import NONE
 from mojolean.env import (
     C_DEFN, C_INDUCT, C_CTOR, C_REC, C_QUOT, H_REGULAR, SAFE, UNSAFE, PARTIAL
 )
@@ -187,19 +187,22 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
     var kind = k.levels.k(l)
     var a = k.levels.ga(l)
     var r = l
-    if kind == L_PARAM:
-        ref lparams = k.env.consts[Int(k.vals.envs.at(root).a)].lparams
-        for i in range(len(lparams)):
-            if lparams[i] == a:
-                r = k.lls.at(k.vals.envs.at(root).b, i)
-                break
-        walked(k, len(k.env.consts[Int(k.vals.envs.at(root).a)].lparams))
-    elif kind == L_SUCC:
-        r = k.levels.succ(level_in(k, a, root))
-    else:
-        var x = level_in(k, a, root)
-        var y = level_in(k, k.levels.gb(l), root)
-        r = k.levels.max_simp(x, y) if kind == L_MAX else k.levels.imax_simp(x, y)
+    match kind:
+        case .ZERO:
+            pass
+        case .PARAM:
+            ref lparams = k.env.consts[Int(k.vals.envs.at(root).a)].lparams
+            for i in range(len(lparams)):
+                if lparams[i] == a:
+                    r = k.lls.at(k.vals.envs.at(root).b, i)
+                    break
+            walked(k, len(k.env.consts[Int(k.vals.envs.at(root).a)].lparams))
+        case .SUCC:
+            r = k.levels.succ(level_in(k, a, root))
+        case .MAX | .IMAX:
+            var x = level_in(k, a, root)
+            var y = level_in(k, k.levels.gb(l), root)
+            r = k.levels.max_simp(x, y) if kind == .MAX else k.levels.imax_simp(x, y)
     k.vals.depth -= 1
     k.vals.level.put(key, r)
     return r

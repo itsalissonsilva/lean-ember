@@ -16,37 +16,37 @@ comptime NONE: UInt32 = 0xFFFFFFFF
 # Names
 # ---------------------------------------------------------------------------
 
-comptime NAME_ANON: UInt8 = 0
-comptime NAME_STR: UInt8 = 1
-comptime NAME_NUM: UInt8 = 2
+enum NameKind(Equatable, TrivialRegisterPassable):
+    case ANON
+    case STR
+    case NUM
 
 
 struct NameTable(Movable):
     var parent: List[UInt32]
-    var kind: List[UInt8]
+    var kind: List[NameKind]
     var sval: List[String]
     var nval: List[UInt64]
     var index: Dict[String, UInt32]
 
     def __init__(out self):
         self.parent = List[UInt32]()
-        self.kind = List[UInt8]()
+        self.kind = List[NameKind]()
         self.sval = List[String]()
         self.nval = List[UInt64]()
         self.index = Dict[String, UInt32]()
         self.parent.append(0)
-        self.kind.append(NAME_ANON)
+        self.kind.append(.ANON)
         self.sval.append(String(""))
         self.nval.append(0)
 
     def mk_str(mut self, p: UInt32, s: String) -> UInt32:
         var key = String(p) + ":" + s
-        var found = self.index.get(key)
-        if found:
-            return found.value()
+        if case .some(id) = self.index.get(key):
+            return id
         var id = UInt32(len(self.kind))
         self.parent.append(p)
-        self.kind.append(NAME_STR)
+        self.kind.append(.STR)
         self.sval.append(s)
         self.nval.append(0)
         self.index[key] = id
@@ -54,12 +54,11 @@ struct NameTable(Movable):
 
     def mk_num(mut self, p: UInt32, n: UInt64) -> UInt32:
         var key = String(p) + "#" + String(n)
-        var found = self.index.get(key)
-        if found:
-            return found.value()
+        if case .some(id) = self.index.get(key):
+            return id
         var id = UInt32(len(self.kind))
         self.parent.append(p)
-        self.kind.append(NAME_NUM)
+        self.kind.append(.NUM)
         self.sval.append(String(""))
         self.nval.append(n)
         self.index[key] = id
@@ -78,7 +77,7 @@ struct NameTable(Movable):
         var parts = List[String]()
         var cur = id
         while cur != 0:
-            if self.kind[Int(cur)] == NAME_STR:
+            if self.kind[Int(cur)] == .STR:
                 parts.append(self.sval[Int(cur)])
             else:
                 parts.append(String(self.nval[Int(cur)]))
@@ -97,13 +96,13 @@ struct NameTable(Movable):
         if b == 0:
             return a
         var p = self.append(a, self.parent[Int(b)])
-        if self.kind[Int(b)] == NAME_STR:
+        if self.kind[Int(b)] == .STR:
             var s = self.sval[Int(b)]
             return self.mk_str(p, s)
         return self.mk_num(p, self.nval[Int(b)])
 
     def append_index_after(mut self, n: UInt32, idx: Int) -> UInt32:
-        if self.kind[Int(n)] == NAME_STR:
+        if self.kind[Int(n)] == .STR:
             var s = self.sval[Int(n)] + "_" + String(idx)
             return self.mk_str(self.parent[Int(n)], s)
         return self.mk_str(n, "_" + String(idx))
@@ -114,7 +113,7 @@ struct NameTable(Movable):
         if n == 0:
             return 0
         var p = self.replace_prefix(self.parent[Int(n)], pre, new)
-        if self.kind[Int(n)] == NAME_STR:
+        if self.kind[Int(n)] == .STR:
             var s = self.sval[Int(n)]
             return self.mk_str(p, s)
         return self.mk_num(p, self.nval[Int(n)])
@@ -126,79 +125,106 @@ struct NameTable(Movable):
             return False
         while self.parent[Int(cur)] != 0:
             cur = self.parent[Int(cur)]
-        return self.kind[Int(cur)] == NAME_STR and self.sval[Int(cur)] == first
+        return self.kind[Int(cur)] == .STR and self.sval[Int(cur)] == first
 
 
 # ---------------------------------------------------------------------------
 # Universe levels
 # ---------------------------------------------------------------------------
 
-comptime L_ZERO: UInt8 = 0
-comptime L_SUCC: UInt8 = 1
-comptime L_MAX: UInt8 = 2
-comptime L_IMAX: UInt8 = 3
-comptime L_PARAM: UInt8 = 4
+enum LevelKind(Equatable, TrivialRegisterPassable):
+    case ZERO
+    case SUCC
+    case MAX
+    case IMAX
+    case PARAM
+
+    def order(self) -> UInt8:
+        """Its place in Lean's `level_kind`. `LevelStore.normalize` sorts by it, and `mk` has it in
+        its keys, in 4 bits."""
+        match self:
+            case .ZERO:
+                return 0
+            case .SUCC:
+                return 1
+            case .MAX:
+                return 2
+            case .IMAX:
+                return 3
+            case .PARAM:
+                return 4
 
 
-# What is known of a level for every assignment of its parameters, and where counting its nodes ends.
-comptime LEVEL_ZERO: UInt8 = 1
-comptime LEVEL_POSITIVE: UInt8 = 2
+enum LevelSign(Equatable, TrivialRegisterPassable):
+    """What is known of a level for every assignment of its parameters."""
+
+    case ZERO
+    case POSITIVE
+    case UNKNOWN
+
+
 comptime MAX_VISITS = 1 << 40
+"""Where counting the nodes of a level ends."""
 
 
 struct LevelStore(Movable):
-    var kind: List[UInt8]
+    var kind: List[LevelKind]
     var a: List[UInt32]
     var b: List[UInt32]
     var hasp: List[Bool]
     # What would otherwise need a walk of the level, which may be a large tree of few nodes.
     var bases: List[UInt32]  # without its outer `succ`s
     var offsets: List[UInt32]  # how many those are
-    var signs: List[UInt8]  # LEVEL_ZERO, LEVEL_POSITIVE or neither
+    var signs: List[LevelSign]
     var visits: List[Int]  # nodes of its tree, the right side of an `imax` counted twice, up to MAX_VISITS
     var index: U64Map
     var norm_cache: U32Map
 
     def __init__(out self):
-        self.kind = List[UInt8]()
+        self.kind = List[LevelKind]()
         self.a = List[UInt32]()
         self.b = List[UInt32]()
         self.hasp = List[Bool]()
         self.bases = List[UInt32]()
         self.offsets = List[UInt32]()
-        self.signs = List[UInt8]()
+        self.signs = List[LevelSign]()
         self.visits = List[Int]()
         self.index = U64Map()
         self.norm_cache = U32Map()
-        _ = self.mk(L_ZERO, 0, 0)
+        _ = self.mk(.ZERO, 0, 0)
 
-    def mk(mut self, k: UInt8, a: UInt32, b: UInt32) -> UInt32:
-        var key = (UInt64(k) << 60) | (UInt64(a) << 30) | UInt64(b)
+    def mk(mut self, k: LevelKind, a: UInt32, b: UInt32) -> UInt32:
+        var key = (UInt64(k.order()) << 60) | (UInt64(a) << 30) | UInt64(b)
         var found = self.index.get(key)
         if found != EMPTY32:
             return found
         var id = UInt32(len(self.kind))
-        var hp = k == L_PARAM
+        var hp = False
         var base = id
         var offset = UInt32(0)
-        var sign = LEVEL_ZERO if k == L_ZERO else UInt8(0)
+        var sign = LevelSign.UNKNOWN
         var visits = 1
-        if k == L_SUCC:
-            hp = self.hasp[Int(a)]
-            base = self.bases[Int(a)]
-            offset = self.offsets[Int(a)] + 1
-            sign = LEVEL_POSITIVE
-            visits += self.visits[Int(a)]
-        elif k == L_MAX or k == L_IMAX:
-            hp = self.hasp[Int(a)] or self.hasp[Int(b)]
-            var x = self.signs[Int(a)]
-            var y = self.signs[Int(b)]
-            sign = y
-            visits += self.visits[Int(a)] + self.visits[Int(b)]
-            if k == L_IMAX:
-                visits += self.visits[Int(b)]
-            elif x == LEVEL_POSITIVE or y == LEVEL_ZERO:
-                sign = x
+        match k:
+            case .ZERO:
+                sign = .ZERO
+            case .PARAM:
+                hp = True
+            case .SUCC:
+                hp = self.hasp[Int(a)]
+                base = self.bases[Int(a)]
+                offset = self.offsets[Int(a)] + 1
+                sign = .POSITIVE
+                visits += self.visits[Int(a)]
+            case .MAX | .IMAX:
+                hp = self.hasp[Int(a)] or self.hasp[Int(b)]
+                var x = self.signs[Int(a)]
+                var y = self.signs[Int(b)]
+                sign = y
+                visits += self.visits[Int(a)] + self.visits[Int(b)]
+                if k == .IMAX:
+                    visits += self.visits[Int(b)]
+                elif x == .POSITIVE or y == .ZERO:
+                    sign = x
         self.kind.append(k)
         self.a.append(a)
         self.b.append(b)
@@ -223,7 +249,7 @@ struct LevelStore(Movable):
         return self.b[j]
 
     @always_inline
-    def k(self, l: UInt32) -> UInt8:
+    def k(self, l: UInt32) -> LevelKind:
         return self.kind[Int(l)]
 
     @always_inline
@@ -234,16 +260,16 @@ struct LevelStore(Movable):
         return 0
 
     def succ(mut self, l: UInt32) -> UInt32:
-        return self.mk(L_SUCC, l, 0)
+        return self.mk(.SUCC, l, 0)
 
     def max_raw(mut self, x: UInt32, y: UInt32) -> UInt32:
-        return self.mk(L_MAX, x, y)
+        return self.mk(.MAX, x, y)
 
     def imax_raw(mut self, x: UInt32, y: UInt32) -> UInt32:
-        return self.mk(L_IMAX, x, y)
+        return self.mk(.IMAX, x, y)
 
     def param(mut self, n: UInt32) -> UInt32:
-        return self.mk(L_PARAM, n, 0)
+        return self.mk(.PARAM, n, 0)
 
     def succ_n(mut self, l: UInt32, n: Int) -> UInt32:
         var r = l
@@ -262,11 +288,11 @@ struct LevelStore(Movable):
 
     def is_not_zero(self, l: UInt32) -> Bool:
         """True if `l` is non-zero for every assignment of its parameters."""
-        return self.signs[Int(l)] == LEVEL_POSITIVE
+        return self.signs[Int(l)] == .POSITIVE
 
     def is_always_zero(self, l: UInt32) -> Bool:
         """True if `l` is zero for every assignment of its parameters."""
-        return self.signs[Int(l)] == LEVEL_ZERO
+        return self.signs[Int(l)] == .ZERO
 
     def max_simp(mut self, l1: UInt32, l2: UInt32) -> UInt32:
         """`max` with the C++ kernel's local simplifications."""
@@ -278,7 +304,7 @@ struct LevelStore(Movable):
             return l2
         if l2 == 0:
             return l1
-        if self.kind[Int(l2)] == L_MAX and (self.ga(l2) == l1 or self.gb(l2) == l1):
+        if self.kind[Int(l2)] == .MAX and (self.ga(l2) == l1 or self.gb(l2) == l1):
             return l2
         if self.base(l1) == self.base(l2):
             return l1 if self.offset(l1) > self.offset(l2) else l2
@@ -299,24 +325,26 @@ struct LevelStore(Movable):
         if not self.hasp[Int(l)]:
             return l
         var k = self.kind[Int(l)]
-        if k == L_PARAM:
-            var n = self.ga(l)
-            for i in range(len(params)):
-                if params[i] == n:
-                    return vals[i]
-            return l
-        if k == L_SUCC:
-            return self.succ(self.instantiate(self.ga(l), params, vals))
-        var x = self.instantiate(self.ga(l), params, vals)
-        var y = self.instantiate(self.gb(l), params, vals)
-        if k == L_MAX:
-            return self.max_simp(x, y)
-        return self.imax_simp(x, y)
+        match k:
+            case .ZERO:
+                return l
+            case .PARAM:
+                var n = self.ga(l)
+                for i in range(len(params)):
+                    if params[i] == n:
+                        return vals[i]
+                return l
+            case .SUCC:
+                return self.succ(self.instantiate(self.ga(l), params, vals))
+            case .MAX | .IMAX:
+                var x = self.instantiate(self.ga(l), params, vals)
+                var y = self.instantiate(self.gb(l), params, vals)
+                return self.max_simp(x, y) if k == .MAX else self.imax_simp(x, y)
 
     # -- normalization and comparison, following the C++ kernel (level.cpp) --
 
     def _push_max_args(self, l: UInt32, mut out: List[UInt32]):
-        if self.kind[Int(l)] == L_MAX:
+        if self.kind[Int(l)] == .MAX:
             self._push_max_args(self.ga(l), out)
             self._push_max_args(self.gb(l), out)
         else:
@@ -331,8 +359,8 @@ struct LevelStore(Movable):
             var k1 = self.kind[Int(l1)]
             var k2 = self.kind[Int(l2)]
             if k1 != k2:
-                return k1 < k2
-            if k1 == L_PARAM:
+                return k1.order() < k2.order()
+            if k1 == .PARAM:
                 return self.ga(l1) < self.ga(l2)
             if self.ga(l1) != self.ga(l2):
                 return self._norm_lt(self.ga(l1), self.ga(l2))
@@ -345,66 +373,66 @@ struct LevelStore(Movable):
             return cached
         var r = self.base(l)
         var k = self.offset(l)
-        var rk = self.kind[Int(r)]
         var result: UInt32
-        if rk == L_ZERO or rk == L_PARAM:
-            result = l
-        elif rk == L_IMAX:
-            var l1 = self.normalize(self.ga(r))
-            var l2 = self.normalize(self.gb(r))
-            result = self.succ_n(self.imax_simp(l1, l2), k)
-        else:
-            var todo = List[UInt32]()
-            self._push_max_args(r, todo)
-            var args = List[UInt32]()
-            for i in range(len(todo)):
-                self._push_max_args(self.normalize(todo[i]), args)
-            # insertion sort by _norm_lt
-            for i in range(1, len(args)):
-                var v = args[i]
-                var j = i - 1
-                while j >= 0 and self._norm_lt(v, args[j]):
-                    args[j + 1] = args[j]
-                    j -= 1
-                args[j + 1] = v
-            var rargs = List[UInt32]()
-            var i = 0
-            if self.is_explicit(args[i]):
-                while i + 1 < len(args) and self.is_explicit(args[i + 1]):
-                    i += 1
-                var kk = self.offset(args[i])
-                var j = i + 1
-                while j < len(args):
-                    if self.offset(args[j]) >= kk:
-                        break
-                    j += 1
-                if j < len(args):
-                    i += 1
-            rargs.append(args[i])
-            var prev_base = self.base(args[i])
-            var prev_off = self.offset(args[i])
-            i += 1
-            while i < len(args):
-                var cb = self.base(args[i])
-                var co = self.offset(args[i])
-                if prev_base == cb:
-                    if prev_off < co:
-                        prev_off = co
-                        _ = rargs.pop()
-                        rargs.append(args[i])
-                else:
-                    prev_base = cb
-                    prev_off = co
-                    rargs.append(args[i])
+        match self.kind[Int(r)]:
+            case .ZERO | .PARAM | .SUCC:  # a base is not a `succ`
+                result = l
+            case .IMAX:
+                var l1 = self.normalize(self.ga(r))
+                var l2 = self.normalize(self.gb(r))
+                result = self.succ_n(self.imax_simp(l1, l2), k)
+            case .MAX:
+                var todo = List[UInt32]()
+                self._push_max_args(r, todo)
+                var args = List[UInt32]()
+                for i in range(len(todo)):
+                    self._push_max_args(self.normalize(todo[i]), args)
+                # insertion sort by _norm_lt
+                for i in range(1, len(args)):
+                    var v = args[i]
+                    var j = i - 1
+                    while j >= 0 and self._norm_lt(v, args[j]):
+                        args[j + 1] = args[j]
+                        j -= 1
+                    args[j + 1] = v
+                var rargs = List[UInt32]()
+                var i = 0
+                if self.is_explicit(args[i]):
+                    while i + 1 < len(args) and self.is_explicit(args[i + 1]):
+                        i += 1
+                    var kk = self.offset(args[i])
+                    var j = i + 1
+                    while j < len(args):
+                        if self.offset(args[j]) >= kk:
+                            break
+                        j += 1
+                    if j < len(args):
+                        i += 1
+                rargs.append(args[i])
+                var prev_base = self.base(args[i])
+                var prev_off = self.offset(args[i])
                 i += 1
-            for t in range(len(rargs)):
-                rargs[t] = self.succ_n(rargs[t], k)
-            var acc = rargs[len(rargs) - 1]
-            var t2 = len(rargs) - 2
-            while t2 >= 0:
-                acc = self.max_raw(rargs[t2], acc)
-                t2 -= 1
-            result = acc
+                while i < len(args):
+                    var cb = self.base(args[i])
+                    var co = self.offset(args[i])
+                    if prev_base == cb:
+                        if prev_off < co:
+                            prev_off = co
+                            _ = rargs.pop()
+                            rargs.append(args[i])
+                    else:
+                        prev_base = cb
+                        prev_off = co
+                        rargs.append(args[i])
+                    i += 1
+                for t in range(len(rargs)):
+                    rargs[t] = self.succ_n(rargs[t], k)
+                var acc = rargs[len(rargs) - 1]
+                var t2 = len(rargs) - 2
+                while t2 >= 0:
+                    acc = self.max_raw(rargs[t2], acc)
+                    t2 -= 1
+                result = acc
         self.norm_cache.put(l, result)
         return result
 
@@ -430,22 +458,24 @@ struct LevelStore(Movable):
     def _collect_imax_params(self, l: UInt32, under: Bool, mut out: List[UInt32]):
         if not self.hasp[Int(l)]:
             return
-        var k = self.kind[Int(l)]
-        if k == L_PARAM:
-            if under:
-                var n = self.ga(l)
-                for i in range(len(out)):
-                    if out[i] == n:
-                        return
-                out.append(n)
-        elif k == L_SUCC:
-            self._collect_imax_params(self.ga(l), under, out)
-        elif k == L_MAX:
-            self._collect_imax_params(self.ga(l), under, out)
-            self._collect_imax_params(self.gb(l), under, out)
-        else:
-            self._collect_imax_params(self.ga(l), under, out)
-            self._collect_imax_params(self.gb(l), True, out)
+        match self.kind[Int(l)]:
+            case .ZERO:
+                pass
+            case .PARAM:
+                if under:
+                    var n = self.ga(l)
+                    for i in range(len(out)):
+                        if out[i] == n:
+                            return
+                    out.append(n)
+            case .SUCC:
+                self._collect_imax_params(self.ga(l), under, out)
+            case .MAX:
+                self._collect_imax_params(self.ga(l), under, out)
+                self._collect_imax_params(self.gb(l), under, out)
+            case .IMAX:
+                self._collect_imax_params(self.ga(l), under, out)
+                self._collect_imax_params(self.gb(l), True, out)
 
     def _mp(
         self,
@@ -458,45 +488,45 @@ struct LevelStore(Movable):
         add: Int,
     ):
         """Accumulate the max-plus form of succ^add(l) into (const, params/offs)."""
-        var k = self.kind[Int(l)]
-        if k == L_ZERO:
-            if add > const:
-                const = add
-        elif k == L_SUCC:
-            self._mp(self.ga(l), split, mask, const, params, offs, add + 1)
-        elif k == L_MAX:
-            self._mp(self.ga(l), split, mask, const, params, offs, add)
-            self._mp(self.gb(l), split, mask, const, params, offs, add)
-        elif k == L_IMAX:
-            var c2 = 0
-            var p2 = List[UInt32]()
-            var o2 = List[Int]()
-            self._mp(self.gb(l), split, mask, c2, p2, o2, 0)
-            if c2 == 0 and len(p2) == 0:
+        match self.kind[Int(l)]:
+            case .ZERO:
                 if add > const:
                     const = add
-            else:
+            case .SUCC:
+                self._mp(self.ga(l), split, mask, const, params, offs, add + 1)
+            case .MAX:
                 self._mp(self.ga(l), split, mask, const, params, offs, add)
                 self._mp(self.gb(l), split, mask, const, params, offs, add)
-        else:
-            var n = self.ga(l)
-            var off = add
-            for i in range(len(split)):
-                if split[i] == n:
-                    if (mask >> i) & 1 == 0:
-                        if add > const:
-                            const = add
+            case .IMAX:
+                var c2 = 0
+                var p2 = List[UInt32]()
+                var o2 = List[Int]()
+                self._mp(self.gb(l), split, mask, c2, p2, o2, 0)
+                if c2 == 0 and len(p2) == 0:
+                    if add > const:
+                        const = add
+                else:
+                    self._mp(self.ga(l), split, mask, const, params, offs, add)
+                    self._mp(self.gb(l), split, mask, const, params, offs, add)
+            case .PARAM:
+                var n = self.ga(l)
+                var off = add
+                for i in range(len(split)):
+                    if split[i] == n:
+                        if (mask >> i) & 1 == 0:
+                            if add > const:
+                                const = add
+                            return
+                        off = add + 1
+                if off > const:
+                    const = off
+                for i in range(len(params)):
+                    if params[i] == n:
+                        if off > offs[i]:
+                            offs[i] = off
                         return
-                    off = add + 1
-            if off > const:
-                const = off
-            for i in range(len(params)):
-                if params[i] == n:
-                    if off > offs[i]:
-                        offs[i] = off
-                    return
-            params.append(n)
-            offs.append(off)
+                params.append(n)
+                offs.append(off)
 
     def leq(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if x == y or x == 0:
@@ -533,13 +563,13 @@ struct LevelStore(Movable):
             return True
         var k1 = self.kind[Int(l1)]
         var k2 = self.kind[Int(l2)]
-        if k2 == L_MAX:
+        if k2 == .MAX:
             return self.is_geq(l1, self.ga(l2)) and self.is_geq(l1, self.gb(l2))
-        if k1 == L_MAX and (self.is_geq(self.ga(l1), l2) or self.is_geq(self.gb(l1), l2)):
+        if k1 == .MAX and (self.is_geq(self.ga(l1), l2) or self.is_geq(self.gb(l1), l2)):
             return True
-        if k2 == L_IMAX:
+        if k2 == .IMAX:
             return self.is_geq(l1, self.ga(l2)) and self.is_geq(l1, self.gb(l2))
-        if k1 == L_IMAX:
+        if k1 == .IMAX:
             return self.is_geq(self.gb(l1), l2)
         var b1 = self.base(l1)
         var b2 = self.base(l2)

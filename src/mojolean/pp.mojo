@@ -1,24 +1,25 @@
 """A compact expression printer for diagnostics (rejection messages and debugging)."""
 
-from mojolean.store import L_ZERO, L_SUCC, L_MAX, L_PARAM
 from mojolean.kernel import Kernel
 from mojolean.bignat import nat_to_decimal
 
 
 def pp_level(k: Kernel, l: UInt32) -> String:
     var kind = k.levels.k(l)
-    if kind == L_ZERO:
-        return String("0")
-    if kind == L_SUCC:
-        var n = k.levels.offset(l)
-        var b = k.levels.base(l)
-        if b == 0:
-            return String(n)
-        return pp_level(k, b) + "+" + String(n)
-    if kind == L_PARAM:
-        return k.name_str(k.levels.ga(l))
-    var op = "max" if kind == L_MAX else "imax"
-    return "(" + op + " " + pp_level(k, k.levels.ga(l)) + " " + pp_level(k, k.levels.gb(l)) + ")"
+    match kind:
+        case .ZERO:
+            return String("0")
+        case .SUCC:
+            var n = k.levels.offset(l)
+            var b = k.levels.base(l)
+            if b == 0:
+                return String(n)
+            return pp_level(k, b) + "+" + String(n)
+        case .PARAM:
+            return k.name_str(k.levels.ga(l))
+        case .MAX | .IMAX:
+            var op = "max" if kind == .MAX else "imax"
+            return "(" + op + " " + pp_level(k, k.levels.ga(l)) + " " + pp_level(k, k.levels.gb(l)) + ")"
 
 
 def pp(k: Kernel, e: UInt32, limit: Int = 600) -> String:
