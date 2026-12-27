@@ -941,11 +941,14 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
 
 def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
-    if j.str_eq(h, "abbrev"):
+    if h >= 0 and j.kind[h] == .OBJ:
+        return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
+    var hints = j.string_of(h)
+    if hints == "abbrev":
         return (HintKind.ABBREV, UInt32(0))
-    if j.str_eq(h, "opaque"):
-        return (HintKind.OPAQUE, UInt32(0))
-    return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
+    if hints != "opaque":
+        raise Error("unknown hints in export: ", hints)
+    return (HintKind.OPAQUE, UInt32(0))
 
 
 def check_header_names(

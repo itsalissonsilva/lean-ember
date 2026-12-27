@@ -133,7 +133,7 @@ FLAG = (1, "missing or invalid flag")
 HEADER = {"name": INTEGER, "levelParams": ARRAY, "type": INTEGER}
 FIELDS = {
     "axiom": {**HEADER, "isUnsafe": FLAG}, "thm": {**HEADER, "value": INTEGER},
-    "def": {**HEADER, "value": INTEGER, "safety": STRING, "hints": INTEGER},
+    "def": {**HEADER, "value": INTEGER, "safety": STRING, "hints": STRING},
     "opaque": {**HEADER, "value": INTEGER, "isUnsafe": FLAG}, "quot": {**HEADER, "kind": STRING},
     "inductive": {"types": ARRAY, "ctors": ARRAY, "recs": ARRAY},
     "types": {**HEADER, "numParams": INTEGER, "numIndices": INTEGER, "numNested": INTEGER, "ctors": ARRAY,
@@ -146,8 +146,7 @@ FIELDS = {
 
 
 def incomplete_declarations():
-    """Declarations with a member missing, or a flag or an array that is null: (name, export, exit code,
-    diagnostic)."""
+    """Declarations with a member missing: (name, export, exit code, diagnostic)."""
     small = [line.decode() for line in GOOD[:2]]
     quot = (Path(__file__).parents[1] / "extra" / "good" / "quot-kind.ndjson").read_text().splitlines()
     good = {"levelParams": [], "name": 1, "type": 0, "value": 0, "isUnsafe": False, "safety": "safe", "hints": "opaque"}
@@ -159,16 +158,13 @@ def incomplete_declarations():
             at = next(i for i, line in enumerate(quot) if line.startswith(start))
             before, record = quot[:at], quot[at]
         for field, (code, diagnostic) in fields.items():
-            for change in ("without", "with null") if (code, diagnostic) in (FLAG, ARRAY) else ("without",):
-                changed = json.loads(record)
-                body = changed.get(kind)
-                if body is None:
-                    parts = changed["inductive"]["recs"][0] if kind == "rules" else changed["inductive"]
-                    body = parts[kind][0]
-                body[field] = None
-                if change == "without":
-                    del body[field]
-                yield (f"{kind} {change} {field}", "\n".join((*before, json.dumps(changed))).encode(), code, diagnostic)
+            changed = json.loads(record)
+            body = changed.get(kind)
+            if body is None:
+                parts = changed["inductive"]["recs"][0] if kind == "rules" else changed["inductive"]
+                body = parts[kind][0]
+            del body[field]
+            yield f"{kind} without {field}", "\n".join((*before, json.dumps(changed))).encode(), code, diagnostic
 
 
 def unlimited_stack():
@@ -322,9 +318,11 @@ def main(checker, options):
         ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
         *((name, b"\n".join((*GOOD[:2], record.encode())), code, diagnostic)
           for name, record, code, diagnostic in ambiguous_records()),
-        *incomplete_declarations(),
         ("unknown safety", b"\n".join(GOOD).replace(b'"safe"', b'"other"'), 3, "unknown safety in export: other"),
-        ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "expected integer in export"),
+        ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "unknown hints in export: other"),
+        ("escaped hints", b"\n".join(GOOD).replace(b'"abbrev"', rb'"\u0061bbrev"'), 0, "accepted 1 declarations"),
+        ("null levels", b"\n".join(GOOD).replace(b"[]", b"null"), *ARRAY),
+        ("null flag", b"\n".join(GOOD[:2]) + b'\n{"axiom":{"isUnsafe":null,"levelParams":[],"name":1,"type":0}}', *FLAG),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
@@ -338,7 +336,8 @@ def main(checker, options):
 
         padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
                   if b'"app"' in data or b'"binderInfo"' in data]
-        for name, data, code, diagnostic in (*cases, *padded):
+        cases = (*cases, *padded, *incomplete_declarations())
+        for name, data, code, diagnostic in cases:
             start = time.monotonic()
             result = run(data)
             if result.returncode != code or diagnostic not in result.stdout:
@@ -381,7 +380,7 @@ def main(checker, options):
             output = result.stdout + result.stderr
             if result.returncode != code or diagnostic not in output:
                 raise AssertionError(f"{args}: exit {result.returncode}\n{output}")
-    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases) + len(padded)} cases passed")
+    print(f"Streaming input{' with ' + ' '.join(options) if options else ''}: {len(cases)} cases passed")
 
 
 if __name__ == "__main__":
