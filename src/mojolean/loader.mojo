@@ -222,8 +222,15 @@ def _required_bool(j: Json, obj: Int, key: StringSpan) raises -> Bool:
     return j.kind[node] == .TRUE
 
 
+def _once(seen: Bool) raises:
+    """Reject a member that was already read: other readers may take the first or the last one."""
+    if seen:
+        reject("repeated member in an export record")
+
+
 def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: StringSpan) raises -> Tuple[Int, Int, Int, Int]:
-    """Decode an object with up to four integer members (any order; other members skipped)."""
+    """Decode an object with up to four integer members (any order; other members skipped). A missing
+    one is -1."""
     var r1 = -1
     var r2 = -1
     var r3 = -1
@@ -232,12 +239,16 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
     while True:
         var key = j.c_key()
         if j.c_is(key, k1):
+            _once(r1 >= 0)
             r1 = j.c_int()
         elif j.c_is(key, k2):
+            _once(r2 >= 0)
             r2 = j.c_int()
         elif j.c_is(key, k3):
+            _once(r3 >= 0)
             r3 = j.c_int()
         elif j.c_is(key, k4):
+            _once(r4 >= 0)
             r4 = j.c_int()
         else:
             j.c_skip()
@@ -377,17 +388,19 @@ enum RecordKind(Equatable, TrivialRegisterPassable):
 
 def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises -> Bool:
     """Decode a name, level or expression record directly from the bytes. Returns False
-    (consuming nothing that matters) for any other record, which then takes the general path."""
+    (consuming nothing that matters) for any other record, which then takes the general path. So
+    does one with two bodies, or whose body is not of its index: the general path rejects it."""
     j.cur_begin(start, end)
     j.c_expect(char["{"])
     var index_kind = IndexKind.NONE
     var idx = -1
     var kind = RecordKind.NONE
-    var x1 = 0
-    var x2 = 0
-    var x3 = 0
+    # -1 until read
+    var x1 = -1
+    var x2 = -1
+    var x3 = -1
     var number: UInt64 = 0
-    var srng = (0, 0, False)
+    var srng = (-1, 0, False)
     var lvls = List[UInt32]()
     while True:
         var key = j.c_key()
@@ -406,6 +419,8 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                 reject("multiple indices in one export record")
             index_kind = .LEVEL
             idx = j.c_int()
+        elif kind != .NONE:
+            return False
         elif j.c_is(key, "app"):
             kind = .APP
             var r = _obj_ints(j, "fn", "arg", "", "")
@@ -422,8 +437,11 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             while True:
                 var ck = j.c_key()
                 if j.c_is(ck, "name"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(ck, "us"):
+                    _once(x2 >= 0)
+                    x2 = 0
                     j.c_expect(char["["])
                     j._ws()
                     if j.pos < j.end and j.buf[j.pos] == char["]"]:
@@ -468,26 +486,35 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(nk, "str"):
+                    _once(srng[0] >= 0)
                     srng = j.c_string()
                 else:
                     j.c_skip()
                 if not j.c_more(char["}"]):
                     break
+            if srng[0] < 0:
+                return False
         elif j.c_is(key, "num"):
             kind = .NAME_NUM
             j.c_expect(char["{"])
             while True:
                 var nk = j.c_key()
                 if j.c_is(nk, "pre"):
+                    _once(x1 >= 0)
                     x1 = j.c_int()
                 elif j.c_is(nk, "i"):
+                    _once(x2 >= 0)
+                    x2 = 0
                     number = j.c_uint()
                 else:
                     j.c_skip()
                 if not j.c_more(char["}"]):
                     break
+            if x2 < 0:
+                return False
         elif j.c_is(key, "succ"):
             kind = .SUCC
             x1 = j.c_int()
@@ -512,8 +539,10 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
         var id: UInt32
         if kind == .NAME_STR:
             id = k.names.mk_str(ld.name_map.get(x1, "name"), j.range_string(srng[0], srng[1], srng[2]))
-        else:
+        elif kind == .NAME_NUM:
             id = k.names.mk_num(ld.name_map.get(x1, "name"), number)
+        else:
+            return False
         ld.name_map.set(idx, id, "name")
         return True
     if index_kind == .LEVEL:
@@ -524,8 +553,10 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
             id = k.levels.max_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
         elif kind == .IMAX:
             id = k.levels.imax_raw(ld.level_map.get(x1, "level"), ld.level_map.get(x2, "level"))
-        else:
+        elif kind == .PARAM:
             id = k.levels.param(ld.name_map.get(x1, "name"))
+        else:
+            return False
         ld.level_map.set(idx, id, "level")
         return True
     if index_kind != .EXPR:
@@ -559,10 +590,25 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
         case .MDATA:
             e = ld.expr_map.get(x1, "expression")
         case .NONE | .NAME_STR | .NAME_NUM | .SUCC | .MAX | .IMAX | .PARAM:
-            # A raise, not decline(): the compiler needs to see that `e` is set on every path that continues.
-            raise Error("DECLINE: unknown expression record (unsupported export format?)")
+            return False
     ld.expr_map.set(idx, e, "expression")
     return True
+
+
+comptime BODIES: List[StaticString] = [
+    "str", "num", "succ", "max", "imax", "param",
+    "bvar", "sort", "const", "app", "lam", "forallE", "letE", "proj", "natVal", "strVal", "byteArrayVal", "mdata",
+    "meta", "axiom", "def", "thm", "opaque", "quot", "inductive",
+]
+"""What a record may hold, besides its index: one of these."""
+
+
+def _is_body(j: Json, member: Int) raises -> Bool:
+    comptime for i in range(len(BODIES)):
+        comptime name = BODIES[i]
+        if j._key_is(member, name):
+            return True
+    return False
 
 
 def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int) raises:
@@ -573,12 +619,17 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     if j.kind[root] != .OBJ:
         reject("export record is not an object")
     var index = -1
+    var body = -1
     var key = j.first[root]
     while key >= 0:
         if j._key_is(key, "in") or j._key_is(key, "il") or j._key_is(key, "ie"):
             if index >= 0:
                 reject("multiple indices in one export record")
             index = key
+        elif _is_body(j, key):
+            if body >= 0:
+                reject("more than one body in an export record")
+            body = key
         key = j.next[key]
     # names
     var in_ = j.get(root, "in")

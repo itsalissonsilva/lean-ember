@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check NDJSON framing and diagnostics through the checker CLI."""
 
+import json
 import re
 import resource
 import signal
@@ -79,6 +80,50 @@ UNUSED = {"general": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"typ
 VALUES = (b"true", b"false", b"null", b"0", b"-0", b"007", b"-1.50", b"0.5e3", b"1E-5", b"2e+10", b"[ ]", b"[1,null]")
 MALFORMED = (b"", b"t", b"trux", b"truee", b"fxxxx", b"nul", b"x", b"-", b"+1", b"--1", b"1-2", b".5", b"1.", b"1.e3",
              b"1e", b"1e+", b"1.2.3", b"[1,]", b"[,1]")
+
+# A record of each kind but declarations: its index, and the members of its body if it has any.
+RECORDS = {
+    "str": ("in", {"pre": 0, "str": "x"}), "num": ("in", {"pre": 0, "i": 0}),
+    "succ": ("il", 0), "max": ("il", [0, 0]), "imax": ("il", [0, 0]), "param": ("il", 1),
+    "bvar": ("ie", 0), "sort": ("ie", 0), "const": ("ie", {"name": 1, "us": []}), "app": ("ie", {"fn": 0, "arg": 0}),
+    "lam": ("ie", {"type": 0, "body": 0}), "forallE": ("ie", {"type": 0, "body": 0}),
+    "letE": ("ie", {"type": 0, "value": 0, "body": 0}), "proj": ("ie", {"typeName": 1, "idx": 0, "struct": 0}),
+    "natVal": ("ie", "0"), "strVal": ("ie", ""), "mdata": ("ie", {"expr": 0}),
+}
+MISSING = {"str": (3, "expected string in export"), "i": (3, "expected integer in export")}  # else a bad reference
+AXIOM = {"isUnsafe": False, "levelParams": [], "name": 1, "type": 0}
+FALSE_THEOREM = ("thm", {"levelParams": [], "name": 1, "type": 0, "value": 0})
+
+
+def obj(*members):
+    """A JSON object, whose members may be repeated."""
+    return "{%s}" % ",".join(f"{json.dumps(k)}:{v if isinstance(v, str) else json.dumps(v)}" for k, v in members)
+
+
+def ambiguous_records():
+    """Records that another reader could take for something else: (name, record, exit code, diagnostic)."""
+    for kind, (index, body) in RECORDS.items():
+        record = ((index, 5), (kind, body if not isinstance(body, str) else json.dumps(body)))
+        yield f"{kind} and a theorem", obj(*record, FALSE_THEOREM), 1, "more than one body"
+        yield f"{kind} after a theorem", obj(FALSE_THEOREM, *record), 1, "more than one body"
+        yield f"{kind} twice", obj(*record, record[1]), 1, "more than one body"
+        other = {"in": "il", "il": "in", "ie": "in"}[index]
+        yield f"{kind} with another index", obj((other, 5), record[1]), 3, "expected integer in export"
+        for member in body if isinstance(body, dict) else ():
+            members = [(k, json.dumps(v)) for k, v in body.items()]
+            twice = obj(*members, (member, json.dumps(body[member])))
+            yield f"{kind} with two {member}", obj(record[0], (kind, twice)), 1, "repeated member"
+            if member != "us":
+                rest = obj(*((k if k != member else "unused", v) for k, v in members))
+                yield f"{kind} without {member}", obj(record[0], (kind, rest)), *MISSING.get(member, (1, "REJECT: "))
+    yield "axiom and a theorem", obj(("axiom", AXIOM), FALSE_THEOREM), 1, "more than one body"
+    for member, value in AXIOM.items():
+        yield f"axiom with two {member}", obj(("axiom", obj(*AXIOM.items(), (member, value)))), 1, "repeated member"
+    for escaped in (r'{"ie":5,"sort":0,"\u0074hm":0}', r'{"axiom":{"name":1,"type":0,"typ\u0065":0}}'):
+        yield f"escape in {escaped}", escaped, 2, "escape in the name of a member"
+    for unused in ("", '"unused":0,'):
+        record = r'{"ie":5,%s"mdata":{"data":{"\n":0,"\n":0},"expr":0}}' % unused
+        yield f"escape in {record}", record, 0, "accepted"
 
 
 def unlimited_stack():
@@ -230,6 +275,8 @@ def main(checker, options):
         ("three level operands", b'{"il":1,"imax":[0,0,0]}', 1, "expected two operands"),
         ("level operands without an end", b'{"il":1,"max":[0,0,}', 3, "malformed JSON"),
         ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
+        *((name, b"\n".join((*GOOD[:2], record.encode())), code, diagnostic)
+          for name, record, code, diagnostic in ambiguous_records()),
     )
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.ndjson"
