@@ -3,7 +3,7 @@ name: Mutation tests
 
 on:
   pull_request:
-    paths: &paths
+    paths:
       - src/**
       - tests/arena-baseline.json
       - tests/extra/**
@@ -11,14 +11,11 @@ on:
       - scripts/test.sh
       - uv.lock
       - .github/workflows/mutation.yml
-  push:
-    branches: [main]
-    paths: *paths
   workflow_dispatch:
 
 concurrency:
   group: mutation-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -57,4 +54,4 @@ jobs:
         run: bash scripts/setup.sh
 
       - name: Run the mutants
-        run: bash scripts/test.sh --ci --part mutants --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: bash scripts/test.sh --ci --part mutants --jobs 4 --shard ${{ matrix.shard }}/${{ strategy.job-total }}

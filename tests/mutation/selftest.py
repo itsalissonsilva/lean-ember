@@ -347,7 +347,7 @@ def main(argv=None) -> int:
         return 0
     selected = [m for m in muts if args.filter in m["id"]][args.shard]
     if not selected:
-        print(f"selftest: FAIL: no mutant matches {args.filter!r}")
+        print(f"selftest: FAIL: no mutant matches {args.filter!r} in this shard")
         return 1
     try:
         expected = json.loads(Path(args.expected).read_text())
