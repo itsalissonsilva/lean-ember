@@ -22,11 +22,6 @@ from mojolean.tc import (
     hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
 )
 
-comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
-
-# A planted bug, for tests/unit/test_engine.py: the fast engine accepts everything.
-comptime FAST_BUG = is_defined["FAST_BUG"]()
-
 
 enum Engine(Equatable, TrivialRegisterPassable):
     """`--engine`: which engine checks a queued declaration."""
@@ -35,6 +30,11 @@ enum Engine(Equatable, TrivialRegisterPassable):
     case FAST  # tc.mojo only for what the fast engine does not accept
     case BOTH  # both; it is an error if only the fast engine accepts
 
+
+comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
+
+# A planted bug, for tests/unit/test_engine.py: the fast engine accepts everything.
+comptime FAST_BUG = is_defined["FAST_BUG"]()
 
 # With `-D FAST_WHY`, print why each declaration is left.
 comptime FAST_WHY = is_defined["FAST_WHY"]()
