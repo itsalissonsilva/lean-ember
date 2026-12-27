@@ -70,10 +70,11 @@ A worker sees the reader's state as it was at the `fork`. Entries of `env.consts
 inductive checking edits later are never seen half done, and every constant a task uses comes
 before it, so it was read before the fork.
 
-- **Claiming.** Workers claim tasks in file order from a counter in one anonymous shared
-  mapping. The mapping also holds the first failed task, each worker's current task,
-  failure message and work counters, and one byte per task set once it is checked. Its
-  layout is described above `NO_FAILURE` in `loader.mojo`.
+- **Claiming.** Workers claim tasks in file order, up to 8 at a time, from a counter in one
+  anonymous shared mapping. Neighbouring tasks use the same definitions, whose values the
+  fast engine then finds in its cache. The mapping also holds the first failed task, each
+  worker's current task, failure message and work counters, and one byte per task set once
+  it is checked. Its layout is described above `NO_FAILURE` in `loader.mojo`.
 - **Overlap.** After each declaration it reads, the reader collects a finished or failed
   batch (`_overlap`). It starts a new batch once none is running and at least 2,048 tasks
   (`-D PAR_BATCH`) and a quarter of all tasks started so far are waiting. Batches grow
