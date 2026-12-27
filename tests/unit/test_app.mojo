@@ -123,6 +123,23 @@ def shared_let_type() raises:
     var both = k.exprs.pi(shared, shared)
     if not k.exprs.has_loose_bvar(both, 0):
         raise Error("missed a loose variable under a binder")
+    if k.exprs.reads(both) != 0b1111:
+        raise Error("wrong variables of a binder")
+    var far = k.exprs.proj(0, 0, k.exprs.bvar(40))
+    if k.exprs.reads(far) != 1 << 31 or k.exprs.reads(k.exprs.lam(prop, far)) >> 31 == 0:
+        raise Error("lost a far variable")
+    # After a rollback, a node takes the id of another
+    var id: UInt32 = 0
+    for i in range(4, 8):
+        k.exprs.begin_temps()
+        var v = k.exprs.bvar(UInt32(i))
+        var e = k.exprs.let_(k.exprs.bvar(1), v, k.exprs.bvar(3)) if i < 6 else k.exprs.proj(0, 0, v)
+        if k.exprs.reads(e) != (1 << UInt32(i)) | UInt32(0b110 if i < 6 else 0):
+            raise Error("wrong variables of a let or a projection")
+        if i % 2 == 1 and e != id:
+            raise Error("the test must reuse the id")
+        id = e
+        k.exprs.rollback()
 
 
 def cache_lifetime() raises:

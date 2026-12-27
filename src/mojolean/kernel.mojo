@@ -10,6 +10,8 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 from mojolean.stats import STATS
 from mojolean.store import (
     NONE,
+    F_FVAR,
+    F_LPARAM,
     NameTable,
     LevelStore,
     LevelLists,
@@ -400,9 +402,9 @@ struct Kernel(Movable):
     @always_inline
     def remember_type(mut self, e: UInt32, t: UInt32):
         # Both ids must survive rollback. Neither may depend on the current
-        # universe parameters or local context. infer already checked lbr(e).
+        # universe parameters or local context. infer already checked that e has no loose variables.
         if Int(max(e, t)) < self.stable_limit:
-            if (self.exprs.flg(e) | self.exprs.flg(t)) == 0 and not self.exprs.has_loose(t):
+            if (self.exprs.info(e) | self.exprs.info(t)) & (F_FVAR | F_LPARAM) == 0 and not self.exprs.has_loose(t):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
 
     def freeze(mut self):

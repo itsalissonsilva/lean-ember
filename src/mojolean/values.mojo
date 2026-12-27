@@ -180,7 +180,6 @@ struct ValueStore(Movable):
     var checked: U64Scratch  # (expression, environment) -> type, if well typed in this declaration
     var checked_closed: U32Scratch  # the same for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
-    var reads: U32Scratch  # expression -> the complement of its `reads_mask` (fast.mojo), never EMPTY32
     var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
     var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
@@ -205,7 +204,6 @@ struct ValueStore(Movable):
         self.checked = U64Scratch()
         self.checked_closed = U32Scratch()
         self.equal = U64Scratch()
-        self.reads = U32Scratch()
         self.failure = U64Scratch()
         self.wasted = 0
         self.stack = List[UInt32]()
@@ -253,7 +251,6 @@ struct ValueStore(Movable):
         self.checked.clear()
         self.checked_closed.clear()
         self.equal.clear()
-        self.reads.clear()
         self.failure.clear()
         _ = self.root(EMPTY32, 0)  # ENV_NONE
         _ = self.sort(0)  # UNREAD, in fast.mojo

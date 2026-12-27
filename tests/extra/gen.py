@@ -107,6 +107,10 @@ class Export:
         return self._expr(("lam", binder, dom, body, info),
                           {"lam": {"binderInfo": info, "body": body, "name": binder, "type": dom}})
 
+    def let(self, binder, type_, value, body):
+        return self._expr(("letE", binder, type_, value, body),
+                          {"letE": {"name": binder, "type": type_, "value": value, "body": body, "nondep": False}})
+
     def nat(self, n):
         return self._expr(("natVal", n), {"natVal": str(n)})
 
@@ -1129,8 +1133,7 @@ def let_value(bad):
     """The value of a `let` must have its type: `let y : A := b; c`, where `b : B`."""
     x = _axioms()
     y, A, v = x.name("y"), x.const(x.name("A")), x.const(x.name("b" if bad else "a"))
-    c = x.const(x.name("c"))
-    let = x._expr(("letE", y, A, v, c), {"letE": {"name": y, "type": A, "value": v, "body": c, "nondep": False}})
+    let = x.let(y, A, v, x.const(x.name("c")))
     x.defn(x.name("bad" if bad else "good"), x.const(x.name("C")), let)
     return x
 
@@ -1236,8 +1239,8 @@ def read_variable(bad, unread, inner):
 
 
 def far_variable(bad, inner):
-    """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
-    `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
+    """`Q x` is `P (H fun z… => let y : A := x; y)`, with `H : (A → … → A) → A` and `inner` binders.
+    `Q b` is not `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
     missing variable is noticed."""
     x = Export()
     n, z = x.name, x.name("z")
@@ -1246,7 +1249,7 @@ def far_variable(bad, inner):
     x.axiom(n("a"), A)
     x.axiom(n("b"), A)
     x.axiom(n("P"), x.pi(z, A, x.sort(0)))
-    fun, body = A, x.bvar(inner)
+    fun, body = A, x.let(z, A, x.bvar(inner), x.bvar(0))
     for _ in range(inner):
         fun, body = x.pi(z, A, fun), x.lam(z, A, body)
     x.axiom(n("H"), x.pi(z, fun, A))
@@ -1372,10 +1375,11 @@ def _parent_record(pre, extra=b"", index=2):
 GOOD_RECORDS = [  # after name 1, level 1 and expression 0
     _name_record(rb"\n", index=2), _name_record(rb"\u00e9", index=3), _name_record(rb"\ud83d\ude00", index=4),
     _name_record(b"\xc3\xa9", index=5), _name_record(b"\xe0\xa0\x80", index=6), _parent_record(b"1", index=7),
-    b'{"ie":1,"bvar":0}', b'{"il":2,"succ":1}',
+    b'{"ie":1,"bvar":0}', b'{"ie":2,"bvar":1048574}', b'{"il":2,"succ":1}',
 ]
 GOOD_GENERAL_RECORDS = [
     _parent_record(b'0,"pre":0', index=2), _parent_record(b"0", b'"z":0,', index=3), b'{"il":2,"z":0,"max":[0,1]}',
+    b'{"ie":1, "bvar":1048574}',
 ]
 BAD_RECORDS = {
     "json-escape": _name_record(rb"\q"),
@@ -1394,7 +1398,8 @@ BAD_RECORDS = {
     "integer-int64-general": _parent_record(b"9223372036854775808", b'"z":0,'),
     "integer-negative": _parent_record(b"-1"),
     "integer-negative-general": _parent_record(b"-1", b'"z":0,'),
-    "bvar-range": b'{"ie":1,"bvar":4294967295}',
+    "bvar-range": b'{"ie":1,"bvar":1048575}',
+    "bvar-range-general": b'{"ie":1, "bvar":1048575}',
     "duplicate-index": b'{"in":1,"str":{"pre":0,"str":"y"}}',
     "undefined-index": _parent_record(b"7"),
     "two-indices-ie": b'{"in":2,"ie":1,"bvar":0}',

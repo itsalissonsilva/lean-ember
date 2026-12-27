@@ -2,10 +2,10 @@
 
 Every name, level, level list and expression is identified by a dense UInt32 id.
 Levels and expressions are hash-consed, so structural equality is id equality.
-Expressions are kept as a structure of arrays (kind, a, b, c columns) together with
-two cached attributes: the loose bound-variable range and a flag byte.
+An expression is a `Node` of 16 bytes: its kind and operands, and what is known of its variables.
 """
 
+from std.os import abort
 from std.sys import get_defined_int
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
@@ -636,24 +636,65 @@ comptime E_CONST: UInt8 = 3
 comptime E_APP: UInt8 = 4
 comptime E_LAM: UInt8 = 5
 comptime E_PI: UInt8 = 6
-comptime E_LET: UInt8 = 7
-comptime E_NAT: UInt8 = 8
-comptime E_STR: UInt8 = 9
+comptime E_NAT: UInt8 = 7
+comptime E_STR: UInt8 = 8
+comptime E_LET: UInt8 = 9  # from here on, `c` is an operand
 comptime E_PROJ: UInt8 = 10
 
-comptime F_FVAR: UInt8 = 1
-comptime F_LPARAM: UInt8 = 2
+comptime KIND_MASK: UInt32 = 15
+comptime F_FVAR: UInt32 = 16
+comptime F_LPARAM: UInt32 = 32
+comptime ONE_LOOSE: UInt32 = 64
+comptime MAX_BVAR = (1 << 20) - 2
+"""The largest index of a bound variable in an export, as in Lean (`src/kernel/expr.cpp`)."""
+comptime MAX_NODE_BVAR = (1 << 26) - 2
+"""The largest that a `Node` can hold: instantiating moves variables under binders."""
 
 
-def _ehash(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt64:
-    var h = UInt64(k) * 0x9E3779B97F4A7C15
-    h ^= UInt64(a) * 0xC2B2AE3D27D4EB4F
-    h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9
-    h ^= UInt64(b) * 0x165667B19E3779F9
-    h = (h ^ (h >> 31)) * 0x94D049BB133111EB
-    h ^= UInt64(c) * 0x27D4EB2F165667C5
-    h ^= h >> 32
-    return h
+@fieldwise_init
+struct Node(TrivialRegisterPassable):
+    """An expression in 16 bytes. `info` has its kind in the low 4 bits, then F_FVAR and F_LPARAM if
+    it has free variables or universe parameters, and in the other 26 bits one more than the
+    largest index of its loose bound variables, 0 if it has none. `c` is the body of a `let`, the
+    structure of a projection, and else `ExprStore.reads`. The kind and operands decide the rest."""
+
+    var info: UInt32
+    var a: UInt32
+    var b: UInt32
+    var c: UInt32
+
+    @always_inline
+    def same(self, other: Self) -> Bool:
+        return ((self.info ^ other.info) | (self.a ^ other.a) | (self.b ^ other.b) | (self.c ^ other.c)) == 0
+
+    @always_inline
+    def tag(self) -> UInt32:
+        """The low 32 bits of the node's hash: its home slot is `tag & mask`, and the slot keeps it."""
+        var h = UInt64(self.info & KIND_MASK) * 0x9E3779B97F4A7C15
+        h ^= UInt64(self.a) * 0xC2B2AE3D27D4EB4F
+        h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9
+        h ^= UInt64(self.b) * 0x165667B19E3779F9
+        h = (h ^ (h >> 31)) * 0x94D049BB133111EB
+        h ^= UInt64(self.c) * 0x27D4EB2F165667C5
+        return (h ^ (h >> 32)).cast[DType.uint32]()
+
+
+@always_inline
+def _join(x: UInt32, y: UInt32) -> UInt32:
+    """The `info` of a node with parts of `info` `x` and `y`, but for its kind."""
+    return ((x | y) & (F_FVAR | F_LPARAM)) | (max(x, y) & ~(ONE_LOOSE - 1))
+
+
+@always_inline
+def _under_binder(info: UInt32) -> UInt32:
+    """What the body of a binder adds to the binder's `info`."""
+    return info - ONE_LOOSE if info >= ONE_LOOSE else info
+
+
+@always_inline
+def _reads_under_binder(reads: UInt32) -> UInt32:
+    """What the body of a binder adds to the binder's `reads`. The last bit stays."""
+    return (reads >> 1) | (reads & (1 << 31))
 
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
@@ -662,12 +703,6 @@ are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 
 
 comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
 """An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
-
-
-@always_inline
-def _etag(k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt32:
-    """The low 32 bits of a node's hash: its home slot is `tag & mask`, and the slot keeps it."""
-    return _ehash(k, a, b, c).cast[DType.uint32]()
 
 
 @always_inline
@@ -689,21 +724,19 @@ def _slot_id(s: UInt64) -> UInt32:
 # Rollback can therefore drop a suffix without invalidating any permanent node.
 # The closed type cache holds only permanent ids. All other expression caches
 # are cleared by reset or begin before their next lookup. The CI build with
-# -D ASSERT=all checks the masked slot indices and column accesses as well.
+# -D ASSERT=all checks the masked slot indices and node accesses as well.
 struct ExprStore(Movable):
-    var kind: List[UInt8]
-    var a: List[UInt32]
-    var b: List[UInt32]
-    var c: List[UInt32]
-    var lbr: List[UInt32]
-    var flags: List[UInt8]
+    var nodes: List[Node]
     # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
     # probe skips other nodes, and growing or deleting finds home slots, without reading
-    # the node columns. The tag fixes the home slot, so the table has at most 2^32 slots.
+    # the nodes. The tag fixes the home slot, so the table has at most 2^32 slots.
     var slots: List[UInt64]
     var mask: Int
     var temp_start: Int
     var temp_slots: List[UInt32]
+    # `reads` of the `let`s and projections with loose variables. `rollback` leaves its entries, so
+    # making a node always writes its own.
+    var other_reads: U32Map
     var inst_map: GenMap
     var lift_map: GenMap
     var lower_map: GenMap
@@ -718,17 +751,13 @@ struct ExprStore(Movable):
     var fmask: Int
 
     def __init__(out self):
-        self.kind = List[UInt8]()
+        self.nodes = List[Node]()
         self.n_intern = 0
-        self.a = List[UInt32]()
-        self.b = List[UInt32]()
-        self.c = List[UInt32]()
-        self.lbr = List[UInt32]()
-        self.flags = List[UInt8]()
         self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
+        self.other_reads = U32Map()
         self.inst_map = GenMap()
         self.lift_map = GenMap()
         self.lower_map = GenMap()
@@ -757,36 +786,36 @@ struct ExprStore(Movable):
         self.abs_pos = GenMap()
 
     @always_inline
-    def _find_frozen(self, tag: UInt32, k: UInt8, a: UInt32, b: UInt32, c: UInt32) -> UInt32:
+    def _find_frozen(self, tag: UInt32, node: Node) -> UInt32:
         var h = Int(tag) & self.fmask
         while True:
             var s = self.fslots.unsafe_get(h)
             if s == SLOT_EMPTY:
                 return NONE
             if _slot_tag(s) == tag:
-                var sid = _slot_id(s)
-                var si = Int(sid)
-                if self.kind.unsafe_get(si) == k and self.a.unsafe_get(si) == a and self.b.unsafe_get(si) == b and self.c.unsafe_get(si) == c:
-                    return sid
+                var id = _slot_id(s)
+                if self.at(id).same(node):
+                    return id
             h = (h + 1) & self.fmask
 
     def size(self) -> Int:
-        return len(self.kind)
+        return len(self.nodes)
 
     @always_inline
-    def ga(self, i: UInt32) -> UInt32:
-        var j = Int(i)
-        return self.a.unsafe_get(j)
+    def at(ref self, e: UInt32) -> ref[origin_of(self.nodes.unsafe_get(0))] Node:
+        return self.nodes.unsafe_get(Int(e))
 
     @always_inline
-    def gb(self, i: UInt32) -> UInt32:
-        var j = Int(i)
-        return self.b.unsafe_get(j)
+    def ga(self, e: UInt32) -> UInt32:
+        return self.at(e).a
 
     @always_inline
-    def gc(self, i: UInt32) -> UInt32:
-        var j = Int(i)
-        return self.c.unsafe_get(j)
+    def gb(self, e: UInt32) -> UInt32:
+        return self.at(e).b
+
+    @always_inline
+    def gc(self, e: UInt32) -> UInt32:
+        return self.at(e).c
 
     @always_inline
     def _place(mut self, slot: UInt64) -> Int:
@@ -800,7 +829,7 @@ struct ExprStore(Movable):
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
         var cap = self.mask + 1
-        if cap < LARGE_TABLE or (len(self.kind) - self.frozen) * 16 > cap * 15:
+        if cap < LARGE_TABLE or (len(self.nodes) - self.frozen) * 16 > cap * 15:
             self._grow()
 
     def _grow(mut self):
@@ -843,68 +872,70 @@ struct ExprStore(Movable):
         for i in range(len(self.temp_slots)):
             self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), SLOT_EMPTY)
         self.temp_slots.shrink(0)
-        self.kind.shrink(n)
-        self.a.shrink(n)
-        self.b.shrink(n)
-        self.c.shrink(n)
-        self.lbr.shrink(n)
-        self.flags.shrink(n)
+        self.nodes.shrink(n)
 
-    def intern(mut self, k: UInt8, a: UInt32, b: UInt32, c: UInt32, lbr: UInt32, flags: UInt8) -> UInt32:
+    def intern(mut self, node: Node) -> UInt32:
         comptime if STATS:
             self.n_intern += 1
-        var tag = _etag(k, a, b, c)
+        var tag = node.tag()
         var h = Int(tag) & self.mask
         while True:
             var s = self.slots.unsafe_get(h)
             if s == SLOT_EMPTY:
                 break
             if _slot_tag(s) == tag:
-                var sid = _slot_id(s)
-                var si = Int(sid)
-                if self.kind.unsafe_get(si) == k and self.a.unsafe_get(si) == a and self.b.unsafe_get(si) == b and self.c.unsafe_get(si) == c:
-                    return sid
+                var id = _slot_id(s)
+                if self.at(id).same(node):
+                    return id
             h = (h + 1) & self.mask
         if self.frozen > 0:
-            var found = self._find_frozen(tag, k, a, b, c)
+            var found = self._find_frozen(tag, node)
             if found != NONE:
                 return found
-        var id = UInt32(len(self.kind))
-        self.kind.append(k)
-        self.a.append(a)
-        self.b.append(b)
-        self.c.append(c)
-        self.lbr.append(lbr)
-        self.flags.append(flags)
+        var id = UInt32(len(self.nodes))
+        self.nodes.append(node)
         self.slots.unsafe_set(h, _slot(tag, id))
         if self.temp_start >= 0:
             self.temp_slots.append(UInt32(h))
-        if (len(self.kind) - self.frozen) * 2 > self.mask + 1:
+        if (len(self.nodes) - self.frozen) * 2 > self.mask + 1:
             self._grow_if_full()
         return id
 
     # -- constructors --
 
     def bvar(mut self, i: UInt32) -> UInt32:
-        return self.intern(E_BVAR, i, 0, 0, i + 1, 0)
+        if i > MAX_NODE_BVAR:
+            abort("bound variable index exceeds its limit")
+        return self.intern(Node(UInt32(E_BVAR) | (i + 1) * ONE_LOOSE, i, 0, UInt32(1) << min(i, 31)))
 
     def fvar(mut self, id: UInt32) -> UInt32:
-        return self.intern(E_FVAR, id, 0, 0, 0, F_FVAR)
+        return self.intern(Node(UInt32(E_FVAR) | F_FVAR, id, 0, 0))
 
     def sort(mut self, l: UInt32, has_param: Bool) -> UInt32:
-        return self.intern(E_SORT, l, 0, 0, 0, F_LPARAM if has_param else 0)
+        return self.intern(Node(UInt32(E_SORT) | (F_LPARAM if has_param else 0), l, 0, 0))
 
     def const(mut self, n: UInt32, ll: UInt32, has_param: Bool) -> UInt32:
-        return self.intern(E_CONST, n, ll, 0, 0, F_LPARAM if has_param else 0)
+        return self.intern(Node(UInt32(E_CONST) | (F_LPARAM if has_param else 0), n, ll, 0))
+
+    @always_inline
+    def info(self, e: UInt32) -> UInt32:
+        return self.at(e).info
+
+    @always_inline
+    def reads(self, e: UInt32) -> UInt32:
+        """The loose bound variables of `e`: bit `i` for variable `i`, and the last bit for all from
+        31 on. Under binders, one of those also sets bits of variables that `e` may not read."""
+        ref node = self.at(e)
+        if (node.info & KIND_MASK).cast[DType.uint8]() < E_LET:
+            return node.c
+        return self.other_reads.get(e) if node.info >= ONE_LOOSE else 0
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
-        var l = max(self.lbr.unsafe_get(Int(f)), self.lbr.unsafe_get(Int(x)))
-        return self.intern(E_APP, f, x, 0, l, self.flags.unsafe_get(Int(f)) | self.flags.unsafe_get(Int(x)))
+        return self.intern(Node(UInt32(E_APP) | _join(self.info(f), self.info(x)), f, x, self.reads(f) | self.reads(x)))
 
     def _binder(mut self, k: UInt8, t: UInt32, body: UInt32) -> UInt32:
-        var lb = self.lbr.unsafe_get(Int(body))
-        var l = max(self.lbr.unsafe_get(Int(t)), lb - 1 if lb > 0 else 0)
-        return self.intern(k, t, body, 0, l, self.flags.unsafe_get(Int(t)) | self.flags.unsafe_get(Int(body)))
+        var info = _join(self.info(t), _under_binder(self.info(body)))
+        return self.intern(Node(UInt32(k) | info, t, body, self.reads(t) | _reads_under_binder(self.reads(body))))
 
     def lam(mut self, t: UInt32, body: UInt32) -> UInt32:
         return self._binder(E_LAM, t, body)
@@ -913,48 +944,57 @@ struct ExprStore(Movable):
         return self._binder(E_PI, t, body)
 
     def let_(mut self, t: UInt32, v: UInt32, body: UInt32) -> UInt32:
-        var lb = self.lbr.unsafe_get(Int(body))
-        var l = max(max(self.lbr.unsafe_get(Int(t)), self.lbr.unsafe_get(Int(v))), lb - 1 if lb > 0 else 0)
-        var f = self.flags.unsafe_get(Int(t)) | self.flags.unsafe_get(Int(v)) | self.flags.unsafe_get(Int(body))
-        return self.intern(E_LET, t, v, body, l, f)
+        var info = _join(_join(self.info(t), self.info(v)), _under_binder(self.info(body)))
+        var e = self.intern(Node(UInt32(E_LET) | info, t, v, body))
+        if info >= ONE_LOOSE:
+            self.other_reads.put(e, self.reads(t) | self.reads(v) | _reads_under_binder(self.reads(body)))
+        return e
 
     def natlit(mut self, pool_id: UInt32) -> UInt32:
-        return self.intern(E_NAT, pool_id, 0, 0, 0, 0)
+        return self.intern(Node(UInt32(E_NAT), pool_id, 0, 0))
 
     def strlit(mut self, pool_id: UInt32) -> UInt32:
-        return self.intern(E_STR, pool_id, 0, 0, 0, 0)
+        return self.intern(Node(UInt32(E_STR), pool_id, 0, 0))
 
     def proj(mut self, sname: UInt32, idx: UInt32, e: UInt32) -> UInt32:
-        return self.intern(E_PROJ, sname, idx, e, self.lbr.unsafe_get(Int(e)), self.flags.unsafe_get(Int(e)))
+        var r = self.intern(Node(UInt32(E_PROJ) | (self.info(e) & ~KIND_MASK), sname, idx, e))
+        if self.has_loose(e):
+            self.other_reads.put(r, self.reads(e))
+        return r
 
     # -- accessors --
 
+    @always_inline
     def k(self, e: UInt32) -> UInt8:
-        return self.kind.unsafe_get(Int(e))
+        return (self.info(e) & KIND_MASK).cast[DType.uint8]()
 
     @always_inline
-    def flg(self, e: UInt32) -> UInt8:
-        return self.flags.unsafe_get(Int(e))
+    def loose(self, e: UInt32) -> UInt32:
+        """One more than the largest index of a loose bound variable of `e`, 0 if it has none."""
+        return self.info(e) // ONE_LOOSE
 
+    @always_inline
     def has_fvar(self, e: UInt32) -> Bool:
-        return (self.flags.unsafe_get(Int(e)) & F_FVAR) != 0
+        return (self.info(e) & F_FVAR) != 0
 
+    @always_inline
     def has_lparam(self, e: UInt32) -> Bool:
-        return (self.flags.unsafe_get(Int(e)) & F_LPARAM) != 0
+        return (self.info(e) & F_LPARAM) != 0
 
+    @always_inline
     def has_loose(self, e: UInt32) -> Bool:
-        return self.lbr.unsafe_get(Int(e)) > 0
+        return self.info(e) >= ONE_LOOSE
 
     def app_fn(self, e: UInt32) -> UInt32:
         var r = e
-        while self.kind.unsafe_get(Int(r)) == E_APP:
+        while self.k(r) == E_APP:
             r = self.ga(r)
         return r
 
     def app_nargs(self, e: UInt32) -> Int:
         var r = e
         var n = 0
-        while self.kind.unsafe_get(Int(r)) == E_APP:
+        while self.k(r) == E_APP:
             r = self.ga(r)
             n += 1
         return n
@@ -964,7 +1004,7 @@ struct ExprStore(Movable):
         var out = List[UInt32](length=n, fill=0)
         var r = e
         var i = n - 1
-        while self.kind.unsafe_get(Int(r)) == E_APP:
+        while self.k(r) == E_APP:
             out[i] = self.gb(r)
             r = self.ga(r)
             i -= 1
@@ -987,19 +1027,19 @@ struct ExprStore(Movable):
 
     def lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Add `d` to every loose bound variable with index >= `s`."""
-        if d == 0 or self.lbr.unsafe_get(Int(e)) <= s:
+        if d == 0 or self.loose(e) <= s:
             return e
         self.lift_map.begin()
         return self._lift(e, s, d)
 
     def _lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.lbr.unsafe_get(Int(e)) <= s:
+        if self.loose(e) <= s:
             return e
         var key = (UInt64(e) << 24) | UInt64(s)
         var hit = self.lift_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         var r: UInt32
         if k == E_BVAR:
             r = self.bvar(self.ga(e) + d)
@@ -1026,19 +1066,19 @@ struct ExprStore(Movable):
 
     def lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Subtract `d` from loose bound variables with index >= `s` (they must be >= s + d)."""
-        if d == 0 or self.lbr.unsafe_get(Int(e)) <= s:
+        if d == 0 or self.loose(e) <= s:
             return e
         self.lower_map.begin()
         return self._lower(e, s, d)
 
     def _lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.lbr.unsafe_get(Int(e)) <= s:
+        if self.loose(e) <= s:
             return e
         var key = (UInt64(e) << 24) | UInt64(s)
         var hit = self.lower_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         var r: UInt32
         if k == E_BVAR:
             r = self.bvar(self.ga(e) - d)
@@ -1071,12 +1111,12 @@ struct ExprStore(Movable):
         return self._has_loose_bvar(e, i)
 
     def _has_loose_bvar(mut self, e: UInt32, i: UInt32) -> Bool:
-        var bound = self.lbr.unsafe_get(Int(e))
+        var bound = self.loose(e)
         if bound <= i:
             return False
         if bound - 1 == i:
             return True
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         if k == E_BVAR:
             return False
         # The same subterm can occur under different numbers of binders.
@@ -1101,35 +1141,35 @@ struct ExprStore(Movable):
 
     def instantiate(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
         """Replace loose bvar `j` (j < len(vals)) by `vals[j]`; higher bvars drop by len(vals)."""
-        if self.lbr.unsafe_get(Int(e)) == 0 or len(vals) == 0:
+        if self.loose(e) == 0 or len(vals) == 0:
             return e
         self.inst_map.begin()
         return self._inst(e, 0, Span(vals), False)
 
     def instantiate1(mut self, e: UInt32, v: UInt32) -> UInt32:
-        if self.lbr.unsafe_get(Int(e)) == 0:
+        if self.loose(e) == 0:
             return e
         self.inst_map.begin()
         return self._inst1(e, 0, v)
 
     def _inst1(mut self, e: UInt32, off: UInt32, v: UInt32) -> UInt32:
-        if self.lbr.unsafe_get(Int(e)) <= off:
+        if self.loose(e) <= off:
             return e
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         if k == E_BVAR:
             # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
             # value that `lift` must shift is memoized, so it is built once per offset.
             var i = self.ga(e)
             if i != off:
                 return self.bvar(i - 1)
-            if off == 0 or self.lbr.unsafe_get(Int(v)) == 0:
+            if off == 0 or self.loose(v) == 0:
                 return v
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
         if hit != EMPTY32:
             return hit
         var r: UInt32
-        if k == E_BVAR:  # i == off, off > 0 and lbr(v) > 0
+        if k == E_BVAR:  # i == off, off > 0 and `v` has loose bvars
             r = self.lift(v, 0, off)
         elif k == E_APP:
             var f = self._inst1(self.ga(e), off, v)
@@ -1158,7 +1198,7 @@ struct ExprStore(Movable):
 
     @always_inline
     def instantiate_rev_span(mut self, e: UInt32, vals: Span[UInt32, _]) -> UInt32:
-        if len(vals) == 0 or self.lbr.unsafe_get(Int(e)) == 0:
+        if len(vals) == 0 or self.loose(e) == 0:
             return e
         if len(vals) == 1:
             return self.instantiate1(e, vals[0])
@@ -1166,9 +1206,9 @@ struct ExprStore(Movable):
         return self._inst(e, 0, vals, True)
 
     def _inst(mut self, e: UInt32, off: UInt32, vals: Span[UInt32, _], rev: Bool) -> UInt32:
-        if self.lbr.unsafe_get(Int(e)) <= off:
+        if self.loose(e) <= off:
             return e
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         if k == E_BVAR:
             # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
             # value that `lift` must shift is memoized, so it is built once per offset.
@@ -1178,7 +1218,7 @@ struct ExprStore(Movable):
             if j >= n:
                 return self.bvar(i - UInt32(n))
             var v = vals[n - 1 - j] if rev else vals[j]
-            if off == 0 or self.lbr.unsafe_get(Int(v)) == 0:
+            if off == 0 or self.loose(v) == 0:
                 return v
         var key = (UInt64(e) << 24) | UInt64(off)
         var hit = self.inst_map.get(key)
@@ -1227,7 +1267,7 @@ struct ExprStore(Movable):
         var hit = self.abs_map.get(key)
         if hit != EMPTY32:
             return hit
-        var k = self.kind.unsafe_get(Int(e))
+        var k = self.k(e)
         var r: UInt32
         if k == E_FVAR:
             var p = self.abs_pos.get(UInt64(e))

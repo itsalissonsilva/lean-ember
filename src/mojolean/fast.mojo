@@ -133,56 +133,13 @@ def scope(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     return ENV_NONE
 
 
-@always_inline
-def reads_mask(mut k: Kernel, e: UInt32) -> UInt32:
-    """Which bound variables the term `e`, not closed, reads: bit `i` for variable `i`, and the last
-    bit for the others. Bits may be set for variables it does not read, but always the same ones,
-    since memos depend on them."""
-    var hit = k.vals.reads.get(e)
-    if hit != EMPTY32:
-        return ~hit
-    return find_reads_mask(k, e, 0)
-
-
-@no_inline
-def find_reads_mask(mut k: Kernel, e: UInt32, depth: Int) -> UInt32:
-    if not k.exprs.has_loose(e):
-        return 0
-    var hit = k.vals.reads.get(e)
-    if hit != EMPTY32:
-        return ~hit
-    var kind = k.exprs.k(e)
-    var r: UInt32
-    if kind == E_BVAR:
-        r = UInt32(1) << min(k.exprs.ga(e), 31)
-    elif depth == MAX_DEPTH:
-        r = EMPTY32
-    elif kind == E_APP:
-        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | find_reads_mask(k, k.exprs.gb(e), depth + 1)
-    elif kind == E_LAM or kind == E_PI:
-        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | under_binder(find_reads_mask(k, k.exprs.gb(e), depth + 1))
-    elif kind == E_LET:
-        r = find_reads_mask(k, k.exprs.ga(e), depth + 1) | find_reads_mask(k, k.exprs.gb(e), depth + 1)
-        r |= under_binder(find_reads_mask(k, k.exprs.gc(e), depth + 1))
-    else:
-        r = find_reads_mask(k, k.exprs.gc(e), depth + 1)
-    k.vals.reads.put(e, ~r)
-    return r
-
-
-@always_inline
-def under_binder(mask: UInt32) -> UInt32:
-    """The mask of a binder from the mask of its body. The last bit stays."""
-    return (mask >> 1) | (mask & (1 << 31))
-
-
 def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     """`env`, the `scope` of `e`, without the values of variables that `e` does not read. Equal
     terms are then more often the same value, and the variables that comparing them creates do
     not depend on where they were found."""
     if not k.exprs.has_loose(e):
         return env
-    var mask = reads_mask(k, e)
+    var mask = k.exprs.reads(e)
     var n = 32 - Int(count_leading_zeros(mask))  # the cells to look at
     var full = n == 32
     if full:
@@ -216,7 +173,7 @@ def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     `env` that `e` does not read. How many they are depends only on `e`."""
     if not k.exprs.has_loose(e):
         return pair(e, env)
-    return pair(e, k.vals.drop(env, Int(count_trailing_zeros(reads_mask(k, e)))))
+    return pair(e, k.vals.drop(env, Int(count_trailing_zeros(k.exprs.reads(e)))))
 
 
 def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
@@ -683,7 +640,7 @@ def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
 def reads_variable(mut k: Kernel, e: UInt32) -> Bool:
     """Whether the body of the binder `e` reads its variable. It may be True if it does not."""
     var body = k.exprs.gb(e)
-    return k.exprs.has_loose(body) and reads_mask(k, body) & 1 == 1
+    return k.exprs.reads(body) & 1 == 1
 
 
 def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises:

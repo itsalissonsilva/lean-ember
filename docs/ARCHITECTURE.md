@@ -9,7 +9,7 @@ declarations before it. The first failure rejects the file.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Algorithmic foundation | Port of [Lean4Lean](https://github.com/digama0/lean4lean) (the reference kernel in readable Lean) | Correctness first: it is the closest readable statement of what the official kernel accepts, and every function name maps 1:1, so the port can be audited side by side. The NbE of faster checkers is a separate engine that can only accept ([NBE.md](NBE.md)). |
-| Term representation | Hash-consed structure-of-arrays store, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
+| Term representation | Hash-consed nodes of 16 bytes, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
 | Binding | Locally nameless (de Bruijn bound variables, free variables for opened binders) | Same as the reference kernel, so the port stays faithful. |
 | Caches | Flat open-addressing `UInt32`/`UInt64` maps (`hashmap.mojo`) | Mojo's general `Dict` was the main constant-factor cost; replacing it halved the run time. |
 | Big numbers | Own `BigNat` (base 2^32, Knuth algorithm D), differentially tested against Python | Mojo has no standard bignum; GMP via FFI is a possible later swap. |

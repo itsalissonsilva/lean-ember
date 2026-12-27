@@ -9,5 +9,6 @@
 {"in":6,"str":{"pre":0,"str":"ࠀ"}}
 {"in":7,"str":{"pre":1,"str":"y"}}
 {"ie":1,"bvar":0}
+{"ie":2,"bvar":1048574}
 {"il":2,"succ":1}
 {"axiom":{"isUnsafe":false,"levelParams":[],"name":1,"type":0}}
