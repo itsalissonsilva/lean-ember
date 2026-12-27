@@ -107,6 +107,10 @@ class Export:
         return self._expr(("lam", binder, dom, body, info),
                           {"lam": {"binderInfo": info, "body": body, "name": binder, "type": dom}})
 
+    def let(self, binder, type_, value, body):
+        return self._expr(("letE", binder, type_, value, body),
+                          {"letE": {"name": binder, "type": type_, "value": value, "body": body, "nondep": False}})
+
     def nat(self, n):
         return self._expr(("natVal", n), {"natVal": str(n)})
 
@@ -1129,8 +1133,7 @@ def let_value(bad):
     """The value of a `let` must have its type: `let y : A := b; c`, where `b : B`."""
     x = _axioms()
     y, A, v = x.name("y"), x.const(x.name("A")), x.const(x.name("b" if bad else "a"))
-    c = x.const(x.name("c"))
-    let = x._expr(("letE", y, A, v, c), {"letE": {"name": y, "type": A, "value": v, "body": c, "nondep": False}})
+    let = x.let(y, A, v, x.const(x.name("c")))
     x.defn(x.name("bad" if bad else "good"), x.const(x.name("C")), let)
     return x
 
@@ -1236,8 +1239,8 @@ def read_variable(bad, unread, inner):
 
 
 def far_variable(bad, inner):
-    """`Q x` is `P (H fun z… => x)`, with `H : (A → … → A) → A` and `inner` binders. `Q b` is not
-    `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
+    """`Q x` is `P (H fun z… => let y : A := x; y)`, with `H : (A → … → A) → A` and `inner` binders.
+    `Q b` is not `Q a`. Nothing applies the function, so if both forget `x` they are the same value, and no
     missing variable is noticed."""
     x = Export()
     n, z = x.name, x.name("z")
@@ -1246,7 +1249,7 @@ def far_variable(bad, inner):
     x.axiom(n("a"), A)
     x.axiom(n("b"), A)
     x.axiom(n("P"), x.pi(z, A, x.sort(0)))
-    fun, body = A, x.bvar(inner)
+    fun, body = A, x.let(z, A, x.bvar(inner), x.bvar(0))
     for _ in range(inner):
         fun, body = x.pi(z, A, fun), x.lam(z, A, body)
     x.axiom(n("H"), x.pi(z, fun, A))
