@@ -3,7 +3,8 @@ tc.mojo, which decides from scratch, so every rejection and every message comes 
 
 It follows tc.mojo rule by rule, on values (values.mojo) instead of expressions: `check` is `infer`
 with checks, `value_type` is `infer` without them, and the names of the other functions are the same.
-Of tc.mojo's bounded attempts it only has the one in `compare_args`, since they only save work.
+It has none of tc.mojo's bounded attempts (`attempting`), which only save work, but one of its own, in
+`compare_args`.
 Raising, like answering False, only means that the declaration is left.
 """
 
@@ -51,9 +52,10 @@ comptime MAX_DEPTH = 1000
 comptime WALK = 16
 
 # The steps that `compare_args` may take for a definition (`-D ARGS_STEPS`). An abbreviation is cheap
-# to unfold, so it gets fewer.
+# to unfold, so it gets fewer. After enough steps without an answer, a declaration stops trying.
 comptime ARGS_STEPS = get_defined_int["ARGS_STEPS", 1 << 14]()
 comptime ABBREV_ARGS_STEPS = ARGS_STEPS // 16
+comptime WASTED_ARGS_STEPS = 8 * ARGS_STEPS
 # What `failure` says of the arguments of two applications: not equal, or no answer in those steps.
 comptime DIFFERENT: UInt32 = 1
 comptime UNDECIDED: UInt32 = 2
@@ -1152,8 +1154,9 @@ def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
 def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises -> Bool:
     """`is_def_eq_args` within a number of steps; False if they do not suffice."""
     var key = unordered(t, s)
-    if k.vals.failure.contains(key):
+    if k.vals.wasted >= WASTED_ARGS_STEPS or k.vals.failure.contains(key):
         return False
+    var start = k.steps
     var limit = k.step_limit
     var stack = len(k.vals.stack)
     var pending = len(k.vals.pending)
@@ -1169,6 +1172,7 @@ def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises -> Bool:
             raise err^
         answer = UNDECIDED
         k.steps = min(k.steps, k.step_limit)  # as in `fast_accepts`
+        k.vals.wasted += k.steps - start
         k.vals.stack.shrink(stack)
         k.vals.pending.shrink(pending)
         k.vals.depth = depth
@@ -1456,7 +1460,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
 
 
 def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
-    """The rules of `is_def_eq_core` in the same order."""
+    """The rules of `is_def_eq_core` in the same order, after `compare_args`."""
     var q = quick_is_def_eq(k, t0, s0)
     if q == LUNDEF:
         q = compare_args(k, t0, s0)
