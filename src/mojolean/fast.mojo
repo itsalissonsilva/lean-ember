@@ -3,7 +3,7 @@ tc.mojo, which decides from scratch, so every rejection and every message comes 
 
 It follows tc.mojo rule by rule, on values (values.mojo) instead of expressions: `check` is `infer`
 with checks, `value_type` is `infer` without them, and the names of the other functions are the same.
-It has none of tc.mojo's bounded attempts (`attempting`), which only save work.
+Of tc.mojo's bounded attempts it only has the one in `compare_args`, since they only save work.
 Raising, like answering False, only means that the declaration is left.
 """
 
@@ -50,10 +50,13 @@ comptime MAX_DEPTH = 1000
 # that may be long counts them: exports can make a few steps visit any number.
 comptime WALK = 16
 
-# The steps that comparing the arguments of two applications of one definition may take before both
-# are unfolded instead (`-D ARGS_STEPS`). An abbreviation is cheap to unfold, so it gets fewer.
+# The steps that `compare_args` may take for a definition (`-D ARGS_STEPS`). An abbreviation is cheap
+# to unfold, so it gets fewer.
 comptime ARGS_STEPS = get_defined_int["ARGS_STEPS", 1 << 14]()
 comptime ABBREV_ARGS_STEPS = ARGS_STEPS // 16
+# What `failure` says of the arguments of two applications: not equal, or no answer in those steps.
+comptime DIFFERENT: UInt32 = 1
+comptime UNDECIDED: UInt32 = 2
 
 # The value of a variable that is not read: the first one of a session, a sort.
 comptime UNREAD: UInt32 = 0
@@ -1126,8 +1129,9 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
 
 
 def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
-    """Compare two applications of one constant by their arguments, before reducing them. LFALSE only
-    for inductive types: they do not reduce, are not proofs, and no eta rule applies to them."""
+    """Compare two applications of one constant by their arguments, before reducing them: for a
+    definition, in a limited number of steps. LFALSE only for inductive types: they do not reduce, are
+    not proofs, and no eta rule applies to them."""
     if k.vals.k(t) != V_APP or k.vals.k(s) != V_APP:
         return LUNDEF
     var f = head(k, t)
@@ -1138,7 +1142,7 @@ def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     if c.kind == C_INDUCT:
         var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and is_def_eq_args(k, t, s)
         return LTRUE if same else LFALSE
-    if not c.has_delta():
+    if c.kind != C_DEFN or c.unfold_first:  # theorems are proofs
         return LUNDEF
     var steps = ARGS_STEPS if c.hint_kind == H_REGULAR else ABBREV_ARGS_STEPS
     var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and try_args(k, t, s, steps)
@@ -1157,19 +1161,21 @@ def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises -> Bool:
     var eager = k.vals.eager
     k.step_limit = min(limit, k.steps + steps)
     var same = False
+    var answer = DIFFERENT
     try:
         same = is_def_eq_args(k, t, s)
     except err:
-        if k.steps <= k.step_limit or k.step_limit == limit:
+        if k.steps > k.step_limit and k.step_limit == limit:
             raise err^
-        k.steps = k.step_limit  # as in `fast_accepts`
+        answer = UNDECIDED
+        k.steps = min(k.steps, k.step_limit)  # as in `fast_accepts`
         k.vals.stack.shrink(stack)
         k.vals.pending.shrink(pending)
         k.vals.depth = depth
         k.vals.eager = eager
     k.step_limit = limit
     if not same:
-        k.vals.failure.put(key, 1)
+        k.vals.failure.put(key, answer)
     return same
 
 
@@ -1245,8 +1251,12 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
         elif hint_lt(d.hint_kind, d.hint_height, c.hint_kind, c.hint_height):
             unfold_s = has_argument(k, s, t)
             unfold_t = not unfold_s
-        elif i == j and c.hint_kind == H_REGULAR and compare_args(k, t, s) == LTRUE:
-            return RS_TRUE
+        elif i == j and k.vals.k(t) == V_APP and k.vals.k(s) == V_APP and c.hint_kind == H_REGULAR and not c.unfold_first:
+            var key = unordered(t, s)
+            if k.vals.failure.get(key) != DIFFERENT:
+                if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
+                    return RS_TRUE
+                k.vals.failure.put(key, DIFFERENT)
     if unfold_t:
         t = delta(k, t)
     if unfold_s:
