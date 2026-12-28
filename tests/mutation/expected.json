@@ -291,6 +291,10 @@
   "status": "survived",
   "why": "tc.mojo infer_proj: removes reject(\"invalid projection: wrong number of arguments\")"
  },
+ "drop-reject:tc:nat_bin_op:nat-pow-exponent-does-not-fit-in-32-bits": {
+  "status": "survived",
+  "why": "tests/unit/test_nat_primitives.py catches it (pow-overflow), and the selftest does not run that test"
+ },
  "eta-skip-type": {
   "status": "survived",
   "why": "function eta without checking that the other side is a function. No export found that tells it apart: when the other side's type is not a Pi, the eta-expanded comparison has to infer the type of `s x`, which rejects (\"function expected\"); 77 recursor-rule probes gave the base checker's verdict"
