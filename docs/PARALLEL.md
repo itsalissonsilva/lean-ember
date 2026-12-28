@@ -110,22 +110,23 @@ before it, so it was read before the fork.
 
 ## Measurements
 
-End-to-end times of the fast engine on a 6-core, 12-thread laptop, best of 3 runs, and peak
-memory (proportional set size of all processes, sampled every 0.25 s). On a GitHub runner,
-full Mathlib takes 306 s with one job and 160 s with 4
+End-to-end times of the fast engine on the Lean 4.36.0 exports, best of 3 runs on a 6-core,
+12-thread laptop. On a GitHub runner, full Mathlib takes 306 s with one job and 160 s with 4
 ([results](RESULTS.md#lean-4380-rc1-fast-engine)).
 
-| Jobs | `init` | `std` | `init` memory | `std` memory |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 9.4 s | 18.0 s | 0.59 GiB | 0.91 GiB |
-| 2 | 5.0 s | 8.9 s | 0.97 GiB | 1.49 GiB |
-| 4 | 3.4 s | 6.2 s | 1.06 GiB | 1.88 GiB |
-| 6 | 3.7 s | 6.4 s | 0.84 GiB | 1.49 GiB |
-| 12 | 4.0 s | 6.9 s | 0.87 GiB | 1.20 GiB |
+| Jobs | `init` | `std` |
+| ---: | ---: | ---: |
+| 1 | 9.4 s | 18.0 s |
+| 2 | 5.0 s | 8.9 s |
+| 4 | 3.4 s | 6.2 s |
+| 6 | 3.7 s | 6.4 s |
+| 12 | 4.0 s | 6.9 s |
 
-- The fast engine reads `std` in 2.9 s alone, 3.4 s alongside 4 workers and 4.7 to 5.1 s
-  alongside 6 or 12, which share its caches and memory bandwidth. So this laptop is fastest
-  with 4; the best `--jobs` depends on the machine.
+- The fast engine reads `std` in 2.8 to 3.1 s alone, 3.3 to 3.4 s alongside 4 workers and 4.7
+  to 5.1 s alongside 6 or 12, which share its caches and memory bandwidth. So this laptop is
+  fastest with 4; the best `--jobs` depends on the machine.
+- Its peak memory (proportional set size of all processes) is 0.6 GiB on `init` and 0.9 GiB on
+  `std` with one job, and up to 1.1 and 1.9 GiB with more. Repeated runs differ by up to 0.3 GiB.
 - Starting workers while reading, rather than at the end, took `std` with 4 jobs from
   17.8 s to 11.3 s in the base engine.
 - With one job, the queue cost the base engine 0.7% more instructions on `std` than checking

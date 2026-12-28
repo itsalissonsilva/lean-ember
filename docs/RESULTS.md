@@ -20,7 +20,7 @@ The runners have no instruction counter. On a laptop, with the Lean 4.36.0 expor
 engine takes 77.7 billion instructions on `init` and 131.3 on `std`, and the fast engine 31.6
 and 59.5.
 
-The [Arena](https://arena.lean-lang.org/) measured revision `fa1f93c` on 27 December 2026:
+The [Arena](https://arena.lean-lang.org/) measured the earlier revision `fa1f93c` on 27 December 2026:
 295 s and 923 billion instructions on Mathlib, and no wrong verdict in 514 tests.
 
 On the Arena's 492 small tests of 26 December 2026, both engines originally gave 491

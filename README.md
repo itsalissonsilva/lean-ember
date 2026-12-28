@@ -34,21 +34,20 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
-On the Lean 4.38.0-rc1 Arena exports, the checker used [25.9% fewer instructions
-on Init and 25.0% fewer on Std](docs/RESULTS.md#lean-4380-rc1-cpu-optimizations)
-than v0.1.0. Both builds accepted every declaration in both exports.
+The [Lean Kernel Arena](https://arena.lean-lang.org/) measured Lean Ember (revision `fa1f93c`)
+and the official checker on the Lean 4.38.0-rc1 exports in December 2026. Both accepted every
+declaration, with one job.
 
-Lean Ember, built with Mojo 1.3.0, and Lean 4.36.0’s official checker accepted the full
-`Init`, `Std`, and CSLib exports in paired runs on hosted Ubuntu 22.04.
-
-| Export | Lean Ember wall time | Official checker wall time |
+| Export | Lean Ember | Official checker |
 | --- | ---: | ---: |
-| `Init` | 41.84 s | 66.55 s |
-| `Std` | 66.77 s | 98.10 s |
-| CSLib | 419.73 s | 634.69 s |
+| Init | 11.2 s | 20.0 s |
+| Std | 21.5 s | 34.6 s |
+| CSLib | 93.6 s | 184 s |
+| Mathlib | 295 s | 649 s |
 
-The previous Mojo 1.2.0 benchmark, from build `e556fd4`, used different CPU models for all three exports.
-See the [benchmark report](docs/RESULTS.md) for CPU models, peak memory, and Arena time limits.
+The official checker of the latest Lean nightly takes 433 s on Mathlib. With `--jobs 4`, Lean
+Ember takes 160 s on a GitHub runner. See the [benchmark report](docs/RESULTS.md) for memory
+use, instruction counts and earlier measurements.
 
 ## Development
 
