@@ -26,12 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: mathlib
-            tests: mathlib
-            rev: fa841e6deb9c07b4693eb44d688826aa3668c7be
-          - name: small
-            tests: init std
-            rev: fa841e6deb9c07b4693eb44d688826aa3668c7be
+          - {name: mathlib-reader, tests: mathlib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: baa682a58860e0b6bc6bae506637d634a6566a11, runs: '"main 4" "other 4" "main 3" "other 3"'}
+          - {name: mathlib-pages, tests: mathlib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: small, tests: init std, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: cslib, tests: cslib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,10 +50,10 @@ jobs:
           git -C "$scratch/arena" init -q
           git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
           git -C "$scratch/arena" checkout --detach FETCH_HEAD
-          git fetch -q origin 6c05061b30f6bd8a9ba4a8a14e8ebe766492bc30
+          git fetch -q origin ${{ matrix.other }}
           git archive "${{ matrix.rev }}" | tar -xf - -C "$scratch/checker"
-          mkdir -p "$scratch/checker/ahead"
-          git archive 6c05061b30f6bd8a9ba4a8a14e8ebe766492bc30 | tar -xf - -C "$scratch/checker/ahead"
+          mkdir -p "$scratch/checker/other"
+          git archive ${{ matrix.other }} | tar -xf - -C "$scratch/checker/other"
           gcc -O2 -shared -fPIC -o "$scratch/checker/thp.so" thp.c -ldl
           printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
             "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results" >> "$GITHUB_ENV"
@@ -68,7 +66,7 @@ jobs:
           .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
           mkdir -p build
           .venv/bin/mojo build -I src src/main.mojo -o build/main
-          .venv/bin/mojo build -I ahead/src ahead/src/main.mojo -o build/ahead
+          .venv/bin/mojo build -I other/src other/src/main.mojo -o build/other
           {
             echo "${{ matrix.tests }}: ${{ matrix.rev }}"
             .venv/bin/mojo --version
@@ -88,7 +86,7 @@ jobs:
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in "main 4" "ahead 4" "main 3" "ahead 3"; do
+          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in ${{ matrix.runs }}; do
             read -r b l <<< "$e"
             status=0
             "$CHECKER_PATH/build/$b" --jobs $l "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
