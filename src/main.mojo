@@ -13,6 +13,7 @@ from mojolean.stats import STATS
 from mojolean.fast import Engine
 from mojolean.loader import Loader, process_line, usual_records, finish, drain
 from mojolean.json import Json
+from mojolean.ahead import read_ahead
 from mojolean.procs import WORKERS_SUPPORTED
 
 
@@ -27,7 +28,12 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
         var file = open(path, "r")
         var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
         var pending = 0
-        while True:
+        var rest = 0
+        if ld.jobs > 1:
+            rest = read_ahead(k, ld, j, path)
+            if rest > 0:
+                _ = file.seek(rest)
+        while rest >= 0:
             # Only grow when a single record fills the buffer.
             if pending == j.size():
                 var larger = List[UInt8](length=2 * pending, fill=0)
