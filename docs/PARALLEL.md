@@ -5,8 +5,8 @@
 `--jobs N` checks declarations in N worker processes while the export is read. The verdict
 and diagnostic are the same as with one job. It needs Linux; elsewhere `--jobs` above 1 is a
 usage error. The default is 1 job (no workers), because the Arena ranks by instruction
-count, not wall time (see [The Arena](#the-arena)). The measurements on this page are of the base
-engine (`--engine base`).
+count, not wall time (see [The Arena](#the-arena)). Where this page does not say otherwise,
+measurements are of the base engine (`--engine base`).
 
 ## Reading and checking
 
@@ -110,29 +110,30 @@ before it, so it was read before the fork.
 
 ## Measurements
 
-End-to-end times on a 6-core, 12-thread laptop. Back-to-back runs vary by up to 7%.
+End-to-end times of the fast engine on a 6-core, 12-thread laptop, best of 3 runs, and peak
+memory (proportional set size of all processes, sampled every 0.25 s). On a GitHub runner,
+full Mathlib takes 306 s with one job and 160 s with 4
+([results](RESULTS.md#lean-4380-rc1-fast-engine)).
 
-| Jobs | `init` | `std` |
-| ---: | ---: | ---: |
-| 1 | 22.0 s | 38.8 s |
-| 2 | 10.8 s | 19.6 s |
-| 4 | 6.5 s | 11.3 s |
-| 6 | 7.2 s | 11.9 s |
-| 12 | 6.9 s | 12.7 s |
+| Jobs | `init` | `std` | `init` memory | `std` memory |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.4 s | 18.0 s | 0.59 GiB | 0.91 GiB |
+| 2 | 5.0 s | 8.9 s | 0.97 GiB | 1.49 GiB |
+| 4 | 3.4 s | 6.2 s | 1.06 GiB | 1.88 GiB |
+| 6 | 3.7 s | 6.4 s | 0.84 GiB | 1.49 GiB |
+| 12 | 4.0 s | 6.9 s | 0.87 GiB | 1.20 GiB |
 
-- Reading `std` takes 5.4 s alone, 7.3 s alongside 4 workers and 9.5 to 10.2 s alongside 6
-  or 12, which share its caches and memory bandwidth. So this laptop is fastest with 4; the
-  best `--jobs` depends on the machine.
+- The fast engine reads `std` in 2.9 s alone, 3.4 s alongside 4 workers and 4.7 to 5.1 s
+  alongside 6 or 12, which share its caches and memory bandwidth. So this laptop is fastest
+  with 4; the best `--jobs` depends on the machine.
 - Starting workers while reading, rather than at the end, took `std` with 4 jobs from
-  17.8 s to 11.3 s.
-- Peak memory (proportional set size of all processes) is 1.05 to 1.3 GB with 2 to 12
-  workers, against 0.72 GB with one job.
-- With one job, the queue cost 0.7% more instructions on `std` than checking each line when
-  read (199.1G against 197.8G), with cycles and peak RSS within noise. Store accessors that
-  skip bounds checks then brought it to 197.4G.
+  17.8 s to 11.3 s in the base engine.
+- With one job, the queue cost the base engine 0.7% more instructions on `std` than checking
+  each line when read (199.1G against 197.8G), with cycles and peak RSS within noise. Store
+  accessors that skip bounds checks then brought it to 197.4G.
 
-How much parallel work there is (an instrumented build that times each declaration, one
-run, so reading is slower than above):
+How much parallel work there is, from one run of the base engine in an older build that times
+each declaration, which also slows reading:
 
 | | `init` | `std` |
 | --- | --- | --- |

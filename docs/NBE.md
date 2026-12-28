@@ -92,8 +92,8 @@ because evaluation into values also makes results shareable: memo entries keyed 
 (expression, environment) hit across call sites, and values survive between declarations.
 On the [Arena](https://arena.lean-lang.org/), Lean.jl, a single-threaded checker built on
 normalization by evaluation, is 23–51× faster than the official checker on the large corpora
-and checks Mathlib in 48.8 s using 11.3 GB. Lean Ember is 2.2–2.6× faster than the official
-checker in the same Arena runs, and its Arena entry declines Mathlib. Part of Lean.jl's
+and checks Mathlib in 48.8 s using 11.3 GB. Before this engine, Lean Ember was 2.2–2.6× faster
+than the official checker in the same Arena runs, and declined Mathlib. Part of Lean.jl's
 lead comes from techniques that don't need values, such as skipping proof and unread
 arguments; those are separate roadmap items.
 

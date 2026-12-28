@@ -2,23 +2,26 @@
 
 ## Lean 4.38.0-rc1 fast engine
 
-The [fast engine](NBE.md) checks full Mathlib in under half the time of the base engine
-(`--engine base`), with the same peak memory. Smaller exports gain less time and take up to
-0.32 GiB more. Both engines accept every declaration of the four exports.
+The [fast engine](NBE.md) checks full Mathlib in 30% of the time of the base engine
+(`--engine base`), with slightly less memory. Smaller exports gain less time and take up to
+0.3 GiB more. Both engines accept every declaration of the four exports.
 
-| Export | Declarations | Base | Fast | Base peak RSS | Fast peak RSS |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Mathlib | 820,355 | 1,154 s | 565 s | 5.09 GiB | 5.04 GiB |
-| CSLib | 476,170 | 214 s | 141 s | 2.27 GiB | 2.36 GiB |
-| Std | 120,898 | 33.6 s | 29.2 s | 0.73 GiB | 1.04 GiB |
-| Init | 68,493 | 18.2 s | 15.6 s | 0.41 GiB | 0.73 GiB |
+| Export | Declarations | Base | Fast | Fast, `--jobs 4` | Base peak RSS | Fast peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mathlib | 820,355 | 1,028 s | 306 s | 160 s | 4.92 GiB | 4.71 GiB |
+| CSLib | 476,170 | 213 s | 94.6 s | 45.8 s | 2.19 GiB | 2.47 GiB |
+| Std | 120,898 | 35.8 s | 24.0 s | 11.5 s | 0.74 GiB | 0.99 GiB |
+| Init | 68,493 | 20.3 s | 12.6 s | 6.1 s | 0.41 GiB | 0.64 GiB |
 
-Each engine ran once per export with revision `4b6ca10`, Mojo 1.3.0 and one job, one after the
-other on the same GitHub runner (16 GB, AMD EPYC 9V74). The exports come from the Arena's scripts. The runners have no instruction counter; on the
-Lean 4.36.0 exports, on a laptop, instructions fall from 83.1 to 47.4 billion on `init` and from
-141.3 to 86.9 billion on `std` with revision `7548354`. A faster reader (`7a54e71`)
-then cut them to 39.5 and 73.0 billion, comparing arguments first to 36.5 and 67.7, and
-reading usual records in a fixed window to 32.6 and 61.3.
+One run each with revision `0e1053c` and Mojo 1.3.0, on GitHub runners (4 virtual CPUs, 16 GB,
+AMD EPYC 7763). Peak RSS is with one job. The exports come from the Arena's scripts.
+
+The runners have no instruction counter. On a laptop, with the Lean 4.36.0 exports, the base
+engine takes 77.7 billion instructions on `init` and 131.3 on `std`, and the fast engine 31.6
+and 59.5.
+
+The [Arena](https://arena.lean-lang.org/) measured revision `fa1f93c` on 27 December 2026:
+295 s and 923 billion instructions on Mathlib, and no wrong verdict in 514 tests.
 
 On the Arena's 492 small tests of 26 December 2026, both engines originally gave 491
 correct verdicts and declined `bad/bugs/nat-pow-huge`. The fast engine took about 4%
