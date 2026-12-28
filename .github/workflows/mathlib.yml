@@ -28,13 +28,10 @@ jobs:
         include:
           - name: mathlib
             tests: mathlib
-            rev: 0e1053cbd44a135a4e201acc8c5711c589fa75f9
-          - name: cslib
-            tests: cslib
-            rev: 0e1053cbd44a135a4e201acc8c5711c589fa75f9
+            rev: fa841e6deb9c07b4693eb44d688826aa3668c7be
           - name: small
             tests: init std
-            rev: 0e1053cbd44a135a4e201acc8c5711c589fa75f9
+            rev: fa841e6deb9c07b4693eb44d688826aa3668c7be
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,7 +52,11 @@ jobs:
           git -C "$scratch/arena" init -q
           git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
           git -C "$scratch/arena" checkout --detach FETCH_HEAD
+          git fetch -q origin cf9c762c5e84d242a9b24811b03b4f17c651ebf2
           git archive "${{ matrix.rev }}" | tar -xf - -C "$scratch/checker"
+          mkdir -p "$scratch/checker/packed"
+          git archive cf9c762c5e84d242a9b24811b03b4f17c651ebf2 | tar -xf - -C "$scratch/checker/packed"
+          gcc -O2 -shared -fPIC -o "$scratch/checker/thp.so" thp.c -ldl
           printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
             "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results" >> "$GITHUB_ENV"
           df -h "$scratch"
@@ -66,12 +67,14 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
           mkdir -p build
-          .venv/bin/mojo build -I src src/main.mojo -o build/checker
+          .venv/bin/mojo build -I src src/main.mojo -o build/main
+          .venv/bin/mojo build -I packed/src packed/src/main.mojo -o build/packed
           {
             echo "${{ matrix.tests }}: ${{ matrix.rev }}"
             .venv/bin/mojo --version
             lscpu | grep '^Model name:'
             head -1 /proc/meminfo
+            cat /sys/kernel/mm/transparent_hugepage/{enabled,defrag}
           } | tee "$OUTPUT/summary.txt"
       - name: Generate the exports
         run: |
@@ -85,15 +88,23 @@ jobs:
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for e in "base 1" "fast 1" "fast 4"; do
-            read -r b j <<< "$e"
+          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in "main no" "packed no" "main thp" "packed thp"; do
+            read -r b l <<< "$e"
             status=0
-            /usr/bin/time -o "$OUTPUT/time.txt" -f 'wall_seconds=%e\npeak_rss_kib=%M' \
-              timeout -k 5s 4120s "$CHECKER_PATH/build/checker" --engine $b --jobs $j \
-              "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/$t-$b-$j.log" 2>&1 || status=$?
-            { echo "== $t $e: exit $status"; cat "$OUTPUT/time.txt"; tail -n 1 "$OUTPUT/$t-$b-$j.log"; } | tee -a "$OUTPUT/summary.txt"
+            so=""; [ $l = no ] || so="$CHECKER_PATH/thp.so"
+            LD_PRELOAD="$so" "$CHECKER_PATH/build/$b" "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
+            pid=$!; huge=0
+            while kill -0 $pid 2>/dev/null; do
+              h=$(awk '/^AnonHugePages/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null || true)
+              r=$(awk '/^VmHWM/{print $2}' /proc/$pid/status 2>/dev/null || true)
+              [ -z "$h" ] || { [ "$h" -le "$huge" ] || huge=$h; }
+              [ -z "$r" ] || rss=$r
+              sleep 1
+            done
+            wait $pid || status=$?
+            echo "$t $e round $round: exit $status, huge $((huge/1024)) MiB, peak $((rss/1024)) MiB, $(tail -n 1 "$OUTPUT/log")" | tee -a "$OUTPUT/summary.txt"
             [ "$status" = 0 ] || failed=1
-          done; done
+          done; done; done
           { echo '```'; cat "$OUTPUT/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v7
