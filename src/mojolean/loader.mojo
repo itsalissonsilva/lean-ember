@@ -9,6 +9,7 @@ process or in worker processes), each against the declarations before it.
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
+from mojolean.pages import push
 from mojolean.store import NONE, MAX_BVAR
 from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIMIT
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
@@ -118,7 +119,7 @@ struct ExportIndices(Movable):
     @always_inline
     def set(mut self, i: Int, v: UInt32, what: StaticString) raises:
         if i == len(self.dense) and self.sparse.count == 0:
-            self.dense.append(v)
+            push(self.dense, v)
         else:
             self._set_sparse(i, v, what)
 

@@ -23,6 +23,7 @@ declarations before it. The first failure rejects the file.
 | --- | --- |
 | `store.mojo` | `NameTable`, `LevelStore` (normalization, complete `leq`), `LevelLists`, `ExprStore` (hash-consing, instantiate, abstract, lift/lower) |
 | `hashmap.mojo` | `U32Map`, `U64Map` |
+| `pages.mojo` | Lists in huge pages, for the large tables |
 | `bignat.mojo` | Arbitrary-precision naturals |
 | `env.mojo` | `ConstInfo`, `Env` |
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |

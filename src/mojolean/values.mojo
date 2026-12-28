@@ -25,6 +25,7 @@ universe parameters are instantiated and their values, or ENV_NONE for the decla
 from std.sys import get_defined_int, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
+from mojolean.pages import filled, push
 
 # A session, the declarations between two `clear`s, ends when it has this many values.
 comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
@@ -116,6 +117,14 @@ def _tag[Kind: TrivialRegisterPassable](kind: Kind, a: UInt32, b: UInt32) -> UIn
     return (h ^ (h >> 32)).cast[DType.uint32]()
 
 
+@fieldwise_init
+struct Evaluated(TrivialRegisterPassable):
+    """An expression in an environment, and its value."""
+
+    var key: UInt64
+    var value: UInt32
+
+
 struct Interner[T: Interned](Movable):
     """Dense ids for records."""
 
@@ -154,10 +163,10 @@ struct Interner[T: Interned](Movable):
     def _add(mut self, row: Self.T, tag: UInt32, slot: Int) -> UInt32:
         var id = UInt32(len(self.rows))
         self.slots.unsafe_set(slot, pair(tag, id))
-        self.rows.append(row)
+        push(self.rows, row)
         if len(self.rows) * 2 > len(self.slots):
             var old = self.slots^
-            self.slots = List[UInt64](length=len(old) * 2, fill=EMPTY_SLOT)
+            self.slots = filled(len(old) * 2, EMPTY_SLOT)
             var mask = len(self.slots) - 1
             for j in range(len(old)):
                 if old[j] != EMPTY_SLOT:
@@ -179,10 +188,8 @@ struct ValueStore(Movable):
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
-    # (expression, environment) and value, in the slot of their hash. It may forget: evaluating
-    # again gives the same value.
-    var eval_keys: List[UInt64]
-    var eval_vals: List[UInt32]
+    # Each in the slot of its hash. It may forget: evaluating again gives the same value.
+    var evaluated: List[Evaluated]
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
     var checked: U64Scratch  # (expression, environment) -> type, if well typed in this declaration
@@ -205,8 +212,7 @@ struct ValueStore(Movable):
         self.envs = Interner[Env]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
-        self.eval_keys = List[UInt64](length=1, fill=EMPTY_SLOT)
-        self.eval_vals = List[UInt32](length=1, fill=0)
+        self.evaluated = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
         self.level = U64Scratch()
         self.levels = U64Scratch()
         self.checked = U64Scratch()
@@ -252,8 +258,7 @@ struct ValueStore(Movable):
         self.envs.clear()
         self.fields.clear()
         self.field_of.clear()
-        self.eval_keys = List[UInt64](length=EVAL_SLOTS, fill=EMPTY_SLOT)
-        self.eval_vals.resize(EVAL_SLOTS, 0)
+        self.evaluated = filled(EVAL_SLOTS, Evaluated(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
         self.checked.clear()

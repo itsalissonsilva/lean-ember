@@ -7,6 +7,8 @@ Every slot index is masked by `mask` (capacity - 1), so the probes use unsafe_ge
 a -D ASSERT=all build still bounds-checks them.
 """
 
+from mojolean.pages import filled
+
 comptime EMPTY32: UInt32 = 0xFFFFFFFF
 
 
@@ -80,8 +82,8 @@ struct IntMap[dt: DType](Movable):
         var old_k = self.keys^
         var old_v = self.vals^
         var c = (self.mask + 1) * 2
-        self.keys = List[Scalar[Self.dt]](length=c, fill=Self.EMPTY)
-        self.vals = List[UInt32](length=c, fill=0)
+        self.keys = filled(c, Self.EMPTY)
+        self.vals = filled(c, UInt32(0))
         self.mask = c - 1
         for j in range(len(old_k)):
             var k = old_k[j]
@@ -109,6 +111,15 @@ comptime U64Map = IntMap[DType.uint64]
 """UInt64 -> UInt32."""
 
 
+@fieldwise_init
+struct ScratchSlot(TrivialRegisterPassable):
+    """A slot of a ScratchMap, in 16 bytes so that a lookup reads one cache line."""
+
+    var key: UInt64
+    var val: UInt32
+    var gen: UInt32  # the generation it was written in
+
+
 struct ScratchMap[dt: DType](Movable):
     """Scalar[dt] -> UInt32 with the API of IntMap, for maps that are emptied very often.
 
@@ -121,76 +132,56 @@ struct ScratchMap[dt: DType](Movable):
     The hot methods are inlined because a call copies the fields of a struct this small in and out.
     """
 
-    var keys: List[Scalar[Self.dt]]
-    var vals: List[UInt32]
-    var gens: List[UInt32]
+    var slots: List[ScratchSlot]
     var gen: UInt32
     var mask: Int
     var count: Int
 
     def __init__(out self):
-        self.keys = List[Scalar[Self.dt]](length=16, fill=0)
-        self.vals = List[UInt32](length=16, fill=0)
-        self.gens = List[UInt32](length=16, fill=0)
+        self.slots = List[ScratchSlot](length=16, fill=ScratchSlot(0, 0, 0))
         self.gen = 1
         self.mask = 15
         self.count = 0
 
     @always_inline
-    def _slot(self, k: Scalar[Self.dt]) -> Int:
-        return Int(_h64(k.cast[DType.uint64]())) & self.mask
+    def _find(self, k: UInt64) -> Int:
+        """The slot of `k`, or the empty one where it would go."""
+        var i = Int(_h64(k)) & self.mask
+        while True:
+            ref s = self.slots.unsafe_get(i)
+            if s.gen != self.gen or s.key == k:
+                return i
+            i = (i + 1) & self.mask
 
     @always_inline
     def get(self, k: Scalar[Self.dt]) -> UInt32:
-        var i = self._slot(k)
-        while self.gens.unsafe_get(i) == self.gen:
-            if self.keys.unsafe_get(i) == k:
-                return self.vals.unsafe_get(i)
-            i = (i + 1) & self.mask
-        return EMPTY32
+        ref s = self.slots.unsafe_get(self._find(k.cast[DType.uint64]()))
+        return s.val if s.gen == self.gen else EMPTY32
 
     @always_inline
     def contains(self, k: Scalar[Self.dt]) -> Bool:
-        var i = self._slot(k)
-        while self.gens.unsafe_get(i) == self.gen:
-            if self.keys.unsafe_get(i) == k:
-                return True
-            i = (i + 1) & self.mask
-        return False
+        return self.slots.unsafe_get(self._find(k.cast[DType.uint64]())).gen == self.gen
 
     @always_inline
     def put(mut self, k: Scalar[Self.dt], v: UInt32):
-        var i = self._slot(k)
-        while self.gens.unsafe_get(i) == self.gen:
-            if self.keys.unsafe_get(i) == k:
-                self.vals.unsafe_set(i, v)
-                return
-            i = (i + 1) & self.mask
-        self.keys.unsafe_set(i, k)
-        self.vals.unsafe_set(i, v)
-        self.gens.unsafe_set(i, self.gen)
-        self.count += 1
-        if self.count * 2 > self.mask + 1:
-            self._grow()
+        var key = k.cast[DType.uint64]()
+        var i = self._find(key)
+        var new = self.slots.unsafe_get(i).gen != self.gen
+        self.slots.unsafe_set(i, ScratchSlot(key, v, self.gen))
+        if new:
+            self.count += 1
+            if self.count * 2 > self.mask + 1:
+                self._grow()
 
     @no_inline
     def _grow(mut self):
-        var old_k = self.keys^
-        var old_v = self.vals^
-        var old_g = self.gens^
+        var old = self.slots^
         var c = (self.mask + 1) * 2
-        self.keys = List[Scalar[Self.dt]](length=c, fill=0)
-        self.vals = List[UInt32](length=c, fill=0)
-        self.gens = List[UInt32](length=c, fill=0)
+        self.slots = filled(c, ScratchSlot(0, 0, 0))
         self.mask = c - 1
-        for j in range(len(old_k)):
-            if old_g[j] == self.gen:
-                var i = self._slot(old_k[j])
-                while self.gens.unsafe_get(i) == self.gen:
-                    i = (i + 1) & self.mask
-                self.keys.unsafe_set(i, old_k[j])
-                self.vals.unsafe_set(i, old_v[j])
-                self.gens.unsafe_set(i, self.gen)
+        for j in range(len(old)):
+            if old[j].gen == self.gen:
+                self.slots.unsafe_set(self._find(old[j].key), old[j])
 
     def begin(mut self):
         """Start a new traversal: the same as `clear` (the name used by GenMap callers)."""
@@ -199,7 +190,7 @@ struct ScratchMap[dt: DType](Movable):
     def clear(mut self):
         if self.gen == 0xFFFFFFFE:
             for i in range(self.mask + 1):
-                self.gens.unsafe_set(i, 0)
+                self.slots.unsafe_get(i).gen = 0
             self.gen = 0
         self.gen += 1
         self.count = 0

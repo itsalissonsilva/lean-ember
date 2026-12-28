@@ -36,6 +36,9 @@ unit_tests() {
   echo "== hash maps"
   mojo run -I src tests/unit/test_scratchmap.mojo
 
+  echo "== huge pages"
+  mojo run -D ASSERT=all -I src tests/unit/test_pages.mojo
+
   echo "== expression rollback"
   mojo run -I src tests/unit/test_truncate.mojo
 
