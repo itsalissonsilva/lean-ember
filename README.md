@@ -103,9 +103,12 @@ Performance changes are measured against the previous build on the same exports.
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
 
+Paused: see [what was found](docs/GPU.md).
+
 - [ ] Remote workflow (Modal / RunPod / Colab with an NVIDIA GPU), with Mojo compatibility verified on the image before use
 - [ ] Profile declarations in Mathlib and CFSG-style certificates to find workloads with parallel structure.
-- [ ] Compare GPU kernels for bulk hash-consing of the expression store and batched closed Nat/`decide` evaluation with CPU versions. Include data transfers in end-to-end timing.
+- [x] Compare bulk hash-consing of the expression store on a GPU and on the CPU. It is faster, but could save at most 7% of the time.
+- [ ] Compare a GPU kernel for batched closed Nat/`decide` evaluation with a CPU version. Include data transfers in end-to-end timing.
 - [ ] Keep only what shows a measured end-to-end gain
 
 ## License

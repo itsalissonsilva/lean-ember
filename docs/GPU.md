@@ -1,8 +1,23 @@
-# GPU experiments: workflow (not started)
+# GPU experiments
 
-GPU work is deliberately isolated from the checker and starts only after the CPU checker
-handles the large Arena tests. Nothing on this page has been run yet; no GPU is available
-locally.
+**The checker does not use a GPU, and no GPU work is planned for now.** The one kernel tried
+could save at most 7% of the time, and work on the CPU still returns far more.
+
+| Question | Finding |
+| --- | --- |
+| Is hash-consing in bulk faster on a GPU? | Yes, 1.3 to 1.9 times faster than one CPU core on a laptop's Intel UHD 630, copies included ([code and results](https://github.com/itsalissonsilva/lean-ember/tree/gpu-experiments/experiments/gpu)). But it takes only 7% of the checker's time on `init` and `std`, and the checker needs each answer before it asks for the next. |
+| Is there enough parallel work? | Only across declarations. On `init`, a declaration has about 11 evaluations ready at a time, and all of them together about 2,800, apart from one long chain. They must share one table of values: without it there are 2.3 times as many evaluations. |
+| Do others gain from a GPU? | [culean](https://github.com/wiwa/culean) checks Mathlib in 255 s on an RTX 4090. The fastest CPU checkers in the [Arena](https://arena.lean-lang.org/) take under 10 s on 8 virtual CPUs. |
+
+It is worth another look when either holds:
+
+- The checker needs about as few instructions as the fastest ones. On Mathlib in the Arena it
+  took 923 billion (`fa1f93c`), and the fastest take 67 to 99 billion.
+- A real export spends most of its time on data-parallel work, such as closed `decide`
+  computations or arithmetic on large Nat literals.
+
+The idea left to try is the [fast engine](NBE.md) over thousands of declarations at once, in
+rounds of small tasks on one shared table.
 
 ## Remote environment
 
@@ -20,14 +35,6 @@ Procedure, identical on any provider:
 2. Run a GPU smoke test (`DeviceContext`, one kernel, one copy) and record driver, GPU and Mojo version.
 3. Copy the export files (or rebuild them with `scripts/fetch-large.sh`).
 4. Run the CPU checker first, then the experiment, on the same files; record both.
-
-## What is measured first
-
-Before any kernel is written: a per-declaration time profile on Init, Std and Mathlib, and
-on certificate-heavy developments, to find workloads where a single declaration dominates
-and has data-parallel structure (closed `decide` computations, large Nat arithmetic,
-whole-store hashing during import). A GPU experiment is justified only where such a
-workload exists.
 
 ## Rules
 
