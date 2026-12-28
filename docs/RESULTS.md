@@ -19,7 +19,8 @@ AMD EPYC 7763). Peak RSS is with one job. The exports come from the Arena's scri
 ### Huge pages
 
 The times above are from before the large tables were in huge pages. Mean of two runs of each
-build on the same GitHub runner, with the fast engine:
+build on the same GitHub runner, with the fast engine (Mathlib on an AMD EPYC 9V45, the others on
+a 7763):
 
 | Export | 1 job, before | 1 job, after | `--jobs 4`, before | `--jobs 4`, after |
 | --- | ---: | ---: | ---: | ---: |
@@ -28,8 +29,9 @@ build on the same GitHub runner, with the fast engine:
 | Std | 21.8 s | 17.9 s | 10.5 s | 9.5 s |
 | Init | 11.4 s | 9.3 s | 6.0 s | 5.0 s |
 
-Peak RSS with one job grows by at most 1%, and instructions by 1% (base engine: 2%). A laptop whose memory was too
-fragmented for huge pages gained nothing.
+Peak RSS with one job grows by at most 1%, and instructions by 1% (base engine: 2%). The gain is
+for systems that give huge pages only on request, as these runners do. Elsewhere the checker does
+not ask.
 
 ### Instructions and the Arena
 
