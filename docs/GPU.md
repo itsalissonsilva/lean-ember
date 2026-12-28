@@ -1,18 +1,18 @@
 # GPU experiments
 
 **The checker does not use a GPU, and no GPU work is planned for now.** The one kernel tried
-could save at most 7% of the time, and work on the CPU still returns far more.
+could save only about 7% of the time, and work on the CPU still returns far more.
 
 | Question | Finding |
 | --- | --- |
-| Is hash-consing in bulk faster on a GPU? | Yes, 1.3 to 1.9 times faster than one CPU core on a laptop's Intel UHD 630, copies included ([code and results](https://github.com/itsalissonsilva/lean-ember/tree/gpu-experiments/experiments/gpu)). But it takes only 7% of the checker's time on `init` and `std`, and the checker needs each answer before it asks for the next. |
-| Is there enough parallel work? | Only across declarations. On `init`, a declaration has about 11 evaluations ready at a time, and all of them together about 2,800, apart from one long chain. They must share one table of values: without it there are 2.3 times as many evaluations. |
-| Do others gain from a GPU? | [culean](https://github.com/wiwa/culean) checks Mathlib in 255 s on an RTX 4090. The fastest CPU checkers in the [Arena](https://arena.lean-lang.org/) take under 10 s on 8 virtual CPUs. |
+| Is hash-consing in bulk faster on a GPU? | Yes, 1.3 to 1.9 times faster than one CPU core on a laptop's Intel UHD 630, copies included ([code and results](https://github.com/itsalissonsilva/lean-ember/tree/gpu-experiments/experiments/gpu)). But hash-consing expressions takes only about 7% of the checker's time on `init` and `std`, and the checker needs each answer before it asks for the next. |
+| Is there enough parallel work? | Only across declarations. In an ideal schedule of `init`, without one declaration that is a long chain, a declaration has about 11 evaluations ready at a time, and all of them together about 2,800. They must share one table of values: without it there are 2.3 times as many evaluations. |
+| Do others gain from a GPU? | Little so far. [culean](https://github.com/wiwa/culean/blob/main/fullauto/dumbport/README.md#mathlib-results) takes 327 s on Mathlib with an RTX 4090, against 512 s on one CPU thread, and leaves 5% of the declarations undecided. Four CPU checkers in the [Arena](https://arena.lean-lang.org/) take under 10 s on 8 virtual CPUs, on a newer export. |
 
 It is worth another look when either holds:
 
-- The checker needs about as few instructions as the fastest ones. On Mathlib in the Arena it
-  took 923 billion (`fa1f93c`), and the fastest take 67 to 99 billion.
+- The checker needs about as few instructions as the most frugal ones. On Mathlib in the Arena it
+  took 923 billion (`fa1f93c`), and the five lowest take 67 to 99 billion.
 - A real export spends most of its time on data-parallel work, such as closed `decide`
   computations or arithmetic on large Nat literals.
 

@@ -107,7 +107,7 @@ Paused: see [what was found](docs/GPU.md).
 
 - [ ] Remote workflow (Modal / RunPod / Colab with an NVIDIA GPU), with Mojo compatibility verified on the image before use
 - [ ] Profile declarations in Mathlib and CFSG-style certificates to find workloads with parallel structure.
-- [x] Compare bulk hash-consing of the expression store on a GPU and on the CPU. It is faster, but could save at most 7% of the time.
+- [x] Compare bulk hash-consing of the expression store on a GPU and on the CPU. It is faster, but could save only about 7% of the time.
 - [ ] Compare a GPU kernel for batched closed Nat/`decide` evaluation with a CPU version. Include data transfers in end-to-end timing.
 - [ ] Keep only what shows a measured end-to-end gain
 
