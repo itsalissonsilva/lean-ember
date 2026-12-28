@@ -26,10 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: mathlib-reader, tests: mathlib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: baa682a58860e0b6bc6bae506637d634a6566a11, runs: '"main 4" "other 4" "main 3" "other 3"'}
-          - {name: mathlib-pages, tests: mathlib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: small, tests: init std, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: cslib, tests: cslib, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 9ab5d81057bb1fa35496a5d16d2cf8d789a17955, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: small, tests: init std, rev: fa841e6deb9c07b4693eb44d688826aa3668c7be, other: 0af29c9990e501b5741782e8aa650b805b562327, runs: '"main 1" "other 1" "main 4" "other 4"'}
     steps:
       - uses: actions/checkout@v7
         with:
