@@ -25,6 +25,7 @@ universe parameters are instantiated and their values, or ENV_NONE for the decla
 from std.sys import get_defined_int, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
+from mojolean.pages import filled, push
 
 # A session, the declarations between two `clear`s, ends when it has this many values.
 comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
@@ -162,10 +163,10 @@ struct Interner[T: Interned](Movable):
     def _add(mut self, row: Self.T, tag: UInt32, slot: Int) -> UInt32:
         var id = UInt32(len(self.rows))
         self.slots.unsafe_set(slot, pair(tag, id))
-        self.rows.append(row)
+        push(self.rows, row)
         if len(self.rows) * 2 > len(self.slots):
             var old = self.slots^
-            self.slots = List[UInt64](length=len(old) * 2, fill=EMPTY_SLOT)
+            self.slots = filled(len(old) * 2, EMPTY_SLOT)
             var mask = len(self.slots) - 1
             for j in range(len(old)):
                 if old[j] != EMPTY_SLOT:
@@ -257,7 +258,7 @@ struct ValueStore(Movable):
         self.envs.clear()
         self.fields.clear()
         self.field_of.clear()
-        self.evaluated = List[Evaluated](length=EVAL_SLOTS, fill=Evaluated(EMPTY_SLOT, 0))
+        self.evaluated = filled(EVAL_SLOTS, Evaluated(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
         self.checked.clear()

@@ -7,6 +7,7 @@ An expression is a `Node` of 16 bytes: its kind and operands, and what is known 
 
 from std.os import abort
 from std.sys import get_defined_int, size_of
+from mojolean.pages import filled, push
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
@@ -884,7 +885,7 @@ struct ExprStore(Movable):
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
         var old = self.slots^
-        self.slots = List[UInt64](length=cap, fill=SLOT_EMPTY)
+        self.slots = filled(cap, SLOT_EMPTY)
         self.mask = cap - 1
         # Permanent nodes must come first so their probe chains never pass
         # through slots that rollback is about to clear.
@@ -942,7 +943,7 @@ struct ExprStore(Movable):
             if found != NONE:
                 return found
         var id = UInt32(len(self.nodes))
-        self.nodes.append(node)
+        push(self.nodes, node)
         self.slots.unsafe_set(h, _slot(tag, id))
         if self.temp_start >= 0:
             self.temp_slots.append(UInt32(h))

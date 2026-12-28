@@ -7,6 +7,8 @@ Every slot index is masked by `mask` (capacity - 1), so the probes use unsafe_ge
 a -D ASSERT=all build still bounds-checks them.
 """
 
+from mojolean.pages import filled
+
 comptime EMPTY32: UInt32 = 0xFFFFFFFF
 
 
@@ -80,8 +82,8 @@ struct IntMap[dt: DType](Movable):
         var old_k = self.keys^
         var old_v = self.vals^
         var c = (self.mask + 1) * 2
-        self.keys = List[Scalar[Self.dt]](length=c, fill=Self.EMPTY)
-        self.vals = List[UInt32](length=c, fill=0)
+        self.keys = filled(c, Self.EMPTY)
+        self.vals = filled(c, UInt32(0))
         self.mask = c - 1
         for j in range(len(old_k)):
             var k = old_k[j]
@@ -175,7 +177,7 @@ struct ScratchMap[dt: DType](Movable):
     def _grow(mut self):
         var old = self.slots^
         var c = (self.mask + 1) * 2
-        self.slots = List[ScratchSlot](length=c, fill=ScratchSlot(0, 0, 0))
+        self.slots = filled(c, ScratchSlot(0, 0, 0))
         self.mask = c - 1
         for j in range(len(old)):
             if old[j].gen == self.gen:
