@@ -15,8 +15,8 @@ from mojolean.kernel import Kernel
 from mojolean.loader import Loader, WINDOW, _app_record, _binder_record, process_line
 from mojolean.procs import SharedRegion, SIGKILL, crash_quietly, default_sigchld, exit_now, fork_worker, kill, reap, sleep_us
 
-comptime BLOCKS = 8
-comptime BLOCK_BYTES = get_defined_int["BLOCK_BYTES", 1 << 20]()
+comptime BLOCKS = 4
+comptime BLOCK_BYTES = get_defined_int["BLOCK_BYTES", 1 << 23]()
 comptime ENTRY_BYTES = 12
 # An application of the usual layout takes at least 38 bytes. A block with shorter lines ends early.
 comptime BLOCK_ENTRIES = BLOCK_BYTES // 32
@@ -127,6 +127,8 @@ def _read_block(mut k: Kernel, mut ld: Loader, mut j: Json, sh: SharedRegion, b:
         ld.line_no += 1
         if kind == LINE:
             if y > x:
+                if y - x > j.size():
+                    j.buf = List[UInt8](length=y - x, fill=0)
                 _ = external_call["memcpy", Int](Int(j.buf.unsafe_ptr()), Int(p.unsafe_offset(x)), y - x)
                 process_line(k, ld, j, 0, y - x)
             continue
@@ -160,7 +162,6 @@ def read_ahead(mut k: Kernel, mut ld: Loader, mut j: Json, path: String) raises 
     if pid < 0:
         return 0
     var b = 0
-    var offset = 0  # of the first line not read
     var waited = 0
     while True:
         var t0 = perf_counter_ns()
@@ -172,7 +173,9 @@ def read_ahead(mut k: Kernel, mut ld: Loader, mut j: Json, path: String) raises 
         waited += Int(perf_counter_ns() - t0)
         var status = Int(sh.word(_word(b, 2))[].load())
         if status == STOPPED:
-            return Int(sh.word(_word(b, 1))[].load())
+            var offset = Int(sh.word(_word(b, 1))[].load())
+            _ = sh^  # its words have no origin: keep it mapped until here
+            return offset
         _read_block(k, ld, j, sh, b)
         b += 1
         sh.word(READ)[].store(Int64(b))
