@@ -15,7 +15,7 @@ from mojolean.hashmap import EMPTY32
 from mojolean.store import NONE
 from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
-from mojolean.values import ENV_NONE, pair
+from mojolean.values import ENV_NONE, Evaluated, pair
 from mojolean.tc import (
     ATTEMPT_STEPS,
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
@@ -257,8 +257,9 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         return k.vals.closure(.PI, e, trim(k, e, env))
     var key = memo_key(k, e, env)
     var slot = k.vals.eval_slot(key)
-    if k.vals.eval_keys.unsafe_get(slot) == key:
-        return k.vals.eval_vals.unsafe_get(slot)
+    ref known = k.vals.evaluated.unsafe_get(slot)
+    if known.key == key:
+        return known.value
     enter(k)
     var r: UInt32
     match kind:
@@ -289,8 +290,7 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         case .BVAR | .FVAR | .LAM | .PI:
             raise Error("unexpected expression")
     k.vals.depth -= 1
-    k.vals.eval_keys.unsafe_set(slot, key)
-    k.vals.eval_vals.unsafe_set(slot, r)
+    k.vals.evaluated.unsafe_set(slot, Evaluated(key, r))
     return r
 
 

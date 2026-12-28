@@ -116,6 +116,14 @@ def _tag[Kind: TrivialRegisterPassable](kind: Kind, a: UInt32, b: UInt32) -> UIn
     return (h ^ (h >> 32)).cast[DType.uint32]()
 
 
+@fieldwise_init
+struct Evaluated(TrivialRegisterPassable):
+    """An expression in an environment, and its value."""
+
+    var key: UInt64
+    var value: UInt32
+
+
 struct Interner[T: Interned](Movable):
     """Dense ids for records."""
 
@@ -179,10 +187,8 @@ struct ValueStore(Movable):
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
-    # (expression, environment) and value, in the slot of their hash. It may forget: evaluating
-    # again gives the same value.
-    var eval_keys: List[UInt64]
-    var eval_vals: List[UInt32]
+    # Each in the slot of its hash. It may forget: evaluating again gives the same value.
+    var evaluated: List[Evaluated]
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
     var checked: U64Scratch  # (expression, environment) -> type, if well typed in this declaration
@@ -205,8 +211,7 @@ struct ValueStore(Movable):
         self.envs = Interner[Env]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
-        self.eval_keys = List[UInt64](length=1, fill=EMPTY_SLOT)
-        self.eval_vals = List[UInt32](length=1, fill=0)
+        self.evaluated = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
         self.level = U64Scratch()
         self.levels = U64Scratch()
         self.checked = U64Scratch()
@@ -252,8 +257,7 @@ struct ValueStore(Movable):
         self.envs.clear()
         self.fields.clear()
         self.field_of.clear()
-        self.eval_keys = List[UInt64](length=EVAL_SLOTS, fill=EMPTY_SLOT)
-        self.eval_vals.resize(EVAL_SLOTS, 0)
+        self.evaluated = List[Evaluated](length=EVAL_SLOTS, fill=Evaluated(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
         self.checked.clear()
