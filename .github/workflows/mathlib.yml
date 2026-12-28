@@ -52,10 +52,10 @@ jobs:
           git -C "$scratch/arena" init -q
           git -C "$scratch/arena" fetch --depth 1 https://github.com/leanprover/lean-kernel-arena "$ARENA_REV"
           git -C "$scratch/arena" checkout --detach FETCH_HEAD
-          git fetch -q origin cf9c762c5e84d242a9b24811b03b4f17c651ebf2
+          git fetch -q origin 6c05061b30f6bd8a9ba4a8a14e8ebe766492bc30
           git archive "${{ matrix.rev }}" | tar -xf - -C "$scratch/checker"
-          mkdir -p "$scratch/checker/packed"
-          git archive cf9c762c5e84d242a9b24811b03b4f17c651ebf2 | tar -xf - -C "$scratch/checker/packed"
+          mkdir -p "$scratch/checker/ahead"
+          git archive 6c05061b30f6bd8a9ba4a8a14e8ebe766492bc30 | tar -xf - -C "$scratch/checker/ahead"
           gcc -O2 -shared -fPIC -o "$scratch/checker/thp.so" thp.c -ldl
           printf 'ARENA_PATH=%s\nCHECKER_PATH=%s\nOUTPUT=%s\n' \
             "$scratch/arena" "$scratch/checker" "$RUNNER_TEMP/results" >> "$GITHUB_ENV"
@@ -68,7 +68,7 @@ jobs:
           .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
           mkdir -p build
           .venv/bin/mojo build -I src src/main.mojo -o build/main
-          .venv/bin/mojo build -I packed/src packed/src/main.mojo -o build/packed
+          .venv/bin/mojo build -I ahead/src ahead/src/main.mojo -o build/ahead
           {
             echo "${{ matrix.tests }}: ${{ matrix.rev }}"
             .venv/bin/mojo --version
@@ -88,11 +88,10 @@ jobs:
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in "main no" "packed no" "main thp" "packed thp"; do
+          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in "main 4" "ahead 4" "main 3" "ahead 3"; do
             read -r b l <<< "$e"
             status=0
-            so=""; [ $l = no ] || so="$CHECKER_PATH/thp.so"
-            LD_PRELOAD="$so" "$CHECKER_PATH/build/$b" "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
+            "$CHECKER_PATH/build/$b" --jobs $l "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
             pid=$!; huge=0
             while kill -0 $pid 2>/dev/null; do
               h=$(awk '/^AnonHugePages/{print $2}' /proc/$pid/smaps_rollup 2>/dev/null || true)
