@@ -90,11 +90,11 @@ Tuning these paths has given a few percent per change (#20, #23, #33). Removing 
 alone is bounded by this profile: about 2.5–3× at best. The fastest Arena checkers go further
 because evaluation into values also makes results shareable: memo entries keyed by
 (expression, environment) hit across call sites, and values survive between declarations.
-On the [Arena](https://arena.lean-lang.org/), Lean.jl, a single-threaded checker built on
-normalization by evaluation, is 23–51× faster than the official checker on the large corpora
-and checks Mathlib in 48.8 s using 11.3 GB. In the same runs, Lean Ember (before v0.1.0) was
-2.2–2.6× faster than the official checker and declined Mathlib. Part of Lean.jl's
-lead comes from techniques that don't need values, such as skipping proof and unread
+On the [Arena](https://arena.lean-lang.org/) in mid-December 2026, Lean.jl, a single-threaded
+checker built on normalization by evaluation, was 23–51× faster than the official checker on
+the large corpora and checked Mathlib in 48.8 s using 11.3 GB. In the same runs, Lean Ember
+(before v0.1.0) was 2.2–2.6× faster than the official checker and declined Mathlib. Part of
+Lean.jl's lead comes from techniques that don't need values, such as skipping proof and unread
 arguments; those are separate roadmap items.
 
 ## The idea

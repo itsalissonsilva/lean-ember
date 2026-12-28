@@ -34,9 +34,9 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
-The [Lean Kernel Arena](https://arena.lean-lang.org/) measured Lean Ember (revision `fa1f93c`)
-and the official checker on the Lean 4.38.0-rc1 exports in December 2026. Both accepted every
-declaration, with one job.
+The [Lean Kernel Arena](https://arena.lean-lang.org/) measured Lean Ember (revision `fa1f93c`,
+27 December 2026) and the official checker of Lean 4.38.0-rc1 (19 December) on the Lean
+4.38.0-rc1 exports, in separate runs. Both used one core and accepted every declaration.
 
 | Export | Lean Ember | Official checker |
 | --- | ---: | ---: |
@@ -45,9 +45,9 @@ declaration, with one job.
 | CSLib | 93.6 s | 184 s |
 | Mathlib | 295 s | 649 s |
 
-The official checker of the latest Lean nightly takes 433 s on Mathlib. With `--jobs 4`, Lean
-Ember takes 160 s on a GitHub runner. See the [benchmark report](docs/RESULTS.md) for memory
-use, instruction counts and earlier measurements.
+The official checker of the Lean nightly of 27 December takes 433 s on Mathlib. On a GitHub
+runner, a later revision of Lean Ember takes 160 s with `--jobs 4`. See the
+[benchmark report](docs/RESULTS.md) for memory use, instruction counts and earlier measurements.
 
 ## Development
 
