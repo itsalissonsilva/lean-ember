@@ -34,21 +34,20 @@ fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before inv
 
 ## Benchmarks
 
-On the Lean 4.38.0-rc1 Arena exports, the checker used [25.9% fewer instructions
-on Init and 25.0% fewer on Std](docs/RESULTS.md#lean-4380-rc1-cpu-optimizations)
-than v0.1.0. Both builds accepted every declaration in both exports.
+The [Lean Kernel Arena](https://arena.lean-lang.org/) measured Lean Ember (revision `fa1f93c`,
+27 December 2026) and the official checker of Lean 4.38.0-rc1 (19 December) on the Lean
+4.38.0-rc1 exports, in separate runs. Both used one core and accepted every declaration.
 
-Lean Ember, built with Mojo 1.3.0, and Lean 4.36.0’s official checker accepted the full
-`Init`, `Std`, and CSLib exports in paired runs on hosted Ubuntu 22.04.
-
-| Export | Lean Ember wall time | Official checker wall time |
+| Export | Lean Ember | Official checker |
 | --- | ---: | ---: |
-| `Init` | 41.84 s | 66.55 s |
-| `Std` | 66.77 s | 98.10 s |
-| CSLib | 419.73 s | 634.69 s |
+| Init | 11.2 s | 20.0 s |
+| Std | 21.5 s | 34.6 s |
+| CSLib | 93.6 s | 184 s |
+| Mathlib | 295 s | 649 s |
 
-The previous Mojo 1.2.0 benchmark, from build `e556fd4`, used different CPU models for all three exports.
-See the [benchmark report](docs/RESULTS.md) for CPU models, peak memory, and Arena time limits.
+The official checker of the Lean nightly of 27 December takes 433 s on Mathlib. On a GitHub
+runner, a later revision of Lean Ember takes 160 s with `--jobs 4`. See the
+[benchmark report](docs/RESULTS.md) for memory use, instruction counts and earlier measurements.
 
 ## Development
 
@@ -98,7 +97,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), as a separate engine that can only accept ([#76](https://github.com/itsalissonsilva/lean-ember/issues/76)). It is on by default; `--engine base` turns it off. See [the results](docs/RESULTS.md#lean-4380-rc1-fast-engine) and [the design](docs/NBE.md).
 - [x] In the fast engine, compare the arguments of two applications of one constant before reducing them (−29% instructions on the first 138,000 declarations of Mathlib).
 - [x] Keep each expression in 16 bytes, with the variables that it reads, so that evaluating it waits less for memory (−14% cycles on the same declarations).
-- [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): with the base engine, `std` takes 11.3 s with 4 jobs, 38.8 s with one. See [PARALLEL.md](docs/PARALLEL.md).
+- [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): full Mathlib takes 160 s with 4 jobs, 306 s with one. See [PARALLEL.md](docs/PARALLEL.md).
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
