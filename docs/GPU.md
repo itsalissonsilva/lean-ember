@@ -7,7 +7,7 @@ could save only about 7% of the time, and work on the CPU still returns far more
 | --- | --- |
 | Is hash-consing in bulk faster on a GPU? | Yes, 1.3 to 1.9 times faster than one CPU core on a laptop's Intel UHD 630, copies included ([code and results](https://github.com/itsalissonsilva/lean-ember/tree/gpu-experiments/experiments/gpu)). But hash-consing expressions takes only about 7% of the checker's time on `init` and `std`, and the checker needs each answer before it asks for the next. |
 | Is there enough parallel work? | Only across declarations. In an ideal schedule of `init`, without one declaration that is a long chain, a declaration has about 11 evaluations ready at a time, and all of them together about 2,800. They must share one table of values: without it there are 2.3 times as many evaluations. |
-| Do others gain from a GPU? | Little so far. [culean](https://github.com/wiwa/culean/blob/main/fullauto/dumbport/README.md#mathlib-results) takes 327 s on Mathlib with an RTX 4090, against 512 s on one CPU thread, and leaves 5% of the declarations undecided. Four CPU checkers in the [Arena](https://arena.lean-lang.org/) take under 10 s on 8 virtual CPUs, on a newer export. |
+| Do others gain from a GPU? | Little so far. [culean](https://github.com/wiwa/culean/blob/master/fullauto/dumbport/README.md#mathlib-results) takes 327 s on Mathlib with an RTX 4090, against 512 s on one CPU thread, and leaves 5% of the declarations undecided. Four CPU checkers in the [Arena](https://arena.lean-lang.org/) take under 10 s on 8 virtual CPUs, on a newer export. |
 
 It is worth another look when either holds:
 
