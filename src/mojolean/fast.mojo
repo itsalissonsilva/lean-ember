@@ -1299,7 +1299,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         if not is_def_eq(k, domain(k, t), d):
             return False
         var x = k.vals.local(max(k.vals.dep(t), k.vals.dep(s)), d)
-        return is_def_eq(k, open(k, t, x), k.vals.app(s, x))
+        return is_def_eq(k, open(k, t, x), apply(k, s, x))
     if not k.lean_438_rules or k.vals.k(t) == .LAM:
         return False
     # A recursor that lacks its major premise, and may not need it to reduce.
@@ -1327,7 +1327,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         var x = k.vals.local(level, domain(k, type))
         level += 1
         ta = apply(k, ta, x)
-        sa = k.vals.app(sa, x)
+        sa = apply(k, sa, x)
         type = open(k, type, x)
     var reduced = reduce_rec(k, sa, i)
     return reduced != NONE and is_def_eq(k, ta, reduced)
@@ -1355,7 +1355,7 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
         var x = k.vals.local(level, domain(k, type))
         level += 1
         t = apply(k, t, x)
-        s = k.vals.app(s, x)
+        s = apply(k, s, x)
         type = open(k, type, x)
     var args = args_of(k, s)
     for j in range(nparams, len(args)):

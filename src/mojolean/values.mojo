@@ -27,7 +27,8 @@ from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
 from mojolean.pages import filled, push
 
-# A session, the declarations between two `clear`s, ends when it has this many values.
+# A session, the declarations between two `clear`s, ends when it has this many values. Eight
+# arguments, which take the memory of one, count as one.
 comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
 
 comptime EVAL_BITS = get_defined_int["EVAL_BITS", 20]()
@@ -251,7 +252,8 @@ struct ValueStore(Movable):
 
     @always_inline
     def size(self) -> Int:
-        """How many values and environments there are, counting four arguments as one."""
+        """How many values and environments there are, for the budget of steps. Four arguments
+        count as one, about the work of copying them."""
         return self.cells.size() + self.envs.size() + len(self.args) // 4
 
     def clear(mut self):
