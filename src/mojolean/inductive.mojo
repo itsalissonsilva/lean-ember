@@ -1080,6 +1080,8 @@ def add_inductive(
     _ = _open_params(k, types[0].type, nparams, .PI, st.params)
     var i = 0
     while i < len(st.new_types):
+        # With a constructor `J (J a) → J a`, each type adds one more. It is compared with all before.
+        k.charge(i + 1)
         var nctors = len(st.new_types[i].ctor_types)
         for c in range(nctors):
             var As = List[UInt32]()

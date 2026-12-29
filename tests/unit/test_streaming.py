@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "extra"))
-from gen import META_438, Export  # noqa: E402
+from gen import META, META_438, Export  # noqa: E402
 
 
 BUFFER_SIZE = 1 << 20  # The reader's initial window in src/main.mojo.
@@ -68,30 +68,71 @@ OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").rea
 
 
 def endless(where):
-    """`d : Prop := Prop` fails, and an inductive after it uses `T := A → T`, unsafe, which unfolds
-    without end: as the type of a field, as its own type, or to compare `x` and `y : T`."""
-    e = Export(META_438)
-    d, A, T, x, y, P, p, Q, I, b = (e.name(s) for s in "dATxyPpQIb")
-    mk, rec = e.name("I", "mk"), e.name("I", "rec")
-    prop, type_, flags = e.sort(0), e.sort(e.lnum(1)), {"isUnsafe": True, "levelParams": []}
-    c, arrow = e.const, lambda dom, body: e.pi(b, dom, body)
-    e.defn(d, prop, prop)
-    e.axiom(A, type_)
-    e.rows.append({"def": {"all": [T], "hints": "abbrev", "levelParams": [], "name": T, "safety": "unsafe",
-                           "type": type_, "value": arrow(c(A), c(T))}})
-    for name, of in ((x, c(T)), (y, c(T)), (P, arrow(c(T), type_)), (p, e.app(c(P), c(x))),
-                     (Q, arrow(e.app(c(P), c(y)), type_))):
-        e.rows.append({"axiom": {**flags, "name": name, "type": of}})
-    field = {"field": c(T), "type": c(A), "comparison": e.app(c(Q), c(p))}[where]
-    counts = {"numIndices": 0, "numParams": 0}
-    e.rows.append({"inductive": {
-        "ctors": [{**flags, "cidx": 0, "induct": I, "name": mk, "numFields": 1, "numParams": 0,
-                   "type": arrow(field, c(I))}],
-        "recs": [{**flags, **counts, "all": [I], "k": False, "name": rec, "numMinors": 1, "numMotives": 1,
-                  "rules": [], "type": type_}],
-        "types": [{**flags, **counts, "all": [I], "ctors": [mk], "hasEta": True, "hasLargeElim": True,
-                   "hasProjections": True, "isImpredicative": False, "isK": False, "isRec": False,
-                   "isReflexive": False, "name": I, "numNested": 0, "type": c(T) if where == "type" else type_}]}})
+    """`d : Prop := Prop` fails, and an unsafe inductive after it takes endless steps. The recursor of
+    that last inductive is not the right one: nothing should get as far as comparing it."""
+    e = Export(META if where == "nested" else META_438)
+    names = {s: e.name(*s.split(".")) for s in "b u d A T x y P p Q I I.mk I.rec S S.mk S.rec".split()}
+    prop, type_, v = e.sort(0), e.sort(e.lnum(1)), e.bvar
+    flags = {"isUnsafe": True, "levelParams": []}
+
+    def c(s):
+        return e.const(names[s])
+
+    def arrow(*types):
+        *domains, body = types
+        for dom in reversed(domains):
+            body = e.pi(names["b"], dom, body)
+        return body
+
+    def fun(*types):
+        *domains, body = types
+        for dom in reversed(domains):
+            body = e.lam(names["b"], dom, body)
+        return body
+
+    def define(s, value):
+        e.rows.append({"def": {"all": [names[s]], "hints": "abbrev", "levelParams": [], "name": names[s],
+                               "safety": "unsafe", "type": type_, "value": value}})
+
+    def inductive(s, type_, field, rec=type_, rules=(), params=0, eta=True, is_rec=False, rec_levels=()):
+        """`s`, with one constructor of type `field`."""
+        ind, mk, counts = names[s], names[s + ".mk"], {"numIndices": 0, "numParams": params}
+        new = {} if where == "nested" else {"hasEta": eta, "hasLargeElim": False, "hasProjections": eta,
+                                            "isImpredicative": False}
+        e.rows.append({"inductive": {
+            "ctors": [{**flags, "cidx": 0, "induct": ind, "name": mk, "numFields": 1, "numParams": params,
+                       "type": field}],
+            "recs": [{**flags, **counts, "all": [ind], "k": False, "levelParams": list(rec_levels),
+                      "name": names[s + ".rec"], "numMinors": 1, "numMotives": 1, "rules": list(rules), "type": rec}],
+            "types": [{**flags, **counts, **new, "all": [ind], "ctors": [mk], "isK": False, "isRec": is_rec,
+                       "isReflexive": False, "name": ind, "numNested": 0, "type": type_}]}})
+
+    e.defn(names["d"], prop, prop)
+    e.axiom(names["A"], type_)
+    if where == "nested":  # S a | mk : S (S a) → S a, then I | mk : S I → I
+        s, motive_sort = (lambda a: e.app(c("S"), a)), e.sort(e.lparam(names["u"]))
+        motive = arrow(s(v(0)), motive_sort)
+        minor = arrow(s(s(v(1))), e.app(v(1), e.app(c("S.mk"), v(2), v(0))))
+        rule = {"ctor": names["S.mk"], "nfields": 1,
+                "rhs": fun(type_, motive, minor, s(s(v(2))), e.app(v(1), v(0)))}
+        inductive("S", arrow(type_, type_), arrow(type_, s(s(v(0))), s(v(1))),
+                  arrow(type_, motive, minor, s(v(2)), e.app(v(2), v(0))), [rule], params=1, is_rec=True,
+                  rec_levels=[names["u"]])
+        inductive("I", type_, arrow(s(c("I")), c("I")))
+        return e.data()
+    if where == "structure":  # T := S, then S | mk : T → S
+        define("T", c("S"))
+        inductive("S", type_, arrow(c("T"), c("S")), arrow(
+            arrow(c("S"), prop), arrow(c("T"), e.app(v(1), v(0)), e.app(v(2), e.app(c("S.mk"), v(1)))),
+            c("S"), e.app(v(2), v(0))))
+    else:
+        define("T", arrow(c("A"), c("T")))
+    # a field of type `Q p` compares `x` and `y : T`
+    for s, of in (("x", c("T")), ("y", c("T")), ("P", arrow(c("T"), type_)), ("p", e.app(c("P"), c("x"))),
+                  ("Q", arrow(e.app(c("P"), c("y")), type_))):
+        e.rows.append({"axiom": {**flags, "name": names[s], "type": of}})
+    field = {"field": c("T"), "type": c("A")}.get(where, e.app(c("Q"), c("p")))
+    inductive("I", c("T") if where == "type" else type_, arrow(field, c("I")))
     return e.data()
 
 
@@ -332,8 +373,8 @@ def main(checker, options):
          "rejected: cafÃ© (line 5): REJECT: unknown constant '" + LONG.decode() + "'\n"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
         ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
-        *((f"endless {where} after a failure", endless(where), 1, "rejected: d (line 17): REJECT: declaration type")
-          for where in ("field", "type", "comparison")),
+        *((f"endless {where} after a failure", endless(where), 1, "rejected: d (line 21): REJECT: declaration type")
+          for where in ("field", "type", "comparison", "structure", "nested")),
         ("failure in a batch, then a read error", FAIL_THEN_DUPLICATE, 1,
          "rejected: bad (line 220): REJECT: declaration type mismatch: value has type Sort 1 but is declared as Sort 0"),
         ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
