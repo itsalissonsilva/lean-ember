@@ -330,11 +330,12 @@ def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
     return apply_stack(k, f, len(k.vals.stack) - 1)
 
 
-def apply_range(mut k: Kernel, f: UInt32, args: List[UInt32], start: Int, end: Int) raises -> UInt32:
+def apply_range(mut k: Kernel, f: UInt32, v: UInt32, start: Int, end: Int) raises -> UInt32:
+    """Apply `f` to the arguments of `v` from `start` to `end`."""
     var base = len(k.vals.stack)
     walked(k, end - start)
     for i in range(end - 1, start - 1, -1):
-        k.vals.stack.append(args[i])
+        k.vals.stack.append(k.vals.arg(v, i))
     return apply_stack(k, f, base)
 
 
@@ -366,13 +367,14 @@ def head_const(mut k: Kernel, v: UInt32) raises -> Int:
     return Int(k.vals.ga(f)) if k.vals.k(f) == .CONST else -1
 
 
-def args_of(mut k: Kernel, v: UInt32) raises -> List[UInt32]:
-    var n = k.vals.nargs(v) if k.vals.k(v) == .APP else 0
+@always_inline
+def count_args(mut k: Kernel, v: UInt32) raises -> Int:
+    """How many arguments `v` has, for a loop that reads them with `k.vals.arg`."""
+    if k.vals.k(v) != .APP:
+        return 0
+    var n = k.vals.nargs(v)
     walked(k, n)
-    var args = List[UInt32](capacity=n)
-    for i in range(n):
-        args.append(k.vals.arg(v, i))
-    return args^
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -472,16 +474,16 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
         raise Error("invalid projection: not a structure")
     if k.lean_438_rules and not k.env.consts[i].has_projections:
         raise Error("invalid projection: inductive type does not have projections")
-    var args = args_of(k, type)
+    var nargs = count_args(k, type)
     var nparams = k.env.consts[i].num_params
-    if len(args) != nparams + k.env.consts[i].num_indices:
+    if nargs != nparams + k.env.consts[i].num_indices:
         raise Error("invalid projection: wrong number of arguments")
     var levels = head_levels(k, type)
     var c = constant(k, k.env.consts[i].ctors[0], levels)
     var r = value_type(k, c)
     walked(k, nparams + idx)
     for j in range(nparams):
-        r = open(k, whnf_pi(k, r), args[j])
+        r = open(k, whnf_pi(k, r), k.vals.arg(type, j))
     var maybe_prop = not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type))
     for j in range(idx):
         r = whnf_pi(k, r)
@@ -748,13 +750,13 @@ def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].name != k.env.consts[rec].induct or len(k.env.consts[i].ctors) == 0:
         return v
-    var args = args_of(k, type)
+    var nargs = count_args(k, type)
     var nparams = k.env.consts[rec].num_params
-    if nparams > len(args):
+    if nparams > nargs:
         return v
     var levels = head_levels(k, type)
     var c = constant(k, k.env.consts[i].ctors[0], levels)
-    c = apply_range(k, c, args, 0, nparams)
+    c = apply_range(k, c, type, 0, nparams)
     return c if is_def_eq(k, type, value_type(k, c)) else v
 
 
@@ -772,13 +774,13 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt
     ref ctor = k.env.consts[Int(k.vals.ga(r))]
     var nparams = ctor.num_params
     var nfields = ctor.num_fields
-    var args = args_of(k, type)
+    var nargs = count_args(k, type)
     walked(k, nparams + nfields)
     var base = len(k.vals.stack)
     for j in range(nfields - 1, -1, -1):
         k.vals.stack.append(k.vals.proj(k.vals.field(induct, UInt32(j)), v))
-    for j in range(min(nparams, len(args)) - 1, -1, -1):
-        k.vals.stack.append(args[j])
+    for j in range(min(nparams, nargs) - 1, -1, -1):
+        k.vals.stack.append(k.vals.arg(type, j))
     return apply_stack(k, r, base)
 
 
@@ -792,10 +794,10 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
             return NONE
     var before = k.env.consts[rec].num_params + k.env.consts[rec].num_motives + k.env.consts[rec].num_minors
     var major_idx = before + k.env.consts[rec].num_indices
-    var args = args_of(k, v)
-    if major_idx >= len(args):
+    var nargs = count_args(k, v)
+    if major_idx >= nargs:
         return NONE
-    var major = args[major_idx]
+    var major = k.vals.arg(v, major_idx)
     if k.env.consts[rec].k:
         major = to_ctor_when_k(k, rec, major)
     if not k.lean_438_rules or not is_prop(k, value_type(k, major)):
@@ -817,18 +819,18 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
         if r.rule_ctor[j] != k.env.consts[c].name:
             continue
         var nfields = r.rule_nfields[j]
-        var fields = args_of(k, major)
-        if nfields > len(fields):
+        var nf = count_args(k, major)
+        if nfields > nf:
             return NONE
         var root_levels = head_levels(k, v)
         var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), root_levels))
         var base = len(k.vals.stack)
-        for q in range(len(args) - 1, major_idx, -1):
-            k.vals.stack.append(args[q])
-        for q in range(len(fields) - 1, len(fields) - nfields - 1, -1):
-            k.vals.stack.append(fields[q])
+        for q in range(nargs - 1, major_idx, -1):
+            k.vals.stack.append(k.vals.arg(v, q))
+        for q in range(nf - 1, nf - nfields - 1, -1):
+            k.vals.stack.append(k.vals.arg(major, q))
         for q in range(before - 1, -1, -1):
-            k.vals.stack.append(args[q])
+            k.vals.stack.append(k.vals.arg(v, q))
         return apply_stack(k, rhs, base)
     return NONE
 
@@ -842,14 +844,13 @@ def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
         mk_pos = 4
     else:
         return NONE
-    var args = args_of(k, v)
-    if not k.env.quot_init or mk_pos >= len(args):
+    var nargs = count_args(k, v)
+    if not k.env.quot_init or mk_pos >= nargs:
         return NONE
-    var mk = whnf(k, args[mk_pos])
-    var mk_args = args_of(k, mk)
-    if len(mk_args) != 3 or not is_name(k, head(k, mk), k.n_Quot_mk):
+    var mk = whnf(k, k.vals.arg(v, mk_pos))
+    if count_args(k, mk) != 3 or not is_name(k, head(k, mk), k.n_Quot_mk):
         return NONE
-    return apply_range(k, apply(k, args[3], mk_args[2]), args, mk_pos + 1, len(args))
+    return apply_range(k, apply(k, k.vals.arg(v, 3), k.vals.arg(mk, 2)), v, mk_pos + 1, nargs)
 
 
 def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
@@ -858,9 +859,9 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
     var i = ctor_of(k, c)
     if i < 0 or k.env.consts[i].induct != k.vals.struct_name(field):
         return NONE
-    var args = args_of(k, c)
+    var nargs = count_args(k, c)
     var n = k.env.consts[i].num_params + k.vals.field_index(field)
-    return args[n] if n < len(args) else NONE
+    return k.vals.arg(c, n) if n < nargs else NONE
 
 
 def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
@@ -916,11 +917,11 @@ def delta_index(mut k: Kernel, v: UInt32) raises -> Int:
 
 def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     """The branch that the `casesOn` application `v` takes, or NONE."""
-    var args = args_of(k, v)
+    var nargs = count_args(k, v)
     var arity = k.env.consts[i].cases_arity
-    if len(args) < arity:
+    if nargs < arity:
         return NONE
-    var major = whnf(k, args[k.env.consts[i].cases_major])
+    var major = whnf(k, k.vals.arg(v, k.env.consts[i].cases_major))
     if k.vals.k(major) == .NAT:
         if not k.nat_validated:
             return NONE
@@ -934,15 +935,15 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
         if rec.rule_ctor[j] != k.env.consts[c].name:
             continue
         var nfields = rec.rule_nfields[j]
-        var fields = args_of(k, major)
-        if len(fields) < nfields:
+        var nf = count_args(k, major)
+        if nf < nfields:
             return NONE
-        var minor = args[k.env.consts[i].cases_minors[j]]
+        var minor = k.vals.arg(v, k.env.consts[i].cases_minors[j])
         var base = len(k.vals.stack)
-        for q in range(len(args) - 1, arity - 1, -1):
-            k.vals.stack.append(args[q])
-        for q in range(len(fields) - 1, len(fields) - nfields - 1, -1):
-            k.vals.stack.append(fields[q])
+        for q in range(nargs - 1, arity - 1, -1):
+            k.vals.stack.append(k.vals.arg(v, q))
+        for q in range(nf - 1, nf - nfields - 1, -1):
+            k.vals.stack.append(k.vals.arg(major, q))
         return apply_stack(k, minor, base)
     return NONE
 
@@ -1315,7 +1316,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     if not k.env.consts[i].k and not is_non_rec_structure(k, k.env.consts[i].induct):
         return False
     ref rec = k.env.consts[i]
-    var missing = rec.num_params + rec.num_motives + rec.num_minors + rec.num_indices + 1 - len(args_of(k, s))
+    var missing = rec.num_params + rec.num_motives + rec.num_minors + rec.num_indices + 1 - count_args(k, s)
     if missing <= 0:
         return False
     # Compare both applied to the missing arguments, once the recursor is known to reduce.
@@ -1346,7 +1347,7 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     if i < 0 or not is_non_rec_structure(k, k.env.consts[i].induct):
         return False
     var nparams = k.env.consts[i].num_params
-    var missing = nparams + k.env.consts[i].num_fields - len(args_of(k, s))
+    var missing = nparams + k.env.consts[i].num_fields - count_args(k, s)
     if missing < 0 or (missing > 0 and not k.lean_438_rules):
         return False
     var type = value_type(k, s)
@@ -1363,10 +1364,10 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
         t = apply(k, t, x)
         s = apply(k, s, x)
         type = open(k, type, x)
-    var args = args_of(k, s)
-    for j in range(nparams, len(args)):
+    var nargs = count_args(k, s)
+    for j in range(nparams, nargs):
         var field = k.vals.field(k.env.consts[i].induct, UInt32(j - nparams))
-        if not is_def_eq(k, k.vals.proj(field, t), args[j]):
+        if not is_def_eq(k, k.vals.proj(field, t), k.vals.arg(s, j)):
             return False
     return True
 
@@ -1401,12 +1402,12 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     if not k.lean_438_rules:
         return ctor.num_fields == 0
     var num_params = ctor.num_params
-    var args = args_of(k, type)
-    if len(args) != num_params:
+    var nargs = count_args(k, type)
+    if nargs != num_params:
         return False
     var fields = value_type(k, c)
-    for j in range(len(args)):
-        fields = open(k, whnf_pi(k, fields), args[j])
+    for j in range(nargs):
+        fields = open(k, whnf_pi(k, fields), k.vals.arg(type, j))
     fields = whnf(k, fields)
     while k.vals.is_pi(fields):
         k.tick()

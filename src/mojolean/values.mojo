@@ -347,7 +347,9 @@ struct ValueStore(Movable):
     def arg(self, v: UInt32, i: Int) -> UInt32:
         """Argument `i` of the application `v`."""
         var at = Int(self.gb(v))
-        return self.args.unsafe_get(at + Int(self.args.unsafe_get(at)) - i)
+        var n = Int(self.args.unsafe_get(at))
+        debug_assert(self.k(v) == .APP and 0 <= i < n, "no such argument")
+        return self.args.unsafe_get(at + n - i)
 
     def push_args(mut self, v: UInt32):
         """Put the arguments of the application `v` on the stack."""
