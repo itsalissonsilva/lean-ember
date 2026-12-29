@@ -30,7 +30,8 @@ build/mojolean FILE.ndjson
 
 The checker returns `0` for accept, `1` for reject, `2` for unsupported input, or `3` for
 usage and internal errors. The last output line identifies the verdict and, when a declaration
-fails, the reason. For deeply nested terms, run `ulimit -s unlimited` before invoking the checker.
+fails, the reason. On Linux the checker raises its stack limit to 1 GiB. For deeper terms, and on
+macOS, run `ulimit -s unlimited` first.
 
 ## Benchmarks
 

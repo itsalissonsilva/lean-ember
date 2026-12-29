@@ -13,7 +13,7 @@ from mojolean.stats import STATS
 from mojolean.fast import Engine
 from mojolean.loader import Loader, process_line, usual_records, finish, drain
 from mojolean.json import Json
-from mojolean.procs import WORKERS_SUPPORTED
+from mojolean.procs import WORKERS_SUPPORTED, raise_stack_limit
 
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
@@ -146,6 +146,7 @@ def main():
     if not have_path or path == "":
         usage_error("expected an input NDJSON file")
 
+    raise_stack_limit()
     var k = Kernel()
     var ld = Loader()
     ld.jobs = jobs
