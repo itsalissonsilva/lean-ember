@@ -304,7 +304,7 @@
   "why": "every universe level is >= every other"
  },
  "fast-loose-variables": {
-  "status": "masked",
+  "status": "survived",
   "why": "a loose variable has the value of whatever is past its environment"
  }
 }
