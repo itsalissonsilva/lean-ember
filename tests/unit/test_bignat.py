@@ -23,6 +23,17 @@ def gen(rng: random.Random) -> int:
     return rng.getrandbits(rng.randrange(1, 900))
 
 
+def gen_large(rng: random.Random) -> int:
+    """A number of up to 40,000 bits: random, nearly all ones, or mostly zeros."""
+    bits = rng.choice([64, 8160, 8192, 8224, 16384, rng.randrange(1, 40000)])
+    kind = rng.randrange(3)
+    if kind == 0:
+        return rng.getrandbits(bits)
+    if kind == 1:
+        return 2**bits - 1 - (rng.getrandbits(32) << rng.randrange(bits))
+    return rng.getrandbits(64) << bits | rng.getrandbits(64)
+
+
 def expected(op: str, a: int, b: int) -> int:
     if op == "add":
         return a + b
@@ -57,6 +68,7 @@ def expected(op: str, a: int, b: int) -> int:
 
 
 def main() -> int:
+    sys.set_int_max_str_digits(0)
     binary = sys.argv[1]
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 3000
     rng = random.Random(20261206)
@@ -74,6 +86,10 @@ def main() -> int:
             b = rng.getrandbits(rng.randrange(33, 400)) | 1
             a = b * rng.getrandbits(rng.randrange(1, 400)) + rng.randrange(0, b)
         cases.append((op, a, b))
+    for _ in range(count // 10):  # large enough for Karatsuba's method
+        cases.append(("mul", abs(gen_large(rng)), abs(gen_large(rng))))
+    for a, b in ((3, 20000), (2, 30000), (12, 9000), (2**64 - 1, 300)):
+        cases.append(("pow", a, b))
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
         for op, a, b in cases:
             f.write(f"{op} {a} {b}\n")
