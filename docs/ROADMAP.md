@@ -39,6 +39,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] In the fast engine, compare the arguments of two applications of one constant before reducing them (−29% instructions on the first 138,000 declarations of Mathlib).
 - [x] Multiply large numbers 64 bits at a time and with Karatsuba's method: `3^354294` takes 15 ms, not 117. Some proofs in Mathlib compute such powers.
 - [x] Keep each expression in 16 bytes, with the variables that it reads, so that evaluating it waits less for memory (−14% cycles on the same declarations).
+- [x] Read an argument that is a bound variable without the general evaluation (−2% instructions on the same declarations).
 - [x] Ask Linux for huge pages for the large tables, and keep each entry of a memo in one place (full Mathlib in 18% less time). See [the results](RESULTS.md#huge-pages).
 - [x] Keep an expression in the hash table next to its newest operand, whose cache line was often just used (full Mathlib in 11% less time with `--jobs 4`). See [the results](RESULTS.md#expression-table).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): full Mathlib takes 160 s with 4 jobs, 306 s with one. See [PARALLEL.md](PARALLEL.md).
