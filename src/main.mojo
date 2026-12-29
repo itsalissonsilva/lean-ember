@@ -6,6 +6,7 @@ Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
 """
 
+from std.os.path import getsize
 from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
@@ -18,6 +19,11 @@ from mojolean.procs import WORKERS_SUPPORTED, raise_stack_limit
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
 comptime MAX_JOBS = 256
+# Init, Std and the first part of Mathlib have an expression every 53 to 58 bytes. Counting on fewer
+# keeps the table from being larger than they need.
+comptime BYTES_PER_NODE = 64
+# This gives a table of 1 GB, enough for Mathlib. It is wasted if a large file has few expressions.
+comptime MAX_EXPECTED = 1 << 26
 
 
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
@@ -25,6 +31,9 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
     the declarations queued before it, so those are checked first (docs/PARALLEL.md)."""
     try:
         var file = open(path, "r")
+        if ld.jobs == 1:
+            # With workers, the reader would write to more of the pages that they share, and copy them.
+            k.exprs.expect(min(getsize(path) // BYTES_PER_NODE, MAX_EXPECTED))  # 0 for a pipe
         var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
         var pending = 0
         while True:

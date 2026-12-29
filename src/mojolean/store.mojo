@@ -890,15 +890,23 @@ struct ExprStore(Movable):
     def gc(self, e: UInt32) -> UInt32:
         return self.at(e).c
 
+    def expect(mut self, count: Int):
+        """Make the table as large as it would get with `count` nodes. Growing it takes about 2% of the
+        instructions of a run."""
+        var cap = self.mask + 1
+        while count * 2 > cap and (cap < LARGE_TABLE or count * 16 > cap * 15):
+            cap *= 2
+        if cap > self.mask + 1:
+            self._resize(cap)
+
     @no_inline
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
         var cap = self.mask + 1
         if cap < LARGE_TABLE or (len(self.nodes) - self.frozen) * 16 > cap * 15:
-            self._grow()
+            self._resize((self.mask + 1) * 2)
 
-    def _grow(mut self):
-        var cap = (self.mask + 1) * 2
+    def _resize(mut self, cap: Int):
         var old = self.slots^
         self.slots = filled(cap, SLOT_EMPTY)
         self.mask = cap - 1
