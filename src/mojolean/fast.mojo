@@ -307,6 +307,8 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
                 body = k.exprs.gb(body)
             f = eval(k, body, env)
         else:
+            if k.vals.k(f) == .APP:
+                walked(k, k.vals.nargs(f))
             return k.vals.app_stack(f, base)
     return f
 
@@ -321,9 +323,8 @@ def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 
 def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
-    if k.vals.k(f) == .LAM:
-        return open(k, f, x)
-    return k.vals.app(f, x)
+    k.vals.stack.append(x)
+    return apply_stack(k, f, len(k.vals.stack) - 1)
 
 
 def apply_range(mut k: Kernel, f: UInt32, args: List[UInt32], start: Int, end: Int) raises -> UInt32:
@@ -766,11 +767,13 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt
     var nparams = ctor.num_params
     var nfields = ctor.num_fields
     var args = args_of(k, type)
-    r = apply_range(k, r, args, 0, min(nparams, len(args)))
-    walked(k, nfields)
-    for j in range(nfields):
-        r = k.vals.app(r, k.vals.proj(k.vals.field(induct, UInt32(j)), v))
-    return r
+    walked(k, nparams + nfields)
+    var base = len(k.vals.stack)
+    for j in range(nfields - 1, -1, -1):
+        k.vals.stack.append(k.vals.proj(k.vals.field(induct, UInt32(j)), v))
+    for j in range(min(nparams, len(args)) - 1, -1, -1):
+        k.vals.stack.append(args[j])
+    return apply_stack(k, r, base)
 
 
 def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:

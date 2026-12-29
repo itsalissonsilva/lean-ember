@@ -23,6 +23,10 @@ A closure forgets the variables that its term does not read (`trim`), except tho
 two sides, so unread ones raised those numbers and the same comparison was repeated with new ones,
 exponentially often in the Arena test `fueled-chain`.
 
+An application is its head and a list of all its arguments. A chain of applications to one argument
+made a value for each prefix: 44% of the values on the first 138,000 declarations of Mathlib, almost
+never used for anything else.
+
 Two applications of one constant are first compared by their arguments (`compare_args`). For an
 inductive type that decides. For a definition, unless it discards its first argument, it is an attempt
 of at most `ARGS_STEPS` steps. If they do not suffice, a regular one gets a full comparison, as in
