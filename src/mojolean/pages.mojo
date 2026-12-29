@@ -37,7 +37,9 @@ def _ask(start: Int, bytes: Int):
 
 
 @always_inline
-def _with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
+def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
+    """An empty list with room for `n` elements, in huge pages if it is long. Linux gives the memory
+    only as it is written."""
     var out = List[T](capacity=n)
     comptime if CompilationTarget.is_linux():
         if n * size_of[T]() >= HUGE_MIN:
@@ -47,7 +49,7 @@ def _with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
 
 def filled[T: Copyable & Deinitable](n: Int, value: T) -> List[T]:
     """`List[T](length=n, fill=value)`, in huge pages if it is long."""
-    var out = _with_capacity[T](n)
+    var out = with_capacity[T](n)
     out.resize(n, value)
     return out^
 
@@ -62,6 +64,6 @@ def push[T: Copyable & Deinitable](mut list: List[T], var value: T):
 
 @no_inline
 def _double[T: Copyable & Deinitable](mut list: List[T]):
-    var larger = _with_capacity[T](max(16, 2 * list.capacity()))
+    var larger = with_capacity[T](max(16, 2 * list.capacity()))
     larger.extend(list^)
     list = larger^

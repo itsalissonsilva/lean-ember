@@ -25,7 +25,7 @@ universe parameters are instantiated and their values, or ENV_NONE for the decla
 from std.sys import get_defined_int, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
-from mojolean.pages import filled, push
+from mojolean.pages import filled, push, with_capacity
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
 # arguments, which take the memory of one, count as one.
@@ -183,6 +183,9 @@ struct Interner[T: Interned](Movable):
         return id
 
     def clear(mut self):
+        if self.rows.capacity() == 0:
+            # From the start, or each worker process would copy its rows many times as they grow.
+            self.rows = with_capacity[Self.T](MAX_VALUES)
         self.rows.clear()
         self.used = 0
         for i in range(len(self.slots)):
