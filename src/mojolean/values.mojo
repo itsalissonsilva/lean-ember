@@ -37,6 +37,7 @@ comptime EVAL_SLOTS = 1 << EVAL_BITS
 comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
 
 comptime ENV_NONE: UInt32 = 0
+comptime FAR = 4
 
 
 enum ValueKind(Equatable, TrivialRegisterPassable):
@@ -52,11 +53,6 @@ enum ValueKind(Equatable, TrivialRegisterPassable):
     case LAM_TYPE
 
 
-enum EnvKind(Equatable, TrivialRegisterPassable):
-    case CELL
-    case ROOT
-
-
 @always_inline
 def pair(a: UInt32, b: UInt32) -> UInt64:
     return (UInt64(a) << 32) | UInt64(b)
@@ -64,7 +60,7 @@ def pair(a: UInt32, b: UInt32) -> UInt64:
 
 trait Interned(TrivialRegisterPassable):
     def same(self, other: Self) -> Bool:
-        """Whether both have the same `kind`, `a` and `b`, which decide the rest."""
+        """Whether both have the same fields, but for those that the others decide."""
         ...
 
     def tag(self) -> UInt32:
@@ -95,28 +91,33 @@ struct Value(Interned):
 
 @fieldwise_init
 struct Env(Interned):
-    var kind: EnvKind
     var a: UInt32
-    var b: UInt32
+    var b: UInt32  # of a root, itself: a walk that goes too far stays there
     var depth: UInt32  # of its values
     var root: UInt32
+    var far: UInt32  # what is left without the first `FAR` values
     var child: UInt32  # the first environment that `push` made from this one, or EMPTY32
 
     @always_inline
     def same(self, other: Self) -> Bool:
-        return self.a == other.a and self.b == other.b and self.kind == other.kind
+        return self.a == other.a and self.b == other.b
 
     @always_inline
     def tag(self) -> UInt32:
-        return _tag(self.kind, self.a, self.b)
+        return _mix(pair(self.a, self.b))
+
+
+@always_inline
+def _mix(x: UInt64) -> UInt32:
+    var h = x * 0x9E3779B97F4A7C15
+    return (h ^ (h >> 32)).cast[DType.uint32]()
 
 
 @always_inline
 def _tag[Kind: TrivialRegisterPassable](kind: Kind, a: UInt32, b: UInt32) -> UInt32:
     comptime assert size_of[Kind]() == 1
     var bits = UInt64(Pointer(to=kind).unsafe_bitcast[UInt8]()[])
-    var h = (pair(a, b) ^ (bits << 60)) * 0x9E3779B97F4A7C15
-    return (h ^ (h >> 32)).cast[DType.uint32]()
+    return _mix(pair(a, b) ^ (bits << 60))
 
 
 @fieldwise_init
@@ -191,6 +192,8 @@ struct Interner[T: Interned](Movable):
 struct ValueStore(Movable):
     var cells: Interner[Value]
     var envs: Interner[Env]
+    var roots: List[UInt64]  # constant and universe arguments
+    var root_of: U64Scratch  # their environments
     var args: List[UInt32]  # of applications: how many, then the last one first
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
@@ -217,6 +220,8 @@ struct ValueStore(Movable):
     def __init__(out self):
         self.cells = Interner[Value]()
         self.envs = Interner[Env]()
+        self.roots = List[UInt64]()
+        self.root_of = U64Scratch()
         self.args = List[UInt32]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
@@ -265,6 +270,8 @@ struct ValueStore(Movable):
         """Drop every value."""
         self.cells.clear()
         self.envs.clear()
+        self.roots.clear()
+        self.root_of.clear()
         self.args.clear()
         self.fields.clear()
         self.field_of.clear()
@@ -431,7 +438,7 @@ struct ValueStore(Movable):
         var rest = self.envs.at(env)
         if rest.child != EMPTY32 and self.envs.at(rest.child).a == v:
             return rest.child
-        var row = Env(EnvKind.CELL, v, env, max(self.dep(v), rest.depth), rest.root, EMPTY32)
+        var row = Env(v, env, max(self.dep(v), rest.depth), rest.root, self.steps(env, FAR - 1), EMPTY32)
         if rest.child != EMPTY32:
             return self.envs.intern(row)
         var id = UInt32(self.envs.size())
@@ -444,29 +451,47 @@ struct ValueStore(Movable):
         `levels`."""
         if levels == 0 and self.envs.size() > 0:
             return ENV_NONE
-        var env = self.envs.intern(Env(EnvKind.ROOT, index, levels, 0, 0, EMPTY32))
-        self.envs.at(env).root = env
+        var key = pair(index, levels)
+        var env = self.root_of.get(key)
+        if env == EMPTY32:
+            env = UInt32(self.envs.size())
+            push(self.envs.rows, Env(UInt32(len(self.roots)), env, 0, env, env, EMPTY32))
+            self.roots.append(key)
+            self.root_of.put(key, env)
         return env
+
+    def root_index(self, root: UInt32) -> Int:
+        return Int(self.roots[Int(self.envs.at(root).a)] >> 32)
+
+    def root_levels(self, root: UInt32) -> UInt32:
+        return self.roots[Int(self.envs.at(root).a)].cast[DType.uint32]()
+
+    @always_inline
+    def is_root(self, env: UInt32) -> Bool:
+        return self.envs.at(env).b == env
+
+    @always_inline
+    def steps(self, env: UInt32, n: Int) -> UInt32:
+        var at = env
+        for _ in range(n):
+            at = self.envs.at(at).b
+        return at
 
     @always_inline
     def drop(self, env: UInt32, n: Int) -> UInt32:
         """`env` without its first `n` cells, or without all of them if it has fewer."""
         var at = env
-        for _ in range(n):
-            if self.envs.at(at).kind != .CELL:
-                break
-            at = self.envs.at(at).b
-        return at
+        var left = n
+        while left >= FAR:
+            at = self.envs.at(at).far
+            left -= FAR
+        return self.steps(at, left)
 
     @always_inline
     def bound(self, env: UInt32, i: UInt32) raises -> UInt32:
         """The value of bound variable `i`. There may be none: the value of an unsafe or partial
         definition is checked last, so it can be unfolded with loose variables."""
-        var at = env
-        for _ in range(Int(i)):
-            if self.envs.at(at).kind != .CELL:
-                raise Error("loose bound variable")
-            at = self.envs.at(at).b
-        if self.envs.at(at).kind != .CELL:
+        var at = self.drop(env, Int(i))
+        if self.is_root(at):
             raise Error("loose bound variable")
         return self.envs.at(at).a
