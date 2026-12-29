@@ -719,7 +719,7 @@ struct Node(TrivialRegisterPassable):
 
     @always_inline
     def tag(self) -> UInt32:
-        """The low 32 bits of the node's hash: its home slot is `tag & mask`, and the slot keeps it."""
+        """The low 32 bits of the node's hash, which its slot keeps."""
         var h = UInt64(self.info & KIND_MASK) * 0x9E3779B97F4A7C15
         h ^= UInt64(self.a) * 0xC2B2AE3D27D4EB4F
         h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9
@@ -727,6 +727,19 @@ struct Node(TrivialRegisterPassable):
         h = (h ^ (h >> 31)) * 0x94D049BB133111EB
         h ^= UInt64(self.c) * 0x27D4EB2F165667C5
         return (h ^ (h >> 32)).cast[DType.uint32]()
+
+    @always_inline
+    def home(self, tag: UInt32) -> UInt32:
+        """The line of the table to look in first, before masking: that of the newest operand, since
+        it was often made just before and the line is then in cache."""
+        var k = self.info & KIND_MASK
+        if k - ExprKind.APP.bits() <= ExprKind.PI.bits() - ExprKind.APP.bits():
+            return max(self.a, self.b) >> 2
+        if k == ExprKind.LET.bits():
+            return max(self.a, self.b, self.c) >> 2
+        if k == ExprKind.PROJ.bits():
+            return self.c >> 2
+        return tag
 
 
 @always_inline
@@ -758,6 +771,32 @@ comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
 @always_inline
 def _slot(tag: UInt32, id: UInt32) -> UInt64:
     return (UInt64(tag) << 32) | UInt64(id)
+
+
+comptime LINE = 8
+"""Slots in a cache line."""
+
+
+@always_inline
+def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node: Node) -> Tuple[UInt32, Int]:
+    """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
+    was full, in the first line with room of a sequence that starts at its tag. Only the newest
+    nodes are ever removed, so a line that was full when a node passed it still is."""
+    var line = Int(node.home(tag)) & (lines - 1)
+    var step = 0
+    while True:
+        var first = line * LINE
+        for h in range(first, first + LINE):
+            var s = slots.unsafe_get(h)
+            if s == SLOT_EMPTY:
+                return (NONE, h)
+            if _slot_tag(s) == tag:
+                var id = _slot_id(s)
+                if nodes.unsafe_get(Int(id)).same(node):
+                    return (id, h)
+        # triangular steps visit every line
+        line = (Int(tag) if step == 0 else line + step) & (lines - 1)
+        step += 1
 
 
 @always_inline
@@ -835,19 +874,6 @@ struct ExprStore(Movable):
         self.abs_map = GenMap()
         self.abs_pos = GenMap()
 
-    @always_inline
-    def _find_frozen(self, tag: UInt32, node: Node) -> UInt32:
-        var h = Int(tag) & self.fmask
-        while True:
-            var s = self.fslots.unsafe_get(h)
-            if s == SLOT_EMPTY:
-                return NONE
-            if _slot_tag(s) == tag:
-                var id = _slot_id(s)
-                if self.at(id).same(node):
-                    return id
-            h = (h + 1) & self.fmask
-
     def size(self) -> Int:
         return len(self.nodes)
 
@@ -867,14 +893,6 @@ struct ExprStore(Movable):
     def gc(self, e: UInt32) -> UInt32:
         return self.at(e).c
 
-    @always_inline
-    def _place(mut self, slot: UInt64) -> Int:
-        var h = Int(_slot_tag(slot)) & self.mask
-        while self.slots.unsafe_get(h) != SLOT_EMPTY:
-            h = (h + 1) & self.mask
-        self.slots.unsafe_set(h, slot)
-        return h
-
     @no_inline
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
@@ -884,19 +902,32 @@ struct ExprStore(Movable):
 
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
-        var old = self.slots^
+        self.slots = List[UInt64]()  # free it first
         self.slots = filled(cap, SLOT_EMPTY)
         self.mask = cap - 1
-        # Permanent nodes must come first so their probe chains never pass
-        # through slots that rollback is about to clear.
-        var limit = self.size() if self.temp_start < 0 else self.temp_start
-        for j in range(len(old)):
-            var s = old[j]
-            if s != SLOT_EMPTY and Int(_slot_id(s)) < limit:
-                _ = self._place(s)
-        for j in range(len(self.temp_slots)):
-            var h = self._place(old[Int(self.temp_slots[j])])
-            self.temp_slots[j] = UInt32(h)
+        # In the order of their ids, so the temporaries come last (see `_probe`). An operand's id
+        # is near, so this goes through the table in order too.
+        var temps = self.size() if self.temp_start < 0 else self.temp_start
+        for id in range(self.frozen, self.size()):
+            ref node = self.nodes.unsafe_get(id)
+            var tag = node.tag()
+            var h = self._room(tag, node.home(tag))
+            self.slots.unsafe_set(h, _slot(tag, UInt32(id)))
+            if id >= temps:
+                self.temp_slots[id - temps] = UInt32(h)
+
+    @always_inline
+    def _room(self, tag: UInt32, home: UInt32) -> Int:
+        """The slot for a node that is not in the table, as `_probe`."""
+        var lines = (self.mask + 1) // LINE
+        var line = Int(home) & (lines - 1)
+        var step = 0
+        while True:
+            for h in range(line * LINE, line * LINE + LINE):
+                if self.slots.unsafe_get(h) == SLOT_EMPTY:
+                    return h
+            line = (Int(tag) if step == 0 else line + step) & (lines - 1)
+            step += 1
 
     def begin_temps(mut self):
         """Start one non-nested group of temporary expressions."""
@@ -928,20 +959,14 @@ struct ExprStore(Movable):
         comptime if STATS:
             self.n_intern += 1
         var tag = node.tag()
-        var h = Int(tag) & self.mask
-        while True:
-            var s = self.slots.unsafe_get(h)
-            if s == SLOT_EMPTY:
-                break
-            if _slot_tag(s) == tag:
-                var id = _slot_id(s)
-                if self.at(id).same(node):
-                    return id
-            h = (h + 1) & self.mask
+        var found = _probe(self.slots, (self.mask + 1) // LINE, self.nodes, tag, node)
+        if found[0] != NONE:
+            return found[0]
+        var h = found[1]
         if self.frozen > 0:
-            var found = self._find_frozen(tag, node)
-            if found != NONE:
-                return found
+            var frozen = _probe(self.fslots, (self.fmask + 1) // LINE, self.nodes, tag, node)[0]
+            if frozen != NONE:
+                return frozen
         var id = UInt32(len(self.nodes))
         push(self.nodes, node)
         self.slots.unsafe_set(h, _slot(tag, id))
