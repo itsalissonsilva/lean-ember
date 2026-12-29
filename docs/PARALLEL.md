@@ -172,7 +172,8 @@ Also tried and dropped:
 - Decoding the export in another process, ahead of the reader (branch
   [`parallel-reader`](https://github.com/itsalissonsilva/lean-ember/tree/parallel-reader)), took
   full Mathlib with `--jobs 4` from 145 s to 141 s on a GitHub runner, and was no faster with 3
-  jobs (142 s and 144 s). The reader hardly ever waited for the decoder: interning is the limit.
+  jobs (142 s and 144 s). The reader waited only 15 ms for the decoder in one of these runs: the
+  limit is the rest of its work, such as interning.
 
 ## The Arena
 
