@@ -1626,6 +1626,7 @@ def _is_unit_like(mut k: Kernel, type: UInt32) raises -> Bool:
 def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
     type = whnf(k, type)
     while k.exprs.k(type) == .PI:
+        k.tick()  # `T := A → T`, unsafe, never ends, and `whnf` has its value in the cache
         var x = k.mk_local(k.exprs.ga(type))
         type = whnf(k, k.exprs.instantiate1(k.exprs.gb(type), x))
     var I = k.exprs.app_fn(type)

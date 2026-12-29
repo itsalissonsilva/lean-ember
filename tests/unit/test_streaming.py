@@ -11,6 +11,9 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "extra"))
+from gen import META_438, Export  # noqa: E402
+
 
 BUFFER_SIZE = 1 << 20  # The reader's initial window in src/main.mojo.
 NAME = '{"in":1,"str":{"pre":0,"str":"cafÃ©"}}'.encode()
@@ -61,6 +64,36 @@ OMEGA = (Path(__file__).parent / "data" / "omega-before-inductive.ndjson").read_
 # process (--jobs) may start `e` before `d` fails; it is stopped once `d`'s failure is final.
 # CI's checked build delays recording a failure (-D FAILURE_DELAY_US), so `e` is started.
 OMEGA_UNFOLD = (Path(__file__).parent / "data" / "omega-then-unfold.ndjson").read_bytes()
+
+
+
+def endless(where):
+    """`d : Prop := Prop` fails, and an inductive after it uses `T := A → T`, unsafe, which unfolds
+    without end: as the type of a field, as its own type, or to compare `x` and `y : T`."""
+    e = Export(META_438)
+    d, A, T, x, y, P, p, Q, I, b = (e.name(s) for s in "dATxyPpQIb")
+    mk, rec = e.name("I", "mk"), e.name("I", "rec")
+    prop, type_, flags = e.sort(0), e.sort(e.lnum(1)), {"isUnsafe": True, "levelParams": []}
+    c, arrow = e.const, lambda dom, body: e.pi(b, dom, body)
+    e.defn(d, prop, prop)
+    e.axiom(A, type_)
+    e.rows.append({"def": {"all": [T], "hints": "abbrev", "levelParams": [], "name": T, "safety": "unsafe",
+                           "type": type_, "value": arrow(c(A), c(T))}})
+    for name, of in ((x, c(T)), (y, c(T)), (P, arrow(c(T), type_)), (p, e.app(c(P), c(x))),
+                     (Q, arrow(e.app(c(P), c(y)), type_))):
+        e.rows.append({"axiom": {**flags, "name": name, "type": of}})
+    field = {"field": c(T), "type": c(A), "comparison": e.app(c(Q), c(p))}[where]
+    counts = {"numIndices": 0, "numParams": 0}
+    e.rows.append({"inductive": {
+        "ctors": [{**flags, "cidx": 0, "induct": I, "name": mk, "numFields": 1, "numParams": 0,
+                   "type": arrow(field, c(I))}],
+        "recs": [{**flags, **counts, "all": [I], "k": False, "name": rec, "numMinors": 1, "numMotives": 1,
+                  "rules": [], "type": type_}],
+        "types": [{**flags, **counts, "all": [I], "ctors": [mk], "hasEta": True, "hasLargeElim": True,
+                   "hasProjections": True, "isImpredicative": False, "isK": False, "isRec": False,
+                   "isReflexive": False, "name": I, "numNested": 0, "type": c(T) if where == "type" else type_}]}})
+    return e.data()
+
 
 # Hundreds of good definitions around a failure, so that with worker processes (CI's checked
 # build starts them on 64 declarations) the failure is in a batch checked while the reader
@@ -299,6 +332,8 @@ def main(checker, options):
          "rejected: cafÃ© (line 5): REJECT: unknown constant '" + LONG.decode() + "'\n"),
         ("non-terminating body before an inductive", OMEGA, 1, "rejected: d (line 15): REJECT: function expected"),
         ("non-terminating check after a failure", OMEGA_UNFOLD, 1, "rejected: d (line 12): REJECT: function expected"),
+        *((f"endless {where} after a failure", endless(where), 1, "rejected: d (line 17): REJECT: declaration type")
+          for where in ("field", "type", "comparison")),
         ("failure in a batch, then a read error", FAIL_THEN_DUPLICATE, 1,
          "rejected: bad (line 220): REJECT: declaration type mismatch: value has type Sort 1 but is declared as Sort 0"),
         ("non-terminating body, then an inductive after batches", OMEGA_BATCHES, 1,
