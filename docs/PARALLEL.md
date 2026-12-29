@@ -165,8 +165,14 @@ What threads would save is the `fork` and the pages copied after it. Threads:
 - A synthetic job of 48 equal tasks on 12 logical CPUs: about 4,300 ms sequentially, 447 to
   493 ms with 12 threads, 398 ms with 12 `fork`ed processes.
 
-Also tried and dropped: lowering the workers' priority (`nice` 10) changed nothing;
-starting at most 3 or 4 workers while reading gained about 1 s with 12 jobs, within noise.
+Also tried and dropped:
+
+- Lowering the workers' priority (`nice` 10) changed nothing.
+- Starting at most 3 or 4 workers while reading gained about 1 s with 12 jobs, within noise.
+- Decoding the export in another process, ahead of the reader (branch
+  [`parallel-reader`](https://github.com/itsalissonsilva/lean-ember/tree/parallel-reader)), took
+  full Mathlib with `--jobs 4` from 145 s to 141 s on a GitHub runner, and was no faster with 3
+  jobs (142 s and 144 s). The reader hardly ever waited for the decoder: interning is the limit.
 
 ## The Arena
 
