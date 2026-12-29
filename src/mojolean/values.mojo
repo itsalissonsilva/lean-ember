@@ -37,7 +37,7 @@ comptime EVAL_SLOTS = 1 << EVAL_BITS
 comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
 
 comptime ENV_NONE: UInt32 = 0
-comptime FAR = get_defined_int["FAR", 4]()
+comptime FAR = 4
 
 
 enum ValueKind(Equatable, TrivialRegisterPassable):
