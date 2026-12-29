@@ -48,6 +48,9 @@ comptime MAX_DEPTH = 1000
 # that may be long counts them: exports can make a few steps visit any number.
 comptime WALK = 16
 
+# An application with this many arguments is long: see `check_app`.
+comptime LONG_APP = 8
+
 # The steps that `compare_args` may take for a definition (`-D ARGS_STEPS`). An abbreviation is cheap
 # to unfold, so it gets fewer. After enough steps without an answer, a declaration stops trying.
 comptime ARGS_STEPS = get_defined_int["ARGS_STEPS", 1 << 14]()
@@ -607,7 +610,10 @@ def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
     while k.exprs.k(f) == .APP and t == EMPTY32:
         k.vals.pending.append(k.exprs.gb(f))
         f = k.exprs.ga(f)
-        t = checked_type(k, f, scope(k, f, env))
+        # the type of a prefix is rarely known; but a term with all those of a long one must not
+        # take the square of its size
+        if len(k.vals.pending) - base >= LONG_APP:
+            t = checked_type(k, f, scope(k, f, env))
     walked(k, len(k.vals.pending) - base)
     if t == EMPTY32:
         t = check(k, f, env)
