@@ -289,7 +289,7 @@ MUTANTS = [
          new="var same = try_args"),
     dict(id="fast-eta-struct-fields", file="fast.mojo",
          why="structure eta does not compare the fields",
-         old="        if not is_def_eq(k, k.vals.proj(field, t), args[j]):",
+         old="        if not is_def_eq(k, k.vals.proj(field, t), k.vals.arg(s, j)):",
          new="        if False:"),
     dict(id="fast-unit-like-fields", file="fast.mojo",
          why="a structure with data fields is unit-like (rules before Lean 4.38)",
