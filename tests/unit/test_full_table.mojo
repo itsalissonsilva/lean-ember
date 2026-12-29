@@ -22,7 +22,7 @@ def rand_node() -> Node:
 
 
 def check_expect(count: Int) raises:
-    """A table made for `count` nodes keeps those it had, and grows only after `count`."""
+    """A table made for `count` nodes keeps those it had, and is as large as one that grew."""
     var s = ExprStore()
     for i in range(30000):
         _ = s.intern(Node(0, UInt32(i), 0, 0))
@@ -33,6 +33,11 @@ def check_expect(count: Int) raises:
             raise Error("expect lost a node")
     if s.mask != mask:
         raise Error("the table grew before it had the expected nodes")
+    var grown = ExprStore()
+    for i in range(count):
+        _ = grown.intern(Node(0, UInt32(i), 0, 0))
+    if grown.mask != mask:
+        raise Error("the table is not as large as one that grew")
 
 
 def main() raises:

@@ -23,7 +23,7 @@ comptime MAX_JOBS = 256
 # keeps the table from being larger than they need.
 comptime BYTES_PER_NODE = 64
 # This gives a table of 1 GB, enough for Mathlib. It is wasted if a large file has few expressions
-# or is rejected early.
+# or fails early.
 comptime MAX_EXPECTED = 1 << 26
 
 
