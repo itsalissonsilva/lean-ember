@@ -267,7 +267,8 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
             var base = len(k.vals.stack)
             var f = e
             while k.exprs.k(f) == .APP:
-                var x = eval(k, k.exprs.gb(f), env)
+                var arg = k.exprs.gb(f)
+                var x = variable(k, arg, env) if k.exprs.k(arg) == .BVAR else eval(k, arg, env)
                 k.vals.stack.append(x)
                 f = k.exprs.ga(f)
             walked(k, len(k.vals.stack) - base)
