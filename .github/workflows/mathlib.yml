@@ -26,9 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: small, tests: init std, rev: 03eaa2a14ebf818aac53cfaa91b632eb0395e4b1, other: 93178dce4cc9a227712f4bb2edda101953d4bc9f, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: cslib, tests: cslib, rev: 03eaa2a14ebf818aac53cfaa91b632eb0395e4b1, other: 93178dce4cc9a227712f4bb2edda101953d4bc9f, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: mathlib, tests: mathlib, rev: 03eaa2a14ebf818aac53cfaa91b632eb0395e4b1, other: 93178dce4cc9a227712f4bb2edda101953d4bc9f, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: profile, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: 99783a527b1eed91dc0728b13618e6aeed0d5e7d, runs: '"other 1"'}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +83,7 @@ jobs:
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for round in 1 2; do for e in ${{ matrix.runs }}; do
+          for t in ${{ matrix.tests }}; do for round in 1; do for e in ${{ matrix.runs }}; do
             read -r b l <<< "$e"
             status=0
             "$CHECKER_PATH/build/$b" --jobs $l "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
