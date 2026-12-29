@@ -778,12 +778,19 @@ comptime LINE = 8
 
 
 @always_inline
+def _next_line(tag: UInt32, line: Int, first: Bool) -> Int:
+    """The line to look in after the full `line`, before masking. The steps are odd, so they visit
+    every line, and long, since a full line has full lines around it."""
+    return Int(tag >> 3) if first else line + Int((tag >> 7) | 1)
+
+
+@always_inline
 def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node: Node) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
     was full, in the first line with room of a sequence that starts at its tag. Only the newest
     nodes are ever removed, so a line that was full when a node passed it still is."""
     var line = Int(node.home(tag)) & (lines - 1)
-    var step = 0
+    var first = True
     while True:
         for i in range(LINE):
             var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
@@ -794,9 +801,8 @@ def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node
                 var id = _slot_id(s)
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
-        # triangular steps visit every line
-        line = (Int(tag >> 3) if step == 0 else line + step) & (lines - 1)
-        step += 1
+        line = _next_line(tag, line, first) & (lines - 1)
+        first = False
 
 
 @always_inline
@@ -927,14 +933,14 @@ struct ExprStore(Movable):
         """The slot for a node that is not in the table, as `_probe`."""
         var lines = (self.mask + 1) // LINE
         var line = Int(home) & (lines - 1)
-        var step = 0
+        var first = True
         while True:
             for i in range(LINE):
                 var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
                 if self.slots.unsafe_get(h) == SLOT_EMPTY:
                     return h
-            line = (Int(tag >> 3) if step == 0 else line + step) & (lines - 1)
-            step += 1
+            line = _next_line(tag, line, first) & (lines - 1)
+            first = False
 
     def begin_temps(mut self):
         """Start one non-nested group of temporary expressions."""
