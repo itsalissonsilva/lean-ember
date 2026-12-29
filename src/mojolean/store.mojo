@@ -891,8 +891,8 @@ struct ExprStore(Movable):
         return self.at(e).c
 
     def expect(mut self, count: Int):
-        """Make the table as large as it would get with `count` nodes. Growing it takes about 2% of the
-        instructions of a run."""
+        """Make the table as large as it would get with `count` nodes. Growing it takes 1 to 2% of
+        the instructions of a run."""
         var cap = self.mask + 1
         while count * 2 > cap and (cap < LARGE_TABLE or count * 16 > cap * 15):
             cap *= 2
