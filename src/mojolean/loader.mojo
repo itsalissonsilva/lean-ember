@@ -166,6 +166,9 @@ struct Loader(Movable):
     var current: String
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
+    var fast_ns: Int
+    var fast_steps: Int
+    var fast_ok: Bool
     var engine: Engine  # `--engine` (fast.mojo)
     var jobs: Int  # worker processes that check queued declarations (1: none, check in-process)
     var flight: List[Flight]  # the batch workers are checking, if any: tasks next_task..launched
@@ -187,6 +190,9 @@ struct Loader(Movable):
         self.decl_line = 0
         self.current = String("")
         self.check_ns = 0
+        self.fast_ns = 0
+        self.fast_steps = 0
+        self.fast_ok = False
         self.has_meta = False
         self.engine = .FAST
         self.jobs = 1
@@ -1128,7 +1134,12 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
             raise Error("unexpected declaration")
     var accepted = False
     if ld.engine != .BASE and not t.string_prim:
+        var s0 = k.steps
+        var t0 = perf_counter_ns()
         accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, kind == .THM)
+        ld.fast_ns = Int(perf_counter_ns() - t0)
+        ld.fast_steps = k.steps - s0
+        ld.fast_ok = accepted
         k.count_fast(accepted)
         if accepted and ld.engine == .FAST:
             return
@@ -1204,7 +1215,11 @@ def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
         k.stable_limit = 0
         k.exprs.rollback()
         k.lc_truncate(mark_lc)
-        ld.check_ns += Int(perf_counter_ns() - t0)
+        var all = Int(perf_counter_ns() - t0)
+        ld.check_ns += all
+        var kd = k.env.consts[ld.tasks[ld.next_task - 1].idx].kind
+        var kn = "T" if kd == .THM else ("D" if kd == .DEFN else ("O" if kd == .OPAQUE else "A"))
+        print("@", kn, 1 if ld.fast_ok else 0, all, ld.fast_ns, ld.fast_steps, k.vals.size(), ld.current, sep="\t")
     k.env.limit = NO_LIMIT
     k.nat_validated = nat_validated
     k.env.quot_init = quot_init
