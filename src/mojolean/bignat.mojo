@@ -165,6 +165,8 @@ def _mul_schoolbook(a: BigNat, b: BigNat) -> BigNat:
     var y = _pairs(b)
     var r = List[UInt64](length=len(x) + len(y), fill=0)
     for i in range(len(x)):
+        if x.unsafe_get(i) == 0:  # common in powers of two
+            continue
         var carry: UInt64 = 0
         var xi = UInt128(x.unsafe_get(i))
         for j in range(len(y)):
