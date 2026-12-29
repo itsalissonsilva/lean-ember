@@ -125,7 +125,7 @@ def nat_sub(a: BigNat, b: BigNat) -> BigNat:
     return BigNat(r^)
 
 
-comptime KARATSUBA_LIMBS = 256
+comptime KARATSUBA_LIMBS = 1 << 40
 """The size of the smaller factor from which Karatsuba's method is faster."""
 
 
