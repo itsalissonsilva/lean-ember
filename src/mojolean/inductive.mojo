@@ -233,6 +233,7 @@ def deep_whnf_field(mut k: Kernel, t0: UInt32) raises -> UInt32:
     var fvars = List[UInt32]()
     var t = t0
     while True:
+        k.tick()  # it may never end, as in `_is_unit_like_core`
         t = whnf(k, t)
         if k.exprs.k(t) != .PI:
             break
@@ -363,6 +364,7 @@ def _check_inductive_types(
         var nidx = 0
         var cur = whnf(k, type)
         while k.exprs.k(cur) == .PI:
+            k.tick()  # it may never end, as in `_is_unit_like_core`
             var dom = k.exprs.ga(cur)
             var body = k.exprs.gb(cur)
             if i < nparams:
@@ -1078,6 +1080,8 @@ def add_inductive(
     _ = _open_params(k, types[0].type, nparams, .PI, st.params)
     var i = 0
     while i < len(st.new_types):
+        # With a constructor `J (J a) → J a`, each type adds one more. It is compared with all before.
+        k.charge(i + 1)
         var nctors = len(st.new_types[i].ctor_types)
         for c in range(nctors):
             var As = List[UInt32]()
