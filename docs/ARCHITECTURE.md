@@ -105,6 +105,11 @@ records the hash slots it fills. If the table grows, the store reinserts permane
 nodes first, then rebuilds the log as it places temporary nodes. Clearing the logged
 slots therefore leaves every permanent node reachable along its probe chain.
 
+Almost every expression of an export is new, so reading it looks for a free slot. An
+expression goes in the cache line of the table that its newest operand's id gives, which
+was often used just before. If the line is full, its hash gives the next ones (`_probe` in
+`store.mojo`).
+
 ### Example: one definition, accepted and rejected
 
 The Arena test `good/tutorial/004_dependentType` contains one definition:

@@ -72,7 +72,7 @@ def main() raises:
             s.begin_temps()
             var kk = item.key
             var id = s.intern(node_of(kk))
-            if Int(id) != mark:
+            if Int(id) != mark or s.size() != mark + 1:
                 raise Error("a dropped node was still in the table")
             s.rollback()
         s.begin_temps()

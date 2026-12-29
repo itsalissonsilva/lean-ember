@@ -33,11 +33,28 @@ Peak RSS with one job grows by at most 1%, and instructions by 1% (base engine: 
 for systems that give huge pages only on request, as these runners do. Elsewhere the checker does
 not ask.
 
+### Expression table
+
+Keeping an expression in the table next to its newest operand came after the huge pages, and is
+not in the times above. Measured in the same way (Mathlib on an AMD EPYC 9V45, the others on a
+7763):
+
+| Export | 1 job, before | 1 job, after | `--jobs 4`, before | `--jobs 4`, after |
+| --- | ---: | ---: | ---: | ---: |
+| Mathlib | 238 s | 226 s | 108 s | 96.2 s |
+| CSLib | 78.8 s | 75.5 s | 40.0 s | 37.6 s |
+| Std | 16.9 s | 16.0 s | 8.7 s | 8.3 s |
+| Init | 8.7 s | 8.2 s | 4.8 s | 4.4 s |
+
+With one job, the two rounds of Mathlib differed: 9.5% and 0.7% less time. Reading alone takes 24%
+to 33% less. A lookup reads more slots, but in fewer cache lines: on `init` instructions grow by 2%
+(base engine: 14%, yet in fewer cycles in each of three noisy comparisons).
+
 ### Instructions and the Arena
 
 The runners have no instruction counter. On a laptop, with the Lean 4.36.0 exports, the base
-engine takes 79.2 billion instructions on `init` and 133.8 on `std`, and the fast engine 31.9
-and 60.1.
+engine takes 90.1 billion instructions on `init` and 151.8 on `std`, and the fast engine 32.6
+and 61.4.
 
 The [Arena](https://arena.lean-lang.org/) measured the earlier revision `fa1f93c` on 27 December
 2026: 295 s and 923 billion instructions on Mathlib, and no wrong verdict in 514 tests.
