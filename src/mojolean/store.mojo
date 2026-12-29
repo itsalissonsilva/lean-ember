@@ -785,8 +785,8 @@ def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node
     var line = Int(node.home(tag)) & (lines - 1)
     var step = 0
     while True:
-        var first = line * LINE
-        for h in range(first, first + LINE):
+        for i in range(LINE):
+            var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
             var s = slots.unsafe_get(h)
             if s == SLOT_EMPTY:
                 return (NONE, h)
@@ -795,7 +795,7 @@ def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
         # triangular steps visit every line
-        line = (Int(tag) if step == 0 else line + step) & (lines - 1)
+        line = (Int(tag >> 3) if step == 0 else line + step) & (lines - 1)
         step += 1
 
 
@@ -923,10 +923,11 @@ struct ExprStore(Movable):
         var line = Int(home) & (lines - 1)
         var step = 0
         while True:
-            for h in range(line * LINE, line * LINE + LINE):
+            for i in range(LINE):
+                var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
                 if self.slots.unsafe_get(h) == SLOT_EMPTY:
                     return h
-            line = (Int(tag) if step == 0 else line + step) & (lines - 1)
+            line = (Int(tag >> 3) if step == 0 else line + step) & (lines - 1)
             step += 1
 
     def begin_temps(mut self):
