@@ -11,7 +11,7 @@ checking.
 | NAT, STR | literal, in `Kernel.nats` or `strs` | |
 | LOCAL | level: larger than that of any variable in its type | type |
 | CONST | index in the environment | universe arguments |
-| APP | function: a constant, variable, projection or application | argument |
+| APP | function: a constant, variable or projection | its arguments, in `args` |
 | PROJ | number of its field (`field`) | structure |
 | LAM, PI | lambda or Pi expression | environment |
 | LAM_TYPE | lambda expression `fun x : A => b` | environment |
@@ -27,7 +27,8 @@ from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
 from mojolean.pages import filled, push
 
-# A session, the declarations between two `clear`s, ends when it has this many values.
+# A session, the declarations between two `clear`s, ends when it has this many values. Eight
+# arguments, which take the memory of one, count as one.
 comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
 
 comptime EVAL_BITS = get_defined_int["EVAL_BITS", 20]()
@@ -185,6 +186,7 @@ struct Interner[T: Interned](Movable):
 struct ValueStore(Movable):
     var cells: Interner[Value]
     var envs: Interner[Env]
+    var args: List[UInt32]  # of applications: how many, then the last one first
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
@@ -210,6 +212,7 @@ struct ValueStore(Movable):
     def __init__(out self):
         self.cells = Interner[Value]()
         self.envs = Interner[Env]()
+        self.args = List[UInt32]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
         self.evaluated = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
@@ -238,7 +241,7 @@ struct ValueStore(Movable):
         self.depth = 0
         self.eager = False
         self.wasted = 0
-        if limit < self.limit or self.envs.size() == 0 or self.cells.size() > MAX_VALUES:
+        if limit < self.limit or self.envs.size() == 0 or self.cells.size() + len(self.args) // 8 > MAX_VALUES:
             self.clear()
         if safety != self.safety or lparams != self.lparams:
             self.checked.clear()
@@ -249,13 +252,15 @@ struct ValueStore(Movable):
 
     @always_inline
     def size(self) -> Int:
-        """How many values and environments there are."""
-        return self.cells.size() + self.envs.size()
+        """How many values and environments there are, for the budget of steps. Four arguments
+        count as one, about the work of copying them."""
+        return self.cells.size() + self.envs.size() + len(self.args) // 4
 
     def clear(mut self):
         """Drop every value."""
         self.cells.clear()
         self.envs.clear()
+        self.args.clear()
         self.fields.clear()
         self.field_of.clear()
         self.evaluated = filled(EVAL_SLOTS, Evaluated(EMPTY_SLOT, 0))
@@ -324,7 +329,72 @@ struct ValueStore(Movable):
         return self._value(.LOCAL, level, type, level + 1)
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
-        return self._value(.APP, f, x, max(self.dep(f), self.dep(x)))
+        var base = len(self.stack)
+        self.stack.append(x)
+        return self.app_stack(f, base)
+
+    @always_inline
+    def nargs(self, v: UInt32) -> Int:
+        """The number of arguments of the application `v`."""
+        return Int(self.args.unsafe_get(Int(self.gb(v))))
+
+    @always_inline
+    def arg(self, v: UInt32, i: Int) -> UInt32:
+        """Argument `i` of the application `v`."""
+        var at = Int(self.gb(v))
+        return self.args.unsafe_get(at + Int(self.args.unsafe_get(at)) - i)
+
+    def push_args(mut self, v: UInt32):
+        """Put the arguments of the application `v` on the stack."""
+        var at = Int(self.gb(v))
+        for i in range(at + 1, at + 1 + Int(self.args.unsafe_get(at))):
+            self.stack.append(self.args.unsafe_get(i))
+
+    def app_stack(mut self, f0: UInt32, base: Int) -> UInt32:
+        """`f0`, not a lambda, applied to the arguments on the stack above `base`, removing them."""
+        var f = f0
+        if self.k(f) == .APP:
+            self.push_args(f)
+            f = self.ga(f)
+        var n = len(self.stack) - base
+        var h = (UInt64(f) << 32 | UInt64(n)) * 0x9E3779B97F4A7C15
+        for i in range(base, base + n):
+            h = ((h ^ (h >> 32)) ^ UInt64(self.stack.unsafe_get(i))) * 0x9E3779B97F4A7C15
+        var tag = (h ^ (h >> 32)).cast[DType.uint32]()
+        var mask = len(self.cells.slots) - 1
+        var slot = Int(tag) & mask
+        while True:
+            var s = self.cells.slots.unsafe_get(slot)
+            if s == EMPTY_SLOT:
+                break
+            if (s >> 32).cast[DType.uint32]() == tag:
+                var id = s.cast[DType.uint32]()
+                if self._is_app(id, f, base, n):
+                    self.stack.shrink(base)
+                    return id
+            slot = (slot + 1) & mask
+        var at = UInt32(len(self.args))
+        var depth = self.dep(f)
+        push(self.args, UInt32(n))
+        for i in range(base, base + n):
+            var x = self.stack.unsafe_get(i)
+            depth = max(depth, self.dep(x))
+            push(self.args, x)
+        self.stack.shrink(base)
+        return self.cells._add(Value(.APP, f, at, depth, EMPTY32, EMPTY32, EMPTY32, EMPTY32), tag, slot)
+
+    @always_inline
+    def _is_app(self, v: UInt32, f: UInt32, base: Int, n: Int) -> Bool:
+        ref row = self.cells.at(v)
+        if row.kind != .APP or row.a != f:
+            return False
+        var at = Int(row.b)
+        if Int(self.args.unsafe_get(at)) != n:
+            return False
+        for i in range(n):
+            if self.args.unsafe_get(at + 1 + i) != self.stack.unsafe_get(base + i):
+                return False
+        return True
 
     def proj(mut self, field: UInt32, s: UInt32) -> UInt32:
         return self._value(.PROJ, field, s, self.dep(s))

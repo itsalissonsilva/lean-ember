@@ -307,25 +307,24 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
                 body = k.exprs.gb(body)
             f = eval(k, body, env)
         else:
-            f = k.vals.app(f, k.vals.stack.pop())
+            if k.vals.k(f) == .APP:
+                walked(k, k.vals.nargs(f))
+            return k.vals.app_stack(f, base)
     return f
 
 
 def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
     """Put the arguments of `v` on the stack, and return its head."""
-    var f = v
-    var base = len(k.vals.stack)
-    while k.vals.k(f) == .APP:
-        k.vals.stack.append(k.vals.gb(f))
-        f = k.vals.ga(f)
-    walked(k, len(k.vals.stack) - base)
-    return f
+    if k.vals.k(v) != .APP:
+        return v
+    walked(k, k.vals.nargs(v))
+    k.vals.push_args(v)
+    return k.vals.ga(v)
 
 
 def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
-    if k.vals.k(f) == .LAM:
-        return open(k, f, x)
-    return k.vals.app(f, x)
+    k.vals.stack.append(x)
+    return apply_stack(k, f, len(k.vals.stack) - 1)
 
 
 def apply_range(mut k: Kernel, f: UInt32, args: List[UInt32], start: Int, end: Int) raises -> UInt32:
@@ -347,14 +346,9 @@ def domain(mut k: Kernel, v: UInt32) raises -> UInt32:
     return eval(k, k.exprs.ga(k.vals.ga(v)), k.vals.gb(v))
 
 
+@always_inline
 def head(mut k: Kernel, v: UInt32) raises -> UInt32:
-    var f = v
-    var n = 0
-    while k.vals.k(f) == .APP:
-        f = k.vals.ga(f)
-        n += 1
-    walked(k, n)
-    return f
+    return k.vals.ga(v) if k.vals.k(v) == .APP else v
 
 
 def head_levels(mut k: Kernel, v: UInt32) raises -> UInt32:
@@ -370,18 +364,11 @@ def head_const(mut k: Kernel, v: UInt32) raises -> Int:
 
 
 def args_of(mut k: Kernel, v: UInt32) raises -> List[UInt32]:
-    var n = 0
-    var f = v
-    while k.vals.k(f) == .APP:
-        n += 1
-        f = k.vals.ga(f)
+    var n = k.vals.nargs(v) if k.vals.k(v) == .APP else 0
     walked(k, n)
-    var args = List[UInt32](length=n, fill=0)
-    f = v
-    while n > 0:
-        n -= 1
-        args.unsafe_set(n, k.vals.gb(f))
-        f = k.vals.ga(f)
+    var args = List[UInt32](capacity=n)
+    for i in range(n):
+        args.append(k.vals.arg(v, i))
     return args^
 
 
@@ -780,11 +767,13 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt
     var nparams = ctor.num_params
     var nfields = ctor.num_fields
     var args = args_of(k, type)
-    r = apply_range(k, r, args, 0, min(nparams, len(args)))
-    walked(k, nfields)
-    for j in range(nfields):
-        r = k.vals.app(r, k.vals.proj(k.vals.field(induct, UInt32(j)), v))
-    return r
+    walked(k, nparams + nfields)
+    var base = len(k.vals.stack)
+    for j in range(nfields - 1, -1, -1):
+        k.vals.stack.append(k.vals.proj(k.vals.field(induct, UInt32(j)), v))
+    for j in range(min(nparams, len(args)) - 1, -1, -1):
+        k.vals.stack.append(args[j])
+    return apply_stack(k, r, base)
 
 
 def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
@@ -970,9 +959,9 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 def native_nat_op(k: Kernel, v: UInt32) -> UInt32:
     """The name of the native Nat operation that `v` applies to two arguments, or NONE."""
-    if not k.nat_validated or k.vals.k(v) != .APP or k.vals.k(k.vals.ga(v)) != .APP:
+    if not k.nat_validated or k.vals.k(v) != .APP or k.vals.nargs(v) != 2:
         return NONE
-    var f = k.vals.ga(k.vals.ga(v))
+    var f = k.vals.ga(v)
     if k.vals.k(f) != .CONST or k.vals.gb(f) != 0:
         return NONE
     var name = k.env.consts[Int(k.vals.ga(f))].name
@@ -982,8 +971,8 @@ def native_nat_op(k: Kernel, v: UInt32) -> UInt32:
 def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     if not k.nat_validated or k.vals.k(v) != .APP:
         return NONE
-    if is_name(k, k.vals.ga(v), k.n_Nat_succ):
-        var n = nat_index(k, whnf(k, k.vals.gb(v)))
+    if k.vals.nargs(v) == 1 and is_name(k, k.vals.ga(v), k.n_Nat_succ):
+        var n = nat_index(k, whnf(k, k.vals.arg(v, 0)))
         if n == NONE:
             return NONE
         var pred = k.nat_at(n)
@@ -992,10 +981,10 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     var op = native_nat_op(k, v)
     if op == NONE:
         return NONE
-    var x = nat_index(k, whnf(k, k.vals.gb(k.vals.ga(v))))
+    var x = nat_index(k, whnf(k, k.vals.arg(v, 0)))
     if x == NONE:
         return NONE
-    var y = nat_index(k, whnf(k, k.vals.gb(v)))
+    var y = nat_index(k, whnf(k, k.vals.arg(v, 1)))
     if y == NONE:
         return NONE
     var r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
@@ -1084,18 +1073,14 @@ def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     """Whether two applications have the same number of arguments, and equal ones."""
-    var t = t0
-    var s = s0
-    var n = 0
-    while k.vals.k(t) == .APP and k.vals.k(s) == .APP:
-        n += 1
-        if n % WALK == 0:
-            k.tick()
-        if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):
+    var n = k.vals.nargs(t0)
+    if n != k.vals.nargs(s0):
+        return False
+    walked(k, n)
+    for i in range(n - 1, -1, -1):
+        if not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):
             return False
-        t = k.vals.ga(t)
-        s = k.vals.ga(s)
-    return k.vals.k(t) != .APP and k.vals.k(s) != .APP
+    return True
 
 
 def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
@@ -1186,13 +1171,12 @@ def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises -> UInt32:
 
 
 def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises -> Bool:
-    var f = v
-    var n = 0
-    while k.vals.k(f) == .APP and k.vals.gb(f) != x:
-        f = k.vals.ga(f)
-        n += 1
+    var n = k.vals.nargs(v) if k.vals.k(v) == .APP else 0
     walked(k, n)
-    return k.vals.k(f) == .APP
+    for i in range(n):
+        if k.vals.arg(v, i) == x:
+            return True
+    return False
 
 
 def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
@@ -1243,8 +1227,8 @@ def nat_succ_of(mut k: Kernel, v: UInt32) raises -> UInt32:
     """The Nat that `v` is the successor of, or NONE."""
     if k.vals.k(v) == .NAT:
         return NONE if k.nat_is_zero(k.vals.ga(v)) else nat_pred(k, v)
-    if k.vals.k(v) == .APP and is_name(k, k.vals.ga(v), k.n_Nat_succ):
-        return k.vals.gb(v)
+    if k.vals.k(v) == .APP and k.vals.nargs(v) == 1 and is_name(k, k.vals.ga(v), k.n_Nat_succ):
+        return k.vals.arg(v, 0)
     return NONE
 
 
@@ -1315,7 +1299,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         if not is_def_eq(k, domain(k, t), d):
             return False
         var x = k.vals.local(max(k.vals.dep(t), k.vals.dep(s)), d)
-        return is_def_eq(k, open(k, t, x), k.vals.app(s, x))
+        return is_def_eq(k, open(k, t, x), apply(k, s, x))
     if not k.lean_438_rules or k.vals.k(t) == .LAM:
         return False
     # A recursor that lacks its major premise, and may not need it to reduce.
@@ -1343,7 +1327,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         var x = k.vals.local(level, domain(k, type))
         level += 1
         ta = apply(k, ta, x)
-        sa = k.vals.app(sa, x)
+        sa = apply(k, sa, x)
         type = open(k, type, x)
     var reduced = reduce_rec(k, sa, i)
     return reduced != NONE and is_def_eq(k, ta, reduced)
@@ -1371,7 +1355,7 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
         var x = k.vals.local(level, domain(k, type))
         level += 1
         t = apply(k, t, x)
-        s = k.vals.app(s, x)
+        s = apply(k, s, x)
         type = open(k, type, x)
     var args = args_of(k, s)
     for j in range(nparams, len(args)):
@@ -1382,7 +1366,7 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
 
 
 def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
-    if k.vals.k(t) != .STR or k.vals.k(s) != .APP or not is_name(k, k.vals.ga(s), k.n_String_ofList):
+    if k.vals.k(t) != .STR or k.vals.k(s) != .APP or k.vals.nargs(s) != 1 or not is_name(k, k.vals.ga(s), k.n_String_ofList):
         return False
     return is_def_eq(k, str_lit_to_ctor(k, t), s)
 
