@@ -26,8 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: both, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: e03706f26aa30a5e00a5ab3cf2a3b93dc975c5b8, runs: '"other 1"'}
-          - {name: school, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: cbacc95ba22a21a68a7c203259301046d916c5c8, runs: '"other 1"'}
+          - {name: small, tests: init std, rev: cda32cfa50d5413829f76156c222a8a2c7cae0ce, other: 215db13c7e1d95bab8502bee283c5059eaafe9b3, runs: '"main 1" "other 1"'}
+          - {name: cslib, tests: cslib, rev: cda32cfa50d5413829f76156c222a8a2c7cae0ce, other: 215db13c7e1d95bab8502bee283c5059eaafe9b3, runs: '"main 1" "other 1"'}
+          - {name: mathlib, tests: mathlib, rev: cda32cfa50d5413829f76156c222a8a2c7cae0ce, other: 215db13c7e1d95bab8502bee283c5059eaafe9b3, runs: '"main 1" "other 1"'}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,7 +85,7 @@ jobs:
         run: |
           ulimit -s unlimited
           failed=0
-          for t in ${{ matrix.tests }}; do for round in 1; do for e in ${{ matrix.runs }}; do
+          for t in ${{ matrix.tests }}; do for round in 1 2 3; do for e in ${{ matrix.runs }}; do
             read -r b l <<< "$e"
             status=0
             "$CHECKER_PATH/build/$b" --jobs $l "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
