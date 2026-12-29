@@ -2,8 +2,8 @@
 
 Representation: little-endian base-2^32 limbs with no leading zero limbs, so
 zero is the empty list and equal values have equal limb lists. All operations
-return fresh values. The algorithms are textbook (schoolbook multiplication,
-Knuth algorithm D for division); they are part of the trusted base and are
+return fresh values. The algorithms are textbook (schoolbook and Karatsuba
+multiplication, Knuth algorithm D for division); they are part of the trusted base and are
 tested against Python integers in tests/unit/test_bignat.py.
 """
 
@@ -125,29 +125,69 @@ def nat_sub(a: BigNat, b: BigNat) -> BigNat:
     return BigNat(r^)
 
 
+comptime KARATSUBA_LIMBS = 256
+"""The size of the smaller factor from which Karatsuba's method is faster."""
+
+
 def nat_mul(a: BigNat, b: BigNat) -> BigNat:
-    if a.is_zero() or b.is_zero():
-        return BigNat.zero()
-    var na = len(a.limbs)
-    var nb = len(b.limbs)
-    var r = List[UInt32](length=na + nb, fill=0)
-    for i in range(na):
-        var carry: UInt64 = 0
-        var ai = UInt64(a.limbs[i])
-        if ai == 0:
-            continue
-        for j in range(nb):
-            var t = ai * UInt64(b.limbs[j]) + UInt64(r[i + j]) + carry
-            r[i + j] = UInt32(t & 0xFFFFFFFF)
-            carry = t >> 32
-        var k = i + nb
-        while carry != 0:
-            var t = UInt64(r[k]) + carry
-            r[k] = UInt32(t & 0xFFFFFFFF)
-            carry = t >> 32
-            k += 1
+    if min(len(a.limbs), len(b.limbs)) < KARATSUBA_LIMBS:
+        return _mul_schoolbook(a, b)
+    # With a = a1 * B + a0 and b = b1 * B + b0, where B = 2^(32 * half), the middle term
+    # a1 * b0 + a0 * b1 is (a0 + a1) * (b0 + b1) - a0 * b0 - a1 * b1: three products, not four.
+    var half = (max(len(a.limbs), len(b.limbs)) + 1) // 2
+    var a0 = _limbs(a, 0, half)
+    var a1 = _limbs(a, half, len(a.limbs))
+    var b0 = _limbs(b, 0, half)
+    var b1 = _limbs(b, half, len(b.limbs))
+    var low = nat_mul(a0, b0)
+    var high = nat_mul(a1, b1)
+    var middle = nat_sub(nat_sub(nat_mul(nat_add(a0, a1), nat_add(b0, b1)), low), high)
+    return nat_add(nat_add(low, nat_shl(middle, 32 * half)), nat_shl(high, 64 * half))
+
+
+def _limbs(a: BigNat, start: Int, end: Int) -> BigNat:
+    """The number that the limbs of `a` from `start` to `end` form."""
+    var r = List[UInt32]()
+    for i in range(start, min(end, len(a.limbs))):
+        r.append(a.limbs[i])
     _trim(r)
     return BigNat(r^)
+
+
+def _mul_schoolbook(a: BigNat, b: BigNat) -> BigNat:
+    """The product, 64 bits of each factor at a time."""
+    if a.fits_u64() and b.fits_u64():
+        var t = UInt128(a.to_u64()) * UInt128(b.to_u64())
+        var small: List[UInt32] = [UInt32(t & 0xFFFFFFFF), UInt32((t >> 32) & 0xFFFFFFFF), UInt32((t >> 64) & 0xFFFFFFFF), UInt32(t >> 96)]
+        _trim(small)
+        return BigNat(small^)
+    var x = _pairs(a)
+    var y = _pairs(b)
+    var r = List[UInt64](length=len(x) + len(y), fill=0)
+    for i in range(len(x)):
+        var carry: UInt64 = 0
+        var xi = UInt128(x.unsafe_get(i))
+        for j in range(len(y)):
+            # At most (2^64 - 1)^2 + 2 * (2^64 - 1) = 2^128 - 1.
+            var t = xi * UInt128(y.unsafe_get(j)) + UInt128(r.unsafe_get(i + j)) + UInt128(carry)
+            r.unsafe_set(i + j, UInt64(t & 0xFFFFFFFFFFFFFFFF))
+            carry = UInt64(t >> 64)
+        r.unsafe_set(i + len(y), carry)
+    var limbs = List[UInt32](capacity=2 * len(r))
+    for v in r:
+        limbs.append(UInt32(v & 0xFFFFFFFF))
+        limbs.append(UInt32(v >> 32))
+    _trim(limbs)
+    return BigNat(limbs^)
+
+
+def _pairs(a: BigNat) -> List[UInt64]:
+    """The limbs of `a` two by two."""
+    var r = List[UInt64](capacity=(len(a.limbs) + 1) // 2)
+    for i in range(0, len(a.limbs), 2):
+        var high = UInt64(a.limbs[i + 1]) if i + 1 < len(a.limbs) else 0
+        r.append((high << 32) | UInt64(a.limbs[i]))
+    return r^
 
 
 def _mul_small_add(mut limbs: List[UInt32], m: UInt32, add: UInt32):
