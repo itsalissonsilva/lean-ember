@@ -100,6 +100,7 @@ struct Env(Interned):
     var b: UInt32
     var depth: UInt32  # of its values
     var root: UInt32
+    var child: UInt32  # the first environment that `push` made from this one, or EMPTY32
 
     @always_inline
     def same(self, other: Self) -> Bool:
@@ -131,10 +132,12 @@ struct Interner[T: Interned](Movable):
 
     var rows: List[Self.T]
     var slots: List[UInt64]  # the tag and id of a record, or EMPTY_SLOT
+    var used: Int  # slots: a record may be found in another way (`ValueStore.push`)
 
     def __init__(out self):
         self.rows = List[Self.T]()
         self.slots = List[UInt64](length=1024, fill=EMPTY_SLOT)
+        self.used = 0
 
     @always_inline
     def size(self) -> Int:
@@ -165,7 +168,8 @@ struct Interner[T: Interned](Movable):
         var id = UInt32(len(self.rows))
         self.slots.unsafe_set(slot, pair(tag, id))
         push(self.rows, row)
-        if len(self.rows) * 2 > len(self.slots):
+        self.used += 1
+        if self.used * 2 > len(self.slots):
             var old = self.slots^
             self.slots = filled(len(old) * 2, EMPTY_SLOT)
             var mask = len(self.slots) - 1
@@ -179,6 +183,7 @@ struct Interner[T: Interned](Movable):
 
     def clear(mut self):
         self.rows.clear()
+        self.used = 0
         for i in range(len(self.slots)):
             self.slots.unsafe_set(i, EMPTY_SLOT)
 
@@ -419,16 +424,25 @@ struct ValueStore(Movable):
 
     @always_inline
     def push(mut self, env: UInt32, v: UInt32) -> UInt32:
-        """`env` with `v` as bound variable 0."""
-        ref rest = self.envs.at(env)
-        return self.envs.intern(Env(EnvKind.CELL, v, env, max(self.dep(v), rest.depth), rest.root))
+        """`env` with `v` as bound variable 0. The first environment made from `env` is not in the
+        table: `env` has its number. So two thirds of the calls need no search."""
+        var rest = self.envs.at(env)
+        if rest.child != EMPTY32 and self.envs.at(rest.child).a == v:
+            return rest.child
+        var row = Env(EnvKind.CELL, v, env, max(self.dep(v), rest.depth), rest.root, EMPTY32)
+        if rest.child != EMPTY32:
+            return self.envs.intern(row)
+        var id = UInt32(self.envs.size())
+        push(self.envs.rows, row)
+        self.envs.at(env).child = id
+        return id
 
     def root(mut self, index: UInt32, levels: UInt32) -> UInt32:
         """The empty environment for the terms of constant `index` with universe arguments
         `levels`."""
         if levels == 0 and self.envs.size() > 0:
             return ENV_NONE
-        var env = self.envs.intern(Env(EnvKind.ROOT, index, levels, 0, 0))
+        var env = self.envs.intern(Env(EnvKind.ROOT, index, levels, 0, 0, EMPTY32))
         self.envs.at(env).root = env
         return env
 
