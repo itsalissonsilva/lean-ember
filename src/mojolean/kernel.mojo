@@ -295,6 +295,8 @@ struct Kernel(Movable):
     def charge(mut self, n: Int) raises:
         """Count `n` steps of work at once (see `tick`)."""
         self.steps += n
+        if n > 100000:
+            print("!", n, self.names.to_string(self.env.consts[self.env.limit].name) if self.env.limit < self.env.size() else String("?"))
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 

@@ -957,7 +957,10 @@ def nat_bin_op(mut k: Kernel, op: UInt32, x: BigNat, y: BigNat) raises -> UInt32
     # One step can do arbitrary work on large literals: under a step limit, the
     # work is charged in 64-bit limbs (a product for multiplication and division).
     if k.bounded():
-        k.charge(_nat_op_cost(k, op, x, y))
+        var cost = _nat_op_cost(k, op, x, y)
+        if cost > 100000:
+            print("! nat", k.name_str(op), "bits", x.bit_length(), y.bit_length(), "value", y.to_u64() if y.fits_u64() else 0, "cost", cost)
+        k.charge(cost)
     if op == k.n_Nat_add:
         return k.mk_nat(nat_add(x, y))
     if op == k.n_Nat_sub:

@@ -37,7 +37,7 @@ comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
 comptime FAST_BUG = is_defined["FAST_BUG"]()
 
 # With `-D FAST_WHY`, print why each declaration is left.
-comptime FAST_WHY = is_defined["FAST_WHY"]()
+comptime FAST_WHY = True
 
 # The work of one declaration, and its recursion, which must fit in the default 8 MiB stack. A lower
 # limit leaves large proofs to tc.mojo, where they cost more; a higher one wastes more on the rest.
@@ -1154,6 +1154,8 @@ def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
     if x == y:
         return True
     var visits = min(k.levels.visits[Int(x)] + k.levels.visits[Int(y)], 16 * ATTEMPT_STEPS)
+    if visits > 4000:
+        print("! level visits", visits)
     k.charge(visits * visits // 256)  # to normalize a level may take the square of its size
     return levels_equiv_counted(k, x, y)
 
