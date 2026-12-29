@@ -47,7 +47,8 @@ not in the times above. Measured in the same way (Mathlib on an AMD EPYC 9V45, t
 | Init | 8.7 s | 8.2 s | 4.8 s | 4.4 s |
 
 Reading alone takes 24% to 33% less time with one job. A lookup reads more slots, but in fewer
-cache lines: on `init` instructions grow by 2% (base engine: 14%, in about 18% fewer cycles).
+cache lines: on `init` instructions grow by 2% (base engine: 14%,
+yet in fewer cycles in each of three noisy comparisons).
 
 ### Instructions and the Arena
 
