@@ -902,19 +902,25 @@ struct ExprStore(Movable):
 
     def _grow(mut self):
         var cap = (self.mask + 1) * 2
-        self.slots = List[UInt64]()  # free it first
+        var old = self.slots^
         self.slots = filled(cap, SLOT_EMPTY)
         self.mask = cap - 1
-        # In the order of their ids, so the temporaries come last (see `_probe`). An operand's id
-        # is near, so this goes through the table in order too.
-        var temps = self.size() if self.temp_start < 0 else self.temp_start
-        for id in range(self.frozen, self.size()):
-            ref node = self.nodes.unsafe_get(id)
-            var tag = node.tag()
-            var h = self._room(tag, node.home(tag))
-            self.slots.unsafe_set(h, _slot(tag, UInt32(id)))
-            if id >= temps:
-                self.temp_slots[id - temps] = UInt32(h)
+        # Temporaries come last (see `_probe`).
+        var limit = self.size() if self.temp_start < 0 else self.temp_start
+        for j in range(len(old)):
+            var s = old.unsafe_get(j)
+            if s != SLOT_EMPTY and Int(_slot_id(s)) < limit:
+                _ = self._place(s)
+        for j in range(len(self.temp_slots)):
+            self.temp_slots[j] = UInt32(self._place(old[Int(self.temp_slots[j])]))
+
+    @always_inline
+    def _place(mut self, slot: UInt64) -> Int:
+        """Put a node that is not in the table where `_probe` finds it."""
+        var tag = _slot_tag(slot)
+        var h = self._room(tag, self.at(_slot_id(slot)).home(tag))
+        self.slots.unsafe_set(h, slot)
+        return h
 
     @always_inline
     def _room(self, tag: UInt32, home: UInt32) -> Int:
