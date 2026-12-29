@@ -19,6 +19,7 @@ unit_tests() {
   bash scripts/build.sh
   test -x build/mojolean
   python3 tests/unit/test_streaming.py build/mojolean
+  python3 tests/unit/test_stack.py build/mojolean
   # the released build with worker processes, as shipped (their batches start at 2,048);
   # workers need Linux
   if [ "$(uname)" = Linux ]; then
