@@ -38,7 +38,10 @@ def main() raises:
         elif op == "sub":
             r = nat_to_decimal(nat_sub(a, b))
         elif op == "mul":
-            r = nat_to_decimal(nat_mul(a, b))
+            var product = nat_mul(a, b)
+            r = nat_to_decimal(product)
+            if nat_cmp(product, nat_from_decimal(r)) != 0:
+                r = "untrimmed"
         elif op == "div":
             r = nat_to_decimal(nat_div(a, b))
         elif op == "mod":

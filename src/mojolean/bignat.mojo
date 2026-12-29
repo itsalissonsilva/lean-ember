@@ -3,8 +3,8 @@
 Representation: little-endian base-2^32 limbs with no leading zero limbs, so
 zero is the empty list and equal values have equal limb lists. All operations
 return fresh values. The algorithms are textbook (schoolbook and Karatsuba
-multiplication, Knuth algorithm D for division); they are part of the trusted base and are
-tested against Python integers in tests/unit/test_bignat.py.
+multiplication, Knuth algorithm D for division); they are part of the trusted
+base and are tested against Python integers in tests/unit/test_bignat.py.
 """
 
 from mojolean.json import char
@@ -126,7 +126,8 @@ def nat_sub(a: BigNat, b: BigNat) -> BigNat:
 
 
 comptime KARATSUBA_LIMBS = 256
-"""The size of the smaller factor from which Karatsuba's method is faster."""
+"""The size of the smaller factor from which Karatsuba's method is faster, if they
+are of similar size."""
 
 
 def nat_mul(a: BigNat, b: BigNat) -> BigNat:
@@ -139,6 +140,10 @@ def nat_mul(a: BigNat, b: BigNat) -> BigNat:
     var a1 = _limbs(a, half, len(a.limbs))
     var b0 = _limbs(b, 0, half)
     var b1 = _limbs(b, half, len(b.limbs))
+    if a0.is_zero():  # common in powers of two
+        return nat_shl(nat_mul(a1, b), 32 * half)
+    if b0.is_zero():
+        return nat_shl(nat_mul(a, b1), 32 * half)
     var low = nat_mul(a0, b0)
     var high = nat_mul(a1, b1)
     var middle = nat_sub(nat_sub(nat_mul(nat_add(a0, a1), nat_add(b0, b1)), low), high)
@@ -158,7 +163,12 @@ def _mul_schoolbook(a: BigNat, b: BigNat) -> BigNat:
     """The product, 64 bits of each factor at a time."""
     if a.fits_u64() and b.fits_u64():
         var t = UInt128(a.to_u64()) * UInt128(b.to_u64())
-        var small: List[UInt32] = [UInt32(t & 0xFFFFFFFF), UInt32((t >> 32) & 0xFFFFFFFF), UInt32((t >> 64) & 0xFFFFFFFF), UInt32(t >> 96)]
+        var small: List[UInt32] = [
+            UInt32(t & 0xFFFFFFFF),
+            UInt32((t >> 32) & 0xFFFFFFFF),
+            UInt32((t >> 64) & 0xFFFFFFFF),
+            UInt32(t >> 96),
+        ]
         _trim(small)
         return BigNat(small^)
     var x = _pairs(a)

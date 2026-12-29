@@ -30,7 +30,7 @@ def gen_large(rng: random.Random) -> int:
     if kind == 0:
         return rng.getrandbits(bits)
     if kind == 1:
-        return 2**bits - 1 - (rng.getrandbits(32) << rng.randrange(bits))
+        return (2**bits - 1) ^ (1 << rng.randrange(bits))
     return rng.getrandbits(64) << bits | rng.getrandbits(64)
 
 
@@ -87,7 +87,11 @@ def main() -> int:
             a = b * rng.getrandbits(rng.randrange(1, 400)) + rng.randrange(0, b)
         cases.append((op, a, b))
     for _ in range(count // 10):  # large enough for Karatsuba's method
-        cases.append(("mul", abs(gen_large(rng)), abs(gen_large(rng))))
+        cases.append(("mul", gen_large(rng), gen_large(rng)))
+    for _ in range(count // 10):  # factors that end in many zero limbs
+        shift = rng.randrange(8000, 20000)
+        cases.append(("mul", gen_large(rng) << shift, gen_large(rng)))
+        cases.append(("mul", gen_large(rng), gen_large(rng) << shift))
     for a, b in ((3, 20000), (2, 30000), (12, 9000), (2**64 - 1, 300)):
         cases.append(("pow", a, b))
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
