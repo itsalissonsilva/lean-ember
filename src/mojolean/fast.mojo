@@ -148,7 +148,7 @@ def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     var at = env
     var same = True
     for i in range(n):
-        if k.vals.envs.at(at).kind != .CELL:
+        if k.vals.is_root(at):
             break
         var v = k.vals.envs.at(at).a
         if (mask >> UInt32(i)) & 1 == 0 and v != UNREAD:
@@ -156,7 +156,7 @@ def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
             same = False
         k.vals.stack.append(v)
         at = k.vals.envs.at(at).b
-    if not full and k.vals.envs.at(at).kind == .CELL:
+    if not full and not k.vals.is_root(at):
         at = k.vals.env_root(env)
         same = False
     if same:
@@ -194,12 +194,12 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
         case .ZERO:
             pass
         case .PARAM:
-            ref lparams = k.env.consts[Int(k.vals.envs.at(root).a)].lparams
+            ref lparams = k.env.consts[k.vals.root_index(root)].lparams
             for i in range(len(lparams)):
                 if lparams[i] == a:
-                    r = k.lls.at(k.vals.envs.at(root).b, i)
+                    r = k.lls.at(k.vals.root_levels(root), i)
                     break
-            walked(k, len(k.env.consts[Int(k.vals.envs.at(root).a)].lparams))
+            walked(k, len(k.env.consts[k.vals.root_index(root)].lparams))
         case .SUCC:
             r = k.levels.succ(level_in(k, a, root))
         case .MAX | .IMAX:

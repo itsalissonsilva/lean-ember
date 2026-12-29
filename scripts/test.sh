@@ -43,6 +43,7 @@ unit_tests() {
   mojo run -I src tests/unit/test_truncate.mojo
   mojo run -D ASSERT=all -D LARGE_TABLE=65536 -I src tests/unit/test_full_table.mojo
   mojo run -D ASSERT=all -I src tests/unit/test_applications.mojo
+  mojo run -D ASSERT=all -I src tests/unit/test_environments.mojo
 
   echo "== dependent applications and closed types"
   mojo run -D ASSERT=all -I src tests/unit/test_app.mojo
