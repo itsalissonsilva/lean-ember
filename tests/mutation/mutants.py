@@ -273,7 +273,7 @@ MUTANTS = [
          new="            var x = k.vals.local(k.vals.dep(d), d)"),
     dict(id="fast-args-ignored", file="fast.mojo",
          why="two calls to the same function are equal whatever their arguments",
-         old="        if not is_def_eq(k, k.vals.gb(t), k.vals.gb(s)):",
+         old="        if not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):",
          new="        if False:"),
     dict(id="fast-const-levels-ignored", file="fast.mojo",
          why="a constant is equal to itself at other universe levels",
