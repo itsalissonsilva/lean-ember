@@ -26,8 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: both, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: 3aea502ab06dd1f86d1b0b95d1bcaea2c552e50a, runs: '"other 1"'}
-          - {name: school, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: 42a1d740edf41ee7692b63bbfda7bac03a785f0a, runs: '"other 1"'}
+          - {name: both, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: e03706f26aa30a5e00a5ab3cf2a3b93dc975c5b8, runs: '"other 1"'}
+          - {name: school, tests: mathlib, rev: 340238dde943e8e73357e4a3103b479c3cdbe4f0, other: cbacc95ba22a21a68a7c203259301046d916c5c8, runs: '"other 1"'}
     steps:
       - uses: actions/checkout@v7
         with:
