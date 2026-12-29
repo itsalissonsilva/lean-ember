@@ -739,7 +739,7 @@ struct Node(TrivialRegisterPassable):
             return max(self.a, self.b, self.c) >> 2
         if k == ExprKind.PROJ.bits():
             return self.c >> 2
-        return tag
+        return tag >> 3  # the low bits choose the slot in the line
 
 
 @always_inline
@@ -778,19 +778,12 @@ comptime LINE = 8
 
 
 @always_inline
-def _next_line(tag: UInt32, line: Int, first: Bool) -> Int:
-    """The line to look in after the full `line`, before masking. The steps are odd, so they visit
-    every line, and long, since a full line has full lines around it."""
-    return Int(tag >> 3) if first else line + Int((tag >> 7) | 1)
-
-
-@always_inline
 def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node: Node) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
-    was full, in the first line with room of a sequence that starts at its tag. Only the newest
-    nodes are ever removed, so a line that was full when a node passed it still is."""
+    was full, in the next one with room, at steps that its tag fixes. They are long, since a full
+    line has full lines around it, and odd, so they visit every line. Only the newest nodes are
+    ever removed, so a line that was full when a node passed it still is."""
     var line = Int(node.home(tag)) & (lines - 1)
-    var first = True
     while True:
         for i in range(LINE):
             var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
@@ -801,8 +794,7 @@ def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node
                 var id = _slot_id(s)
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
-        line = _next_line(tag, line, first) & (lines - 1)
-        first = False
+        line = (line + Int((tag >> 7) | 1)) & (lines - 1)
 
 
 @always_inline
@@ -823,8 +815,7 @@ def _slot_id(s: UInt64) -> UInt32:
 struct ExprStore(Movable):
     var nodes: List[Node]
     # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
-    # probe skips other nodes, and growing or deleting finds home slots, without reading
-    # the nodes. The tag fixes the home slot, so the table has at most 2^32 slots.
+    # probe skips other nodes, and growing need not hash again. See `_probe`.
     var slots: List[UInt64]
     var mask: Int
     var temp_start: Int
@@ -922,25 +913,11 @@ struct ExprStore(Movable):
 
     @always_inline
     def _place(mut self, slot: UInt64) -> Int:
-        """Put a node that is not in the table where `_probe` finds it."""
-        var tag = _slot_tag(slot)
-        var h = self._room(tag, self.at(_slot_id(slot)).home(tag))
+        """Put a node that is not in the table where `_probe` looks for it."""
+        ref node = self.nodes.unsafe_get(Int(_slot_id(slot)))
+        var h = _probe(self.slots, (self.mask + 1) // LINE, self.nodes, _slot_tag(slot), node)[1]
         self.slots.unsafe_set(h, slot)
         return h
-
-    @always_inline
-    def _room(self, tag: UInt32, home: UInt32) -> Int:
-        """The slot for a node that is not in the table, as `_probe`."""
-        var lines = (self.mask + 1) // LINE
-        var line = Int(home) & (lines - 1)
-        var first = True
-        while True:
-            for i in range(LINE):
-                var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
-                if self.slots.unsafe_get(h) == SLOT_EMPTY:
-                    return h
-            line = _next_line(tag, line, first) & (lines - 1)
-            first = False
 
     def begin_temps(mut self):
         """Start one non-nested group of temporary expressions."""

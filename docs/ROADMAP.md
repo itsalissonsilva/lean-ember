@@ -39,6 +39,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] In the fast engine, compare the arguments of two applications of one constant before reducing them (−29% instructions on the first 138,000 declarations of Mathlib).
 - [x] Keep each expression in 16 bytes, with the variables that it reads, so that evaluating it waits less for memory (−14% cycles on the same declarations).
 - [x] Ask Linux for huge pages for the large tables, and keep each entry of a memo in one place (full Mathlib in 18% less time). See [the results](RESULTS.md#huge-pages).
+- [x] Keep an expression in the hash table next to its newest operand, whose cache line was often just used (full Mathlib in 5% less time, 11% with `--jobs 4`). See [the results](RESULTS.md#expression-table).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): full Mathlib takes 160 s with 4 jobs, 306 s with one. See [PARALLEL.md](PARALLEL.md).
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
 
