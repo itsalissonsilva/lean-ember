@@ -19,6 +19,7 @@ comptime _PR_SET_DUMPABLE: Int32 = 4
 comptime _WNOHANG: Int32 = 1
 comptime SIGKILL: Int32 = 9
 comptime _RLIMIT_STACK: Int32 = 3
+comptime _STACK: UInt64 = 1 << 30  # not unlimited: an endless recursion must not take all the memory
 
 
 struct SharedRegion(Movable):
@@ -116,12 +117,13 @@ def default_sigchld():
 
 
 def raise_stack_limit():
-    """Let the stack of this process and of its workers grow as far as Linux allows. The usual 8 MiB
-    are too few for some valid terms, which are checked by recursion. The layout of the memory of a
-    running process leaves at least 128 MiB for it."""
+    """Let the stack of this process and of its workers grow to `_STACK`, if the system allows it.
+    The usual 8 MiB are too few for some valid terms, which are checked by recursion."""
     comptime if CompilationTarget.is_linux():
         var limits: Array[UInt64, 2] = [0, 0]  # soft and hard
-        if external_call["getrlimit", Int32](_RLIMIT_STACK, Pointer(to=limits)) == 0 and limits[0] < limits[1]:
-            limits[0] = limits[1]
-            # without it only deep terms fail, as before
-            _ = external_call["setrlimit", Int32](_RLIMIT_STACK, Pointer(to=limits))
+        if external_call["getrlimit", Int32](_RLIMIT_STACK, Pointer(to=limits)) == 0:
+            var most = min(limits[1], _STACK)
+            if limits[0] < most:
+                limits[0] = most
+                # if it fails, deep terms fail as before
+                _ = external_call["setrlimit", Int32](_RLIMIT_STACK, Pointer(to=limits))

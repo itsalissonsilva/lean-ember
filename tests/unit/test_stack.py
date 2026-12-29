@@ -36,6 +36,9 @@ def usual_stack():
 def main():
     if sys.platform != "linux":
         return print("Deep term: skipped, the stack is raised only on Linux")
+    hard = resource.getrlimit(resource.RLIMIT_STACK)[1]
+    if hard != resource.RLIM_INFINITY and hard < 64 << 20:
+        return print("Deep term: skipped, the system allows too little stack")
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "deep.ndjson"
         path.write_text(export())
