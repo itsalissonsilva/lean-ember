@@ -26,9 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: small, tests: init std, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: 2dc2dd1b99b699d69d9551f99805122a11076dd3, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: cslib, tests: cslib, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: 2dc2dd1b99b699d69d9551f99805122a11076dd3, runs: '"main 1" "other 1" "main 4" "other 4"'}
-          - {name: mathlib, tests: mathlib, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: 2dc2dd1b99b699d69d9551f99805122a11076dd3, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: small, tests: init std, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: dbf6b1ecd37f9ffbcc639a1efd5a56bb0b32b9bd, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: cslib, tests: cslib, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: dbf6b1ecd37f9ffbcc639a1efd5a56bb0b32b9bd, runs: '"main 1" "other 1" "main 4" "other 4"'}
+          - {name: mathlib, tests: mathlib, rev: f75f8b4d8ef83978181a84340c3bf3c2cd9c3ebd, other: dbf6b1ecd37f9ffbcc639a1efd5a56bb0b32b9bd, runs: '"main 1" "other 1" "main 4" "other 4"'}
     steps:
       - uses: actions/checkout@v7
         with:
