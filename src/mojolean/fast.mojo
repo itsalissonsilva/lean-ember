@@ -543,6 +543,7 @@ def in_every_declaration(k: Kernel, e: UInt32) -> Bool:
     return not k.exprs.has_loose(e) and not k.exprs.has_lparam(e)
 
 
+@always_inline
 def checked_type(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     """The type of `e` if it is known to be well typed in `env`, else EMPTY32."""
     if in_every_declaration(k, e):
