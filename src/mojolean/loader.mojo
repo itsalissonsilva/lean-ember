@@ -164,7 +164,7 @@ struct Loader(Movable):
     var decls: Int
     var line_no: Int
     var decl_line: Int
-    var current: String
+    var current: UInt32  # name of the declaration being read or checked, or NONE
     var check_ns: Int  # time spent checking declarations (the rest is parsing)
     var has_meta: Bool
     var engine: Engine  # `--engine` (fast.mojo)
@@ -186,7 +186,7 @@ struct Loader(Movable):
         self.decls = 0
         self.line_no = 0
         self.decl_line = 0
-        self.current = String("")
+        self.current = NONE
         self.check_ns = 0
         self.has_meta = False
         self.engine = .FAST
@@ -213,7 +213,7 @@ def _names(ld: Loader, j: Json, arr: Int) raises -> List[UInt32]:
     return out^
 
 
-def _expr(ld: Loader, j: Json, obj: Int, key: String) raises -> UInt32:
+def _expr(ld: Loader, j: Json, obj: Int, key: StringSpan) raises -> UInt32:
     return ld.expr_map.get(j.int_at(obj, key), "expression")
 
 
@@ -677,11 +677,11 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     if fast_record(k, ld, j, start, end):
         return
     var root = j.parse(start, end)
-    if j.kind[root] != .OBJ:
+    if j.nodes[root].kind != .OBJ:
         reject("export record is not an object")
     var index = -1
     var body = -1
-    var key = j.first[root]
+    var key = j.nodes[root].first
     while key >= 0:
         if j._key_is(key, "in") or j._key_is(key, "il") or j._key_is(key, "ie"):
             if index >= 0:
@@ -691,7 +691,10 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
             if body >= 0:
                 reject("more than one body in an export record")
             body = key
-        key = j.next[key]
+        key = j.nodes[key].next
+    if index < 0:
+        _read_body(k, ld, j, body)
+        return
     # names
     var in_ = j.get(root, "in")
     if in_ >= 0:
@@ -726,18 +729,22 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         ld.level_map.set(idx, id, "level")
         return
     # expressions
-    var ie = j.get(root, "ie")
-    if ie >= 0:
-        var idx = j.int_of(ie)
-        var id = read_expr(k, ld, j, root)
-        ld.expr_map.set(idx, id, "expression")
-        return
-    var meta = j.get(root, "meta")
-    if meta >= 0:
+    var idx = j.int_of(j.get(root, "ie"))
+    ld.expr_map.set(idx, read_expr(k, ld, j, root), "expression")
+
+
+comptime UNKNOWN_RECORD = "unknown declaration record (unsupported export format?)"
+
+
+def _read_body(mut k: Kernel, mut ld: Loader, j: Json, body: Int) raises:
+    """Read metadata or a declaration, whose member of the record is `body` (-1: it has none)."""
+    if body < 0:
+        decline(UNKNOWN_RECORD)
+    if j._key_is(body, "meta"):
         if ld.has_meta or ld.decls != 0:
             reject("export metadata must occur once, before declarations")
         ld.has_meta = True
-        var fmt = j.get(meta, "format")
+        var fmt = j.get(body, "format")
         if fmt >= 0:
             var ver = j.str_at(fmt, "version")
             if ver.startswith("3.2."):
@@ -747,7 +754,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         return
     ld.decls += 1
     ld.decl_line = ld.line_no
-    ld.current = String("")
+    ld.current = NONE
     var c0 = ld.check_ns
     var t0 = perf_counter_ns()
     # Temporaries created while checking a definition-like declaration are referenced by
@@ -755,14 +762,14 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     # expression store and local context are rolled back afterwards. Inductive and
     # quotient declarations keep theirs: derived recursors live in the environment.
     var mark_lc = k.lc_size()
-    var keeps = j.has(root, "inductive") or j.has(root, "quot")
+    var keeps = j._key_is(body, "inductive") or j._key_is(body, "quot")
     if keeps and (len(ld.tasks) > ld.next_task or len(ld.flight) > 0):
-        _read_bounded(k, ld, j, root, mark_lc)
+        _read_bounded(k, ld, j, body, mark_lc)
     else:
         if not keeps:
             k.exprs.begin_temps()
         try:
-            read_decl(k, ld, j, root)
+            read_decl(k, ld, j, body)
         except err:
             # `run` checks the queued declarations next, with their own temporaries
             if not keeps:
@@ -781,7 +788,7 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
         drain(k, ld)
 
 
-def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: Int) raises:
+def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, body: Int, mark_lc: Int) raises:
     """Check an inductive or quotient declaration while earlier declarations are still unchecked.
     Its checks may unfold their bodies, which the streaming checker never did for a body that
     fails, so a non-terminating one could stall it. It runs with a bound on reduction steps,
@@ -795,7 +802,7 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
     k.step_limit = SOFT_STEPS
     k.exprs.begin_temps()
     try:
-        read_decl(k, ld, j, root)
+        read_decl(k, ld, j, body)
     except err:
         k.step_limit = NO_LIMIT
         k.exprs.rollback()
@@ -805,16 +812,16 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, root: Int, mark_lc: In
         k.env.quot_added = quot_added
         k.env.quot_init = quot_init
         k.lc_truncate(mark_lc)
-        if len(ld.flight) == 0 or not _ends_alone(k, ld, j, root):
+        if len(ld.flight) == 0 or not _ends_alone(k, ld, j, body):
             ld.rollbacks += 1
             drain(k, ld)
-        read_decl(k, ld, j, root)
+        read_decl(k, ld, j, body)
         return
     k.exprs.commit_temps()
     k.step_limit = NO_LIMIT
 
 
-def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, root: Int) -> Bool:
+def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, body: Int) -> Bool:
     """Whether a forked process accepts the declaration within TRIAL_US. Then so does this one,
     which is in the same state. If the check does not terminate, or runs out of stack, only
     that process does."""
@@ -823,7 +830,7 @@ def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, root: Int) -> Bool:
     if pid == 0:
         crash_quietly()
         try:
-            read_decl(k, ld, j, root)
+            read_decl(k, ld, j, body)
         except:
             exit_now(1)
         exit_now(0)
@@ -986,7 +993,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.exprs.proj(sname, _expr_index(j.int_at(v, "idx"), "projection field"), _expr(ld, j, v, "struct"))
     v = j.get(root, "natVal")
     if v >= 0:
-        if j.kind[v] != .STR:
+        if j.nodes[v].kind != .STR:
             reject("natVal must be a string")
         return k.mk_nat(nat_from_decimal(j.string_of(v)))
     v = j.get(root, "strVal")
@@ -994,7 +1001,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
         return k.mk_str(j.string_of(v))
     v = j.get(root, "byteArrayVal")
     if v >= 0 and k.lean_438_rules:
-        if j.kind[v] != .STR:
+        if j.nodes[v].kind != .STR:
             reject("byteArrayVal must be a hexadecimal string")
         return _read_byte_array(k, j.string_of(v))
     v = j.get(root, "mdata")
@@ -1006,7 +1013,7 @@ def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
 
 def _hints(j: Json, v: Int) raises -> Tuple[HintKind, UInt32]:
     var h = j.get(v, "hints")
-    if h >= 0 and j.kind[h] == .OBJ:
+    if h >= 0 and j.nodes[h].kind == .OBJ:
         return (HintKind.REGULAR, UInt32(j.int_at(h, "regular")))
     var hints = j.string_of(h)
     if hints == "abbrev":
@@ -1175,7 +1182,7 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     var value = k.env.consts[t.idx].value
     ld.line_no = t.line
     ld.decl_line = t.line
-    ld.current = k.name_str(name)
+    ld.current = name
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
@@ -1274,7 +1281,7 @@ def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
     k.env.quot_init = quot_init
     ld.line_no = line
     ld.decl_line = decl_line
-    ld.current = current^
+    ld.current = current
 
 
 def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, done_at: Int):
@@ -1487,7 +1494,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
             var lost = ld.tasks[ld.next_task + i].copy()
             ld.line_no = lost.line
             ld.decl_line = lost.line
-            ld.current = k.name_str(k.env.consts[lost.idx].name)
+            ld.current = k.env.consts[lost.idx].name
             ld.failed = True
             raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
@@ -1497,7 +1504,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
     ld.next_task += fail
     ld.line_no = t.line
     ld.decl_line = t.line
-    ld.current = k.name_str(k.env.consts[t.idx].name)
+    ld.current = k.env.consts[t.idx].name
     ld.failed = True
     for w in range(jobs):
         if f.crashed_at[w] == fail:
@@ -1520,11 +1527,11 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
     raise Error("lost the failure of a worker process")
 
 
-def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
-    var v = j.get(root, "axiom")
-    if v >= 0:
+def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
+    """Add the declaration `v`, a member of its record."""
+    if j._key_is(v, "axiom"):
         var name = _name(ld, j, j.get(v, "name"))
-        ld.current = k.name_str(name)
+        ld.current = name
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
@@ -1533,10 +1540,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.safety = safety
         _defer(k, ld, ci^)
         return
-    v = j.get(root, "def")
-    if v >= 0:
+    if j._key_is(v, "def"):
         var name = _name(ld, j, j.get(v, "name"))
-        ld.current = k.name_str(name)
+        ld.current = name
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
@@ -1573,10 +1579,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
             _defer(k, ld, ci^, string_prim)
             ld.pending.append(Pending(idx, safety, ld.line_no))
         return
-    v = j.get(root, "thm")
-    if v >= 0:
+    if j._key_is(v, "thm"):
         var name = _name(ld, j, j.get(v, "name"))
-        ld.current = k.name_str(name)
+        ld.current = name
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
@@ -1585,10 +1590,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.value = value
         _defer(k, ld, ci^)
         return
-    v = j.get(root, "opaque")
-    if v >= 0:
+    if j._key_is(v, "opaque"):
         var name = _name(ld, j, j.get(v, "name"))
-        ld.current = k.name_str(name)
+        ld.current = name
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var value = _expr(ld, j, v, "value")
@@ -1599,10 +1603,9 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
         ci.safety = safety
         _defer(k, ld, ci^)
         return
-    v = j.get(root, "quot")
-    if v >= 0:
+    if j._key_is(v, "quot"):
         var name = _name(ld, j, j.get(v, "name"))
-        ld.current = k.name_str(name)
+        ld.current = name
         var lps = _names(ld, j, j.get(v, "levelParams"))
         var type = _expr(ld, j, v, "type")
         var ks = j.str_at(v, "kind")
@@ -1619,11 +1622,10 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, root: Int) raises:
             reject("unknown quotient kind: " + ks)
         add_quot(k, name, lps^, type, kind)
         return
-    v = j.get(root, "inductive")
-    if v >= 0:
+    if j._key_is(v, "inductive"):
         read_inductive(k, ld, j, v)
         return
-    decline("unknown declaration record (unsupported export format?)")
+    decline(UNKNOWN_RECORD)
 
 
 def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
@@ -1658,7 +1660,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     var types = List[IndSpec]()
     for t in types_j:
         var spec = IndSpec(_name(ld, j, j.get(t, "name")), _expr(ld, j, t, "type"))
-        ld.current = k.name_str(spec.name)
+        ld.current = spec.name
         spec.num_params = j.int_at(t, "numParams")
         spec.num_indices = j.int_at(t, "numIndices")
         spec.is_rec = j.bool_at(t, "isRec")
@@ -1742,6 +1744,6 @@ def finish(mut k: Kernel, mut ld: Loader) raises:
         var idx = ld.pending[i].idx
         ld.line_no = ld.pending[i].line
         ld.decl_line = ld.line_no
-        ld.current = k.name_str(k.env.consts[idx].name)
+        ld.current = k.env.consts[idx].name
         k.reset(k.env.consts[idx].lparams.copy(), ld.pending[i].safety)
         check_value(k, k.env.consts[idx].type, k.env.consts[idx].value)

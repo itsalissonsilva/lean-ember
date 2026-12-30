@@ -10,6 +10,7 @@ from std.os.path import getsize
 from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
+from mojolean.store import NONE
 from mojolean.stats import STATS
 from mojolean.fast import Engine
 from mojolean.loader import Loader, process_line, usual_records, finish, drain
@@ -185,7 +186,7 @@ def main():
         if ld.line_no == 0:
             print(label, path + ":", msg)
         else:
-            var subject = ld.current if ld.decl_line == ld.line_no and ld.current != "" else path
+            var subject = k.name_str(ld.current) if ld.decl_line == ld.line_no and ld.current != NONE else path
             print(label, subject, "(line", String(ld.line_no) + "):", msg)
         exit(status)
     var ms = Float64(perf_counter_ns() - t0) / 1e6

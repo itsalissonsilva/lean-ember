@@ -431,6 +431,10 @@ def main(checker, options):
         ("level operands with two ends", b'{"il":1,"max":[0]0]}', 3, "malformed JSON"),
         *((name, b"\n".join((*GOOD[:2], record.encode())), code, diagnostic)
           for name, record, code, diagnostic in ambiguous_records()),
+        ("record without a body", good + b'\n{"other":0}', 2, "unknown declaration record"),
+        ("expression without an index", good + b'\n{"sort":0}', 2, "unknown declaration record"),
+        ("theorem with an index", good + b'\n{"ie":3,"thm":{"levelParams":[],"name":1,"type":0,"value":0}}',
+         2, "unknown expression record"),
         ("unknown safety", b"\n".join(GOOD).replace(b'"safe"', b'"other"'), 3, "unknown safety in export: other"),
         ("unknown hints", b"\n".join(GOOD).replace(b'"abbrev"', b'"other"'), 3, "unknown hints in export: other"),
         ("escaped hints", b"\n".join(GOOD).replace(b'"abbrev"', rb'"\u0061bbrev"'), 0, "accepted 1 declarations"),
