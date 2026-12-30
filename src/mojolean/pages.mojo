@@ -6,14 +6,13 @@ functions ask between allocating the memory of a long list and filling it. Witho
 lists work the same.
 """
 
-from std.ffi import external_call
+from std.ffi import _null, c_size_t, external_call
 from std.os import abort
 from std.sys import CompilationTarget, get_defined_int, size_of
+from std.sys._libc import MAP_ANONYMOUS, MAP_PRIVATE, MAP_SHARED, PROT_READ, PROT_WRITE, mmap, munmap
 
 comptime _HUGE = 1 << 21
 comptime _MADV_HUGEPAGE: Int32 = 14
-comptime _PROT_READ_WRITE: Int32 = 0x1 | 0x2
-comptime _MAP_SHARED_ANONYMOUS: Int32 = 0x01 | 0x20
 
 comptime HUGE_MIN = get_defined_int["HUGE_MIN", 2 * _HUGE]()
 """Lists of fewer bytes stay in usual pages: a huge page is all in memory once a byte is written."""
@@ -54,38 +53,41 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
     return out^
 
 
+def map_memory(bytes: Int, shared: Bool) raises -> MutPointer[UInt64, MutUntrackedOrigin]:
+    """Zeroed memory in pages of its own, until `unmap_memory`. If `shared`, processes forked later share it."""
+    var kind = MAP_SHARED if shared else MAP_PRIVATE
+    var data = mmap(_null[NoneType], c_size_t(bytes), PROT_READ | PROT_WRITE, kind | MAP_ANONYMOUS, -1, 0)
+    if Int(data) == -1:
+        raise Error("could not map memory")
+    return data.unsafe_bitcast[UInt64]()
+
+
+def unmap_memory(data: MutPointer[UInt64, _], bytes: Int):
+    _ = munmap(data.unsafe_bitcast[NoneType](), c_size_t(bytes))
+
+
 struct WordTable(Movable, Sized):
-    """A table of 64-bit words, in huge pages if it is long. If `shared` (Linux only), the processes
-    forked later see what this one writes to it, and writing copies no pages; many systems give
-    such memory no huge pages."""
+    """A table of 64-bit words, in huge pages if it is long. If `shared`, the processes forked later
+    see what this one writes to it, and writing copies no pages; many systems give such memory no
+    huge pages."""
 
     var data: MutPointer[UInt64, MutUntrackedOrigin]
     var words: Int
-    var shared: Bool
 
     @always_inline  # else the fill is not vectorized
     def __init__(out self, words: Int, value: UInt64, shared: Bool = False):
-        var bytes = max(words, 8) * 8
         self.words = words
-        self.shared = shared
-        var addr: Int
-        if shared:
-            addr = external_call["mmap", Int](0, bytes, _PROT_READ_WRITE, _MAP_SHARED_ANONYMOUS, Int32(-1), 0)
-        else:
-            addr = external_call["aligned_alloc", Int](64, bytes)
-        if addr == 0 or addr == -1:
+        try:
+            self.data = map_memory(max(words, 1) * 8, shared)
+        except:
             abort("out of memory")
         comptime if CompilationTarget.is_linux():
-            if bytes >= HUGE_MIN:
-                _ask(addr, bytes, shared)
-        self.data = {unsafe_from_address = addr}
+            if words * 8 >= HUGE_MIN:
+                _ask(Int(self.data), words * 8, shared)
         Span(unsafe_ptr=self.data, length=words).fill(value)
 
     def __deinit__(deinit self):
-        if self.shared:
-            _ = external_call["munmap", Int32](Int(self.data), max(self.words, 8) * 8)
-        else:
-            external_call["free", NoneType](Int(self.data))
+        unmap_memory(self.data, max(self.words, 1) * 8)
 
     def __len__(self) -> Int:
         return self.words
