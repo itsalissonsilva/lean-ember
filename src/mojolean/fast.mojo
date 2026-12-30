@@ -140,6 +140,18 @@ def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     if not k.exprs.has_loose(e):
         return env
     var mask = k.exprs.reads(e)
+    var key = pair(mask, env)
+    var slot = k.vals.trim_slot(key)
+    ref known = k.vals.trimmed.unsafe_get(slot)
+    if known.key == key:
+        return known.value
+    var r = without_unread(k, mask, env)
+    k.vals.trimmed.unsafe_set(slot, Evaluated(key, r))
+    return r
+
+
+def without_unread(mut k: Kernel, mask: UInt32, env: UInt32) -> UInt32:
+    """`env` without the values of variables that are not in `mask`."""
     var n = 32 - Int(count_leading_zeros(mask))  # the cells to look at
     var full = n == 32
     if full:

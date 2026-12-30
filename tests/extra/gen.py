@@ -1304,6 +1304,21 @@ def closure_variables(bad, left, right):
     return x
 
 
+def unread_in_other_closure(bad):
+    """`F A A` with `F : ∀ T U : Type, H (U → U) (T → T)` is not an `H (Prop → Prop) (A → A)`. For the
+    fast engine, `U` is `Prop` in `T → T`, which does not read it."""
+    x = Export()
+    n, type_ = x.name, x.sort(x.lnum(1))
+    x.axiom(n("A"), type_)
+    x.axiom(n("H"), x.pi(n("x"), type_, x.pi(n("x"), type_, type_)))
+    A, H, prop = x.const(n("A")), x.const(n("H")), x.sort(0)
+    same = lambda i: x.pi(n("x"), x.bvar(i), x.bvar(i + 1))
+    x.axiom(n("F"), x.pi(n("T"), type_, x.pi(n("U"), type_, x.app(H, same(0), same(1)))))
+    fun, t = x.pi(n("x"), A, A), prop if bad else A
+    x.defn(n("bad" if bad else "good"), x.app(H, x.pi(n("x"), t, t), fun), x.app(x.const(n("F")), A, A))
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1861,6 +1876,7 @@ TESTS = {
     "far-variable": lambda bad, prelude: far_variable(bad, 33),
     "closure-variable": lambda bad, prelude: closure_variables(bad, 6, 5),
     "closure-new-variable": lambda bad, prelude: closure_variables(bad, 0, 1),
+    "unread-in-other-closure": lambda bad, prelude: unread_in_other_closure(bad),
     "loose-unsafe-value": lambda bad, prelude: loose_value(bad, "unsafe"),
     "loose-partial-value": lambda bad, prelude: loose_value(bad, "partial"),
     "lambda-domain": lambda bad, prelude: lambda_domain(bad),

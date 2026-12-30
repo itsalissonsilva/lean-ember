@@ -69,8 +69,8 @@ to a nested call, which is counted again, so the branches add up to the `defeq` 
 a build whose fast engine accepts everything (`-D FAST_BUG`). With `-D FAST_WHY`, the checker
 prints each declaration the fast engine leaves, and why. CI also runs the suite and the extra
 tests with `base` and `both` on its checked build, with short sessions (`-D MAX_VALUES`),
-small evaluation caches (`-D EVAL_BITS`, `-D CONST_BITS`) and few steps to compare arguments
-(`-D ARGS_STEPS`).
+small evaluation caches (`-D EVAL_BITS`, `-D CONST_BITS`, `-D TRIM_BITS`) and few steps to
+compare arguments (`-D ARGS_STEPS`).
 
 ## Worker processes
 
