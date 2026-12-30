@@ -54,7 +54,8 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
 
 
 def map_memory(bytes: Int, shared: Bool) raises -> MutPointer[UInt64, MutUntrackedOrigin]:
-    """Zeroed memory in pages of its own, until `unmap_memory`. If `shared`, processes forked later share it."""
+    """Zeroed memory in pages of its own, until `unmap_memory`. If `shared`, processes forked
+    later share it."""
     var kind = MAP_SHARED if shared else MAP_PRIVATE
     var data = mmap(_null[NoneType], c_size_t(bytes), PROT_READ | PROT_WRITE, kind | MAP_ANONYMOUS, -1, 0)
     if Int(data) == -1:
