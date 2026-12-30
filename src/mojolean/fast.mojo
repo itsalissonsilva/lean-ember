@@ -250,7 +250,7 @@ def variable(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
 @always_inline
 def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
     """`eval` for terms that are often a variable or a constant. On `std`, over a third of the terms
-    evaluated are constants, nearly all known: a small memo of their own answers without a call."""
+    looked up are constants, nearly all known: a small memo of their own answers without a call."""
     var kind = k.exprs.k(e)
     if kind == .BVAR:
         return variable(k, e, env)

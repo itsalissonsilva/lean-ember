@@ -180,7 +180,7 @@ build_checked() {
   # Warnings are errors here: a `match` that misses a kind of expression only gives a warning.
   echo "== build with every index checked and every declaration checked at the end"
   mojo build --Werror -D ASSERT=all -D STATS -D TASK_BATCH=1073741824 -D PAR_BATCH=64 -D SOFT_STEPS=16 \
-    -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 \
+    -D FAILURE_DELAY_US=200000 -D LARGE_TABLE=65536 -D MAX_VALUES=1000 -D EVAL_BITS=6 -D CONST_BITS=2 \
     -D ARGS_STEPS=64 \
     -I src src/main.mojo -o build/mojolean-checked
 }
@@ -205,7 +205,8 @@ checked_part() {
 }
 
 # engine_part ENGINE: the fast engine must not change a verdict or a diagnostic of the base engine.
-# In the checked build its sessions are short and its cache is small (-D MAX_VALUES, -D EVAL_BITS).
+# In the checked build its sessions are short and its caches small (-D MAX_VALUES, -D EVAL_BITS,
+# -D CONST_BITS).
 engine_part() {
   echo "== --engine $1: Arena suite and extra tests"
   results_with "$1" --engine "$1"
