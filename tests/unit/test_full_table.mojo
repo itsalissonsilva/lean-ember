@@ -21,8 +21,29 @@ def rand_node() -> Node:
     return Node(kind, UInt32(random_ui64(0, 20000)), 0, 0)
 
 
+def check_expect(count: Int) raises:
+    """A table made for `count` nodes keeps those it had, and is as large as one that grew."""
+    var s = ExprStore()
+    for i in range(30000):
+        _ = s.intern(Node(0, UInt32(i), 0, 0))
+    s.expect(count)
+    var mask = s.mask
+    for i in range(count):
+        if Int(s.intern(Node(0, UInt32(i), 0, 0))) != i:
+            raise Error("expect lost a node")
+    if s.mask != mask:
+        raise Error("the table grew before it had the expected nodes")
+    var grown = ExprStore()
+    for i in range(count):
+        _ = grown.intern(Node(0, UInt32(i), 0, 0))
+    if grown.mask != mask:
+        raise Error("the table is not as large as one that grew")
+
+
 def main() raises:
     comptime assert LARGE_TABLE == 65536, "build with -D LARGE_TABLE=65536"
+    for count in [40000, 70000, 300000]:
+        check_expect(count)
     seed(11)
     var s = ExprStore()
     var kept = Dict[UInt64, UInt32]()
