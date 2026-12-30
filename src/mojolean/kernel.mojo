@@ -602,7 +602,12 @@ struct Kernel(Movable):
         return self.exprs.k(e) == .CONST and self.exprs.ga(e) == n
 
     def is_app_of_arity(self, e: UInt32, n: UInt32, arity: Int) -> Bool:
-        return self.is_const_of(self.exprs.app_fn(e), n) and self.exprs.app_nargs(e) == arity
+        var f = e
+        for _ in range(arity):
+            if self.exprs.k(f) != .APP:
+                return False
+            f = self.exprs.ga(f)
+        return self.is_const_of(f, n)
 
     def consume_type_annotations(self, e: UInt32) -> UInt32:
         """Strip `optParam`, `autoParam`, `outParam` and `semiOutParam` wrappers."""
