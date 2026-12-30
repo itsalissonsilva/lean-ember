@@ -1072,10 +1072,14 @@ def unordered(t: UInt32, s: UInt32) -> UInt64:
     return pair(min(t, s), max(t, s))
 
 
+@always_inline
 def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     """Whether two well-typed values are definitionally equal. False if that is not found."""
-    if t == s:
-        return True
+    return t == s or compare(k, t, s)
+
+
+def compare(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+    """`is_def_eq` for different values."""
     var key = unordered(t, s)
     var hit = k.vals.equal.get(key)
     if hit == 1 or (hit == 0 and not k.vals.eager):
