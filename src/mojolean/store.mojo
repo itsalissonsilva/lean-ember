@@ -5,6 +5,7 @@ Levels and expressions are hash-consed, so structural equality is id equality.
 An expression is a `Node` of 16 bytes: its kind and operands, and what is known of its variables.
 """
 
+from std.memory import bitcast
 from std.os import abort
 from std.sys import get_defined_int, size_of
 from mojolean.pages import filled, push
@@ -23,47 +24,89 @@ enum NameKind(Equatable, TrivialRegisterPassable):
     case NUM
 
 
+@always_inline
+def _mix(h: UInt64, word: UInt64) -> UInt64:
+    var x = (h ^ word) * 0x9E3779B97F4A7C15
+    return x ^ (x >> 32)
+
+
 struct NameTable(Movable):
     var parent: List[UInt32]
     var kind: List[NameKind]
     var sval: List[String]
     var nval: List[UInt64]
-    var index: Dict[String, UInt32]
+    var hashes: List[UInt32]
+    # Open addressing with linear probing, at most half full. 0, the anonymous name, is an empty slot
+    var slots: List[UInt32]
 
     def __init__(out self):
-        self.parent = List[UInt32]()
-        self.kind = List[NameKind]()
-        self.sval = List[String]()
-        self.nval = List[UInt64]()
-        self.index = Dict[String, UInt32]()
-        self.parent.append(0)
-        self.kind.append(.ANON)
-        self.sval.append(String(""))
-        self.nval.append(0)
+        self.parent = [0]
+        self.kind = [NameKind.ANON]
+        self.sval = [String("")]
+        self.nval = [0]
+        self.hashes = [0]
+        self.slots = List[UInt32](length=1024, fill=0)
 
-    def mk_str(mut self, p: UInt32, s: String) -> UInt32:
-        var key = String(p) + ":" + s
-        if case .some(id) = self.index.get(key):
-            return id
-        var id = UInt32(len(self.kind))
-        self.parent.append(p)
-        self.kind.append(.STR)
-        self.sval.append(s)
-        self.nval.append(0)
-        self.index[key] = id
-        return id
+    def mk_str(mut self, p: UInt32, s: StringSpan) -> UInt32:
+        var bytes = s.as_bytes()
+        var n = len(bytes)
+        var h = _mix(UInt64(n), UInt64(p))
+        var i = 0
+        while i + 8 <= n:
+            h = _mix(h, bitcast[DType.uint64, 1](bytes.unsafe_ptr().unsafe_offset(i).unsafe_load[8]()))
+            i += 8
+        var rest: UInt64 = 0
+        while i < n:
+            rest = rest << 8 | UInt64(bytes.unsafe_get(i))
+            i += 1
+        var hash = _mix(h, rest).cast[DType.uint32]()
+        var slot = Int(hash) & (len(self.slots) - 1)
+        while True:
+            var id = self.slots.unsafe_get(slot)
+            if id == 0:
+                break
+            var at = Int(id)
+            if self.hashes[at] == hash and self.parent[at] == p and self.kind[at] == .STR and self.sval[at] == s:
+                return id
+            slot = (slot + 1) & (len(self.slots) - 1)
+        return self._add(slot, hash, p, .STR, String(s), 0)
 
     def mk_num(mut self, p: UInt32, n: UInt64) -> UInt32:
-        var key = String(p) + "#" + String(n)
-        if case .some(id) = self.index.get(key):
-            return id
+        var hash = _mix(_mix(1, UInt64(p)), n).cast[DType.uint32]()
+        var slot = Int(hash) & (len(self.slots) - 1)
+        while True:
+            var id = self.slots.unsafe_get(slot)
+            if id == 0:
+                break
+            var at = Int(id)
+            if self.hashes[at] == hash and self.parent[at] == p and self.kind[at] == .NUM and self.nval[at] == n:
+                return id
+            slot = (slot + 1) & (len(self.slots) - 1)
+        return self._add(slot, hash, p, .NUM, String(""), n)
+
+    @always_inline
+    def _add(mut self, slot: Int, hash: UInt32, p: UInt32, kind: NameKind, var s: String, n: UInt64) -> UInt32:
+        """Add a name that is not in the table, whose probe ended at `slot`."""
         var id = UInt32(len(self.kind))
         self.parent.append(p)
-        self.kind.append(.NUM)
-        self.sval.append(String(""))
+        self.kind.append(kind)
+        self.sval.append(s^)
         self.nval.append(n)
-        self.index[key] = id
+        self.hashes.append(hash)
+        self.slots.unsafe_set(slot, id)
+        if 2 * len(self.kind) > len(self.slots):
+            self._grow()
         return id
+
+    @no_inline
+    def _grow(mut self):
+        var mask = 2 * len(self.slots) - 1
+        self.slots = filled(mask + 1, UInt32(0))
+        for id in range(1, len(self.hashes)):
+            var slot = Int(self.hashes[id]) & mask
+            while self.slots.unsafe_get(slot) != 0:
+                slot = (slot + 1) & mask
+            self.slots.unsafe_set(slot, UInt32(id))
 
     def intern_dotted(mut self, s: String) -> UInt32:
         """Intern a dotted name such as `Nat.succ` (components may not contain dots)."""

@@ -144,8 +144,8 @@ FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndj
 OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
 
 
-# After an application or a binder, it lets `usual_records` (loader.mojo) read them: a record
-# within 128 bytes of the end is left to the general decoder.
+# After other records, it lets `usual_records` (loader.mojo) read them: a record within 128 bytes
+# of the end is left to the general decoder.
 PADDING = b'\n{"in":2,"str":{"pre":0,"str":"' + b"p" * 128 + b'"}}'
 
 # A record of each decoder with a member that it does not use.
@@ -253,6 +253,39 @@ def metadata(size):
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
 
 
+def compare(run, files):
+    """Both decoders must read the same from each file. Returns the exit code and the output of each."""
+    def outcome(data):
+        result = run(data)
+        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
+
+    outcomes = []
+    for data in files:
+        # Before a space, no layout is the usual one
+        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
+        if general != fast:
+            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
+        outcomes.append(fast)
+    return outcomes
+
+
+def compare_names(run):
+    """Compare the decoders on names with strings around the lengths that the reader takes at once,
+    and with any byte of a name, but its newline, changed. The diagnostic has the name."""
+    def export(record):
+        return record + b"\n" + b"\n".join(BAD[1:]).replace(b'"name":1', b'"name":3')
+
+    first = b'{"in":1,"str":{"pre":0,"str":"abcdefghi"}}\n{"in":2,"num":{"i":123456789,"pre":1}}\n'
+    texts = ["x" * n for n in (0, 1, 7, 8, 9, 63, 64, 65)]
+    files = [export(first + b'{"in":3,"str":{"pre":2,"str":"%s"}}' % text.encode()) for text in texts]
+    for text, outcome in zip(texts, compare(run, files)):
+        if f"rejected: abcdefghi.123456789.{text} (line 7)" not in outcome[1]:
+            raise AssertionError(f"wrong name: {outcome}")
+    data = export(first + b'{"in":3,"str":{"pre":2,"str":"x"}}')
+    compare(run, [data[:i] + byte + data[i + 1:] for i in range(len(first)) if data[i] != 10
+                  for byte in (b"\xbb", b":", b'"', b"\\", b"\x1f")])
+
+
 def compare_decoders(run, usual):
     """Both decoders must read the same from a file whose expressions have ids of 1 to 11 digits,
     and from one with any byte of an application or a binder, but its newline, changed. `usual`
@@ -260,24 +293,17 @@ def compare_decoders(run, usual):
     def shifted(by):
         return re.sub(rb'("(?:ie|fn|arg|body|type|value)":)(\d+)', lambda m: b"%s%d" % (m[1], int(m[2]) + by), usual)
 
-    def outcome(data):
-        result = run(data)
-        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
-
     files = [shifted(10**digits - 2) for digits in range(1, 11)]
-    for data in files:
-        if outcome(data)[0] != 0:
+    for data, outcome in zip(files, compare(run, files)):
+        if outcome[0] != 0:
             raise AssertionError(f"rejected: {data}")
     data = files[7]  # ids of 8 and 9 digits
+    files = []
     for record in re.finditer(rb'.*"(?:app|lam|forallE)".*\n', data):
         for i in range(record.start(), record.end() - 1):
             for byte in (b"\xbb", b":") if data[i:i + 1].isdigit() else (b"\xbb",):
                 files.append(data[:i] + byte + data[i + 1:])
-    for data in files:
-        # Before a space, no layout is the usual one
-        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
-        if general != fast:
-            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
+    compare(run, files)
 
 
 def main(checker, options):
@@ -424,6 +450,7 @@ def main(checker, options):
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
         if not options:
             compare_decoders(run, binders.replace(b'"default"', b'"strictImplicit"'))
+            compare_names(run)
         # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
         # worker processes, instead of having them reaped out of its sight.
         path.write_bytes(FAIL_THEN_DUPLICATE)
