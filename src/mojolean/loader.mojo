@@ -6,6 +6,7 @@ definitions, theorems, opaques and axioms are queued and checked in file order (
 process or in worker processes), each against the declarations before it.
 """
 
+from std.bit import count_trailing_zeros
 from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
@@ -15,7 +16,7 @@ from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIM
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
-from mojolean.json import Json, char, differs, skip, short_number
+from mojolean.json import Json, char, differs, short_number, skip, string_stops
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -253,7 +254,8 @@ def _obj_ints(mut j: Json, k1: StringSpan, k2: StringSpan, k3: StringSpan, k4: S
 
 comptime WINDOW = 128
 """Bytes that `usual_records` may read from the start of a record, whatever they hold. The longest
-usual layout, a pi with numbers of 9 digits, takes 110, and `differs` reads up to 7 more."""
+usual layouts, a pi with numbers of 9 digits and a name with a string of `SHORT_NAME` - 1 bytes, take
+110 and 113, and `differs` reads up to 7 more."""
 
 
 @always_inline
@@ -316,8 +318,55 @@ def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut t
     return bad == 0
 
 
+comptime SHORT_NAME = 64
+"""Names whose string has this many bytes or more go to the general decoder."""
+
+
+@always_inline
+def _short_string(p: ImmPointer[UInt8, _], mut at: Int) -> Bool:
+    """Move past the bytes before a quote. False if there are others that need care (an escape, a
+    control character or one that is not ASCII) or too many."""
+    comptime assert SHORT_NAME % 8 == 0
+    var end = at + SHORT_NAME
+    while at < end:
+        var stops = string_stops(p, at)
+        if stops != 0:
+            at += Int(count_trailing_zeros(stops)) >> 3
+            return p.unsafe_offset(at)[] == char['"']
+        at += 8
+    return False
+
+
+@always_inline
+def _name_record(p: ImmPointer[UInt8, _], mut at: Int, mut idx: Int, mut pre: Int, mut text: Int, mut number: Int) -> Bool:
+    """Match leanexport's usual layouts of names, as `_app_record` does. `text` is where the string
+    of a name starts, and `number` its length; or `text` is -1, and `number` that of the name."""
+    var bad: UInt64 = 0
+    skip['{"in":'](p, at, bad)
+    if bad != 0:
+        return False
+    idx = short_number(p, at, bad)
+    if differs[',"str":{"pre":'](p, at) == 0:
+        at += 14
+        pre = short_number(p, at, bad)
+        skip[',"str":"'](p, at, bad)
+        text = at
+        if not _short_string(p, at):
+            return False
+        number = at - text
+        skip['"}}\n'](p, at, bad)
+    else:
+        text = -1
+        skip[',"num":{"i":'](p, at, bad)
+        number = short_number(p, at, bad)
+        skip[',"pre":'](p, at, bad)
+        pre = short_number(p, at, bad)
+        skip["}}\n"](p, at, bad)
+    return bad == 0
+
+
 def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: Int) raises -> Int:
-    """Read applications and binders in the usual layout, nearly all the records, from `start0`
+    """Read applications, binders and names in the usual layout, nearly all the records, from `start0`
     on. Returns where the first other record starts, or one too close to `limit`."""
     debug_assert(0 <= start0 and limit <= len(j.buf))
     var p = j.buf.unsafe_ptr()
@@ -327,20 +376,35 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
         var x = 0
         var y = 0
         var idx = 0
+        var number = 0
         var is_lam = False
         # The references are checked as in the general decoder, sparse and undefined ones too
         if _app_record(p, at, x, y, idx):
             ld.line_no += 1
             var e = k.exprs.app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression"))
             ld.expr_map.set(idx, e, "expression")
-        else:
-            at = start
-            if not _binder_record(p, at, is_lam, x, y, idx):
-                break
+            start = at
+            continue
+        at = start
+        if _binder_record(p, at, is_lam, x, y, idx):
             ld.line_no += 1
             var t = ld.expr_map.get(x, "expression")
             var b = ld.expr_map.get(y, "expression")
             ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
+            start = at
+            continue
+        at = start
+        var text = 0
+        if not _name_record(p, at, idx, x, text, number):
+            break
+        ld.line_no += 1
+        var pre = ld.name_map.get(x, "name")
+        var id: UInt32
+        if text >= 0:
+            id = k.names.mk_str(pre, StringSpan(unsafe_from_utf8=Span(j.buf)[text : text + number]))
+        else:
+            id = k.names.mk_num(pre, UInt64(number))
+        ld.name_map.set(idx, id, "name")
         start = at
     return start
 

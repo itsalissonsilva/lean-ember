@@ -144,8 +144,8 @@ FAIL_THEN_DUPLICATE = (Path(__file__).parent / "data" / "fail-then-duplicate.ndj
 OMEGA_BATCHES = (Path(__file__).parent / "data" / "omega-then-inductive-batches.ndjson").read_bytes()
 
 
-# After an application or a binder, it lets `usual_records` (loader.mojo) read them: a record
-# within 128 bytes of the end is left to the general decoder.
+# After other records, it lets `usual_records` (loader.mojo) read them: a record within 128 bytes
+# of the end is left to the general decoder.
 PADDING = b'\n{"in":2,"str":{"pre":0,"str":"' + b"p" * 128 + b'"}}'
 
 # A record of each decoder with a member that it does not use.
@@ -253,6 +253,39 @@ def metadata(size):
     return prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix
 
 
+def compare(run, files):
+    """Both decoders must read the same from each file. Returns the exit code and the output of each."""
+    def outcome(data):
+        result = run(data)
+        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
+
+    outcomes = []
+    for data in files:
+        # Before a space, no layout is the usual one
+        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
+        if general != fast:
+            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
+        outcomes.append(fast)
+    return outcomes
+
+
+def compare_names(run):
+    """Compare the decoders on names with strings around the lengths that the reader takes at once,
+    and with other bytes in place of one of a name, but its newline. The diagnostic has the name."""
+    def export(record):
+        return record + b"\n" + b"\n".join(BAD[1:]).replace(b'"name":1', b'"name":3')
+
+    first = b'{"in":1,"str":{"pre":0,"str":"abcdefghi"}}\n{"in":2,"num":{"i":123456789,"pre":1}}\n'
+    texts = ["x" * n for n in (0, 1, 7, 8, 9, 63, 64, 65)]
+    files = [export(first + b'{"in":3,"str":{"pre":2,"str":"%s"}}' % text.encode()) for text in texts]
+    for text, outcome in zip(texts, compare(run, files)):
+        if f"rejected: abcdefghi.123456789.{text} (line 7)" not in outcome[1]:
+            raise AssertionError(f"wrong name: {outcome}")
+    data = export(first + b'{"in":3,"str":{"pre":2,"str":"x"}}')
+    compare(run, [data[:i] + byte + data[i + 1:] for i in range(len(first)) if data[i] != 10
+                  for byte in (b"\xbb", b":", b'"', b"\\", b"\x1f", b" ", b"\x7f", b"\xc3\xa9", b"5", b"11")])
+
+
 def compare_decoders(run, usual):
     """Both decoders must read the same from a file whose expressions have ids of 1 to 11 digits,
     and from one with any byte of an application or a binder, but its newline, changed. `usual`
@@ -260,24 +293,17 @@ def compare_decoders(run, usual):
     def shifted(by):
         return re.sub(rb'("(?:ie|fn|arg|body|type|value)":)(\d+)', lambda m: b"%s%d" % (m[1], int(m[2]) + by), usual)
 
-    def outcome(data):
-        result = run(data)
-        return result.returncode, re.sub(r" in \d+ ms.*ms\)", "", result.stdout)
-
     files = [shifted(10**digits - 2) for digits in range(1, 11)]
-    for data in files:
-        if outcome(data)[0] != 0:
+    for data, outcome in zip(files, compare(run, files)):
+        if outcome[0] != 0:
             raise AssertionError(f"rejected: {data}")
     data = files[7]  # ids of 8 and 9 digits
+    files = []
     for record in re.finditer(rb'.*"(?:app|lam|forallE)".*\n', data):
         for i in range(record.start(), record.end() - 1):
             for byte in (b"\xbb", b":") if data[i:i + 1].isdigit() else (b"\xbb",):
                 files.append(data[:i] + byte + data[i + 1:])
-    for data in files:
-        # Before a space, no layout is the usual one
-        general, fast = outcome(data.replace(b"\n", b" \n")), outcome(data + PADDING)
-        if general != fast:
-            raise AssertionError(f"decoders disagree: {general} and {fast} on {data}")
+    compare(run, files)
 
 
 def main(checker, options):
@@ -294,7 +320,16 @@ def main(checker, options):
     pi = b'{"forallE":{"binderInfo":"default","body":1,"name":0,"type":0},"ie":2}'
     lam = b'{"ie":3,"lam":{"binderInfo":"instImplicit","body":1,"name":0,"type":0}}'
     binders = b"\n".join((*GOOD[:3], pi, lam, app)) + after
+    # Pairs of names whose hashes in `NameTable` are equal: a function that compares less joins one
+    names = [b'"num":{"i":%d,"pre":0}' % n for n in (44125, 96060, 1522936473933477521)]
+    names += (b'"str":{"pre":0,"str":"%b"}' % text for text in (b"", b"FG9H3gY"))
+    names.append(b'"num":{"i":0,"pre":0}')
+    collisions = b'{"ie":0,"sort":0}\n' + b"".join(b'{"in":%d,%b}\n' % (i, name) for i, name in enumerate(names, 3))
+    axioms = b"".join(b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":%d,"type":0}}\n' % i for i in range(3, 9))
     cases = (
+        ("equal hashes", collisions + axioms, 0, "accepted 6 declarations"),
+        ("equal hashes, name twice", collisions + b'{"in":9,%b}\n' % names[1] + axioms.replace(b'"name":3', b'"name":9'),
+         1, "already declared: 96060"),
         ("empty", b"", 0, "accepted 0 declarations"),
         ("blank and CRLF", b"\n" + b"\r\n".join(GOOD), 0, "accepted 1 declarations"),
         ("newline at boundary", metadata(BUFFER_SIZE) + good, 0, "accepted 1 declarations"),
@@ -350,6 +385,8 @@ def main(checker, options):
         ("duplicate expression", b'{"ie":0,"sort":0}\n{"extra":true,"ie":0,"sort":0}',
          1, "duplicate expression index #0"),
         ("ambiguous index", b'{"ie":0,"ie":1,"sort":0}', 1, "multiple indices in one export record"),
+        ("name twice", (NAME + b"\n" + NAME).replace("Ã©".encode(), b"e"), 1, "duplicate name index #1"),
+        ("name without its parent", b'{"in":1,"str":{"pre":9,"str":"x"}}', 1, "reference to undefined name #9"),
         ("reserved name zero", b'{"in":0,"str":{"pre":0,"str":"x"}}', 1, "duplicate name index #0"),
         ("negative index", b'{"ie":-1,"sort":0}', 1, "expected a nonnegative integer"),
         ("index overflow", b'{"ie":18446744073709551616,"sort":0}',
@@ -412,7 +449,7 @@ def main(checker, options):
             )
 
         padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
-                  if b'"app"' in data or b'"binderInfo"' in data]
+                  if b'"app"' in data or b'"binderInfo"' in data or name.startswith(("equal hashes", "name ", "reserved"))]
         cases = (*cases, *padded, *incomplete_declarations())
         for name, data, code, diagnostic in cases:
             start = time.monotonic()
@@ -424,6 +461,7 @@ def main(checker, options):
                 raise AssertionError(f"{name}: took {time.monotonic() - start:.1f} s")
         if not options:
             compare_decoders(run, binders.replace(b'"default"', b'"strictImplicit"'))
+            compare_names(run)
         # A checker started with SIGCHLD ignored (which `exec` keeps) must still wait for its
         # worker processes, instead of having them reaped out of its sight.
         path.write_bytes(FAIL_THEN_DUPLICATE)

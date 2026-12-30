@@ -102,6 +102,18 @@ def short_number(p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64) -> Int:
 
 
 @always_inline
+def string_stops(p: ImmPointer[UInt8, _], at: Int) -> UInt64:
+    """0 if the 8 bytes at `at` are plain in a string. Otherwise the lowest bit set is the top one of
+    the first byte that is a quote, a backslash, a control character or not ASCII."""
+    comptime ONES: UInt64 = 0x0101010101010101
+    var w = _word(p, at)
+    var quote = w ^ (ONES * UInt64(char['"']))
+    var slash = w ^ (ONES * UInt64(char["\\"]))
+    # A borrow only reaches bytes after the first such one
+    return (w | (w - ONES * 0x20) | (quote - ONES) | (slash - ONES)) & (ONES * 0x80)
+
+
+@always_inline
 def _eight_digits(x: UInt64) -> UInt64:
     """The number whose digits are the bytes of `x`, the first one lowest: joins pairs of digits,
     then pairs of those, then the two halves."""
