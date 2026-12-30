@@ -53,8 +53,8 @@ to 33% less. A lookup reads more slots, but in fewer cache lines: on `init` inst
 ### Instructions and the Arena
 
 The runners have no instruction counter. On a laptop, with the Lean 4.36.0 exports, the base
-engine takes 90.1 billion instructions on `init` and 151.8 on `std`, and the fast engine 27.6
-and 50.9.
+engine takes 90.1 billion instructions on `init` and 151.8 on `std`, and the fast engine 27.0
+and 49.5.
 
 The [Arena](https://arena.lean-lang.org/) measured the earlier revision `fa1f93c` on 27 December
 2026: 295 s and 923 billion instructions on Mathlib, and no wrong verdict in 514 tests.
