@@ -1447,8 +1447,9 @@ BAD_RECORDS = {
     "two-indices-general": _name_record(b"y", b'"z":0,"ie":1,'),
     "repeated-member": _parent_record(b'0,"pre":0'),
     "repeated-member-general": _parent_record(b'0,"pre":0', b'"z":0,'),
-    "two-bodies": b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":0,"type":0},'
-                  b'"thm":{"all":[0],"levelParams":[],"name":0,"type":0,"value":0}}',
+    # The last body is the one that a reader without the check takes
+    "two-bodies": b'{"thm":{"all":[0],"levelParams":[],"name":0,"type":0,"value":0},'
+                  b'"axiom":{"isUnsafe":false,"levelParams":[],"name":0,"type":0}}',
     "level-operands": b'{"il":2,"z":0,"max":[0,1,0]}',
     "metadata-twice": json.dumps(META).encode(),
 }
