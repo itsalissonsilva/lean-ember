@@ -271,7 +271,7 @@ def compare(run, files):
 
 def compare_names(run):
     """Compare the decoders on names with strings around the lengths that the reader takes at once,
-    and with any byte of a name, but its newline, changed. The diagnostic has the name."""
+    and with other bytes in place of one of a name, but its newline. The diagnostic has the name."""
     def export(record):
         return record + b"\n" + b"\n".join(BAD[1:]).replace(b'"name":1', b'"name":3')
 
@@ -283,7 +283,7 @@ def compare_names(run):
             raise AssertionError(f"wrong name: {outcome}")
     data = export(first + b'{"in":3,"str":{"pre":2,"str":"x"}}')
     compare(run, [data[:i] + byte + data[i + 1:] for i in range(len(first)) if data[i] != 10
-                  for byte in (b"\xbb", b":", b'"', b"\\", b"\x1f")])
+                  for byte in (b"\xbb", b":", b'"', b"\\", b"\x1f", b" ", b"\x7f", b"\xc3\xa9", b"5", b"11")])
 
 
 def compare_decoders(run, usual):
@@ -320,7 +320,16 @@ def main(checker, options):
     pi = b'{"forallE":{"binderInfo":"default","body":1,"name":0,"type":0},"ie":2}'
     lam = b'{"ie":3,"lam":{"binderInfo":"instImplicit","body":1,"name":0,"type":0}}'
     binders = b"\n".join((*GOOD[:3], pi, lam, app)) + after
+    # Pairs of names whose hashes in `NameTable` are equal: a function that compares less joins one
+    names = [b'"num":{"i":%d,"pre":0}' % n for n in (44125, 96060, 1522936473933477521)]
+    names += (b'"str":{"pre":0,"str":"%b"}' % text for text in (b"", b"FG9H3gY"))
+    names.append(b'"num":{"i":0,"pre":0}')
+    collisions = b'{"ie":0,"sort":0}\n' + b"".join(b'{"in":%d,%b}\n' % (i, name) for i, name in enumerate(names, 3))
+    axioms = b"".join(b'{"axiom":{"isUnsafe":false,"levelParams":[],"name":%d,"type":0}}\n' % i for i in range(3, 9))
     cases = (
+        ("equal hashes", collisions + axioms, 0, "accepted 6 declarations"),
+        ("equal hashes, name twice", collisions + b'{"in":9,%b}\n' % names[1] + axioms.replace(b'"name":3', b'"name":9'),
+         1, "already declared: 96060"),
         ("empty", b"", 0, "accepted 0 declarations"),
         ("blank and CRLF", b"\n" + b"\r\n".join(GOOD), 0, "accepted 1 declarations"),
         ("newline at boundary", metadata(BUFFER_SIZE) + good, 0, "accepted 1 declarations"),
@@ -376,6 +385,8 @@ def main(checker, options):
         ("duplicate expression", b'{"ie":0,"sort":0}\n{"extra":true,"ie":0,"sort":0}',
          1, "duplicate expression index #0"),
         ("ambiguous index", b'{"ie":0,"ie":1,"sort":0}', 1, "multiple indices in one export record"),
+        ("name twice", (NAME + b"\n" + NAME).replace("Ã©".encode(), b"e"), 1, "duplicate name index #1"),
+        ("name without its parent", b'{"in":1,"str":{"pre":9,"str":"x"}}', 1, "reference to undefined name #9"),
         ("reserved name zero", b'{"in":0,"str":{"pre":0,"str":"x"}}', 1, "duplicate name index #0"),
         ("negative index", b'{"ie":-1,"sort":0}', 1, "expected a nonnegative integer"),
         ("index overflow", b'{"ie":18446744073709551616,"sort":0}',
@@ -438,7 +449,7 @@ def main(checker, options):
             )
 
         padded = [(name + ", padded", data + PADDING, code, diagnostic) for name, data, code, diagnostic in cases
-                  if b'"app"' in data or b'"binderInfo"' in data]
+                  if b'"app"' in data or b'"binderInfo"' in data or name.startswith(("equal hashes", "name ", "reserved"))]
         cases = (*cases, *padded, *incomplete_declarations())
         for name, data, code, diagnostic in cases:
             start = time.monotonic()

@@ -326,6 +326,7 @@ comptime SHORT_NAME = 64
 def _short_string(p: ImmPointer[UInt8, _], mut at: Int) -> Bool:
     """Move past the bytes before a quote. False if there are others that need care (an escape, a
     control character or one that is not ASCII) or too many."""
+    comptime assert SHORT_NAME % 8 == 0
     var end = at + SHORT_NAME
     while at < end:
         var stops = string_stops(p, at)
@@ -393,13 +394,14 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
             start = at
             continue
         at = start
-        if not _name_record(p, at, idx, x, y, number):
+        var text = 0
+        if not _name_record(p, at, idx, x, text, number):
             break
         ld.line_no += 1
         var pre = ld.name_map.get(x, "name")
         var id: UInt32
-        if y >= 0:
-            id = k.names.mk_str(pre, StringSpan(unsafe_from_utf8=Span(j.buf)[y : y + number]))
+        if text >= 0:
+            id = k.names.mk_str(pre, StringSpan(unsafe_from_utf8=Span(j.buf)[text : text + number]))
         else:
             id = k.names.mk_num(pre, UInt64(number))
         ld.name_map.set(idx, id, "name")
