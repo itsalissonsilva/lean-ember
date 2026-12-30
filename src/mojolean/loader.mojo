@@ -733,9 +733,14 @@ def process_line(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: In
     ld.expr_map.set(idx, read_expr(k, ld, j, root), "expression")
 
 
+comptime UNKNOWN_RECORD = "unknown declaration record (unsupported export format?)"
+
+
 def _read_body(mut k: Kernel, mut ld: Loader, j: Json, body: Int) raises:
-    """Read metadata or a declaration, whose member of the record is `body` (-1: neither)."""
-    if body >= 0 and j._key_is(body, "meta"):
+    """Read metadata or a declaration, whose member of the record is `body` (-1: it has none)."""
+    if body < 0:
+        decline(UNKNOWN_RECORD)
+    if j._key_is(body, "meta"):
         if ld.has_meta or ld.decls != 0:
             reject("export metadata must occur once, before declarations")
         ld.has_meta = True
@@ -757,7 +762,7 @@ def _read_body(mut k: Kernel, mut ld: Loader, j: Json, body: Int) raises:
     # expression store and local context are rolled back afterwards. Inductive and
     # quotient declarations keep theirs: derived recursors live in the environment.
     var mark_lc = k.lc_size()
-    var keeps = body >= 0 and (j._key_is(body, "inductive") or j._key_is(body, "quot"))
+    var keeps = j._key_is(body, "inductive") or j._key_is(body, "quot")
     if keeps and (len(ld.tasks) > ld.next_task or len(ld.flight) > 0):
         _read_bounded(k, ld, j, body, mark_lc)
     else:
@@ -1524,8 +1529,6 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
 
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     """Add the declaration `v`, a member of its record."""
-    if v < 0:
-        decline("unknown declaration record (unsupported export format?)")
     if j._key_is(v, "axiom"):
         var name = _name(ld, j, j.get(v, "name"))
         ld.current = name
@@ -1622,7 +1625,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     if j._key_is(v, "inductive"):
         read_inductive(k, ld, j, v)
         return
-    decline("unknown declaration record (unsupported export format?)")
+    decline(UNKNOWN_RECORD)
 
 
 def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:

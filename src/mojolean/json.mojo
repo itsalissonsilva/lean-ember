@@ -1,7 +1,7 @@
 """A zero-copy JSON parser for lean4export NDJSON.
 
-Each record (line) is parsed in place from the current input buffer into flat node arrays
-that are reused from line to line: strings and object keys are byte
+Each record (line) is parsed in place from the current input buffer into a list of nodes
+that is reused from line to line: strings and object keys are byte
 ranges into the buffer, so parsing allocates nothing per record. Strings are decoded
 (escapes resolved) only when a caller asks for their value.
 """
