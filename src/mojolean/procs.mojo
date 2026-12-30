@@ -1,9 +1,10 @@
 """Worker processes for checking declarations in parallel (docs/PARALLEL.md).
 
 A worker is a `fork` of the checker: it inherits the reader's stores and environment copy on
-write, so the checking code runs unchanged, with no locking and no extra cost per access. The
-workers and the parent communicate through one anonymous shared mapping. Linux only: the
-constants below are Linux's, and `main` rejects `--jobs` above 1 elsewhere.
+write, but for the table of expressions, which it only reads (`Kernel.freeze`). So the checking
+code runs unchanged, with no locking and no extra cost per access. The workers and the parent
+communicate through an anonymous shared mapping. Linux only: the constants below are Linux's, and
+`main` rejects `--jobs` above 1 elsewhere.
 """
 
 from std.ffi import external_call

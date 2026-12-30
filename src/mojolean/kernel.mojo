@@ -399,9 +399,9 @@ struct Kernel(Movable):
                 self.closed_types[Int(e) & (CLOSED_SLOTS - 1)] = (UInt64(t) << 32) | UInt64(e)
 
     def freeze(mut self):
-        """Prepare a worker process (procs.mojo): what it inherited from its parent is shared copy
-        on write, so it stops writing the expression table and starts its caches afresh, rather
-        than copy every page of them it would touch."""
+        """Prepare a forked process, before it makes any expression: its parent goes on using the
+        expression table that they share, and an id of the child's there would be a wrong one. The
+        rest is copied on write, so the caches start afresh rather than copy every page touched."""
         self.exprs.freeze()
         self.infer_i = U32Scratch()
         self.infer_c = U32Scratch()

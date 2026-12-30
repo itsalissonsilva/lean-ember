@@ -75,10 +75,11 @@ def check_shared() raises:
         while ok and sh.word(0)[].load() == 0:
             ok = looks_right(s, OLD, OLD)
             sleep_us(100)
-        # not in the parent's order, so an id of the parent's would differ
-        ok = ok and Int(s.intern(Node(0, ALL - 1, 0, 0))) == OLD
-        ok = ok and used(s.fslots) == ALL  # shared, not copied
-        exit_now(0 if ok and looks_right(s, OLD + 1, OLD) else 1)
+        # the first of the parent's new nodes, at the limit, and one with another id there
+        ok = ok and Int(s.intern(Node(0, OLD, 0, 0))) == OLD
+        ok = ok and Int(s.intern(Node(0, ALL - 1, 0, 0))) == OLD + 1
+        ok = ok and used(s.fslots) >= ALL  # shared, not copied
+        exit_now(0 if ok and looks_right(s, OLD + 2, OLD) else 1)
     if pid < 0:
         raise Error("could not start a process")
     for r in range(3):
@@ -91,6 +92,10 @@ def check_shared() raises:
             s.rollback()
     if s.mask != mask:
         raise Error("the table was replaced, so the processes did not share it")
+    for i in range(ALL, ALL + 10000):
+        _ = s.intern(Node(0, UInt32(i), 0, 0))
+    if s.mask == mask:
+        raise Error("the table was not replaced")
     sh.word(0)[].store(1)
     var status = Int32(0)
     if reap(pid, status, True) != pid or not exited_normally(status):

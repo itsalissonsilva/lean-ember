@@ -19,10 +19,13 @@ comptime HUGE_MIN = get_defined_int["HUGE_MIN", 2 * _HUGE]()
 """Lists of fewer bytes stay in usual pages: a huge page is all in memory once a byte is written."""
 
 
-def _must_ask() -> Bool:
-    """Whether Linux gives huge pages only on request. Where it gives them to every program, asking
+def _must_ask(shared: Bool) -> Bool:
+    """Whether Linux gives huge pages only on request, for private or for shared memory. Where it gives them to every program, asking
     also makes it join fragmented memory at once, which can take longer than they save."""
     try:
+        if shared:
+            with open("/sys/kernel/mm/transparent_hugepage/shmem_enabled", "r") as f:
+                return "[advise]" in f.read()
         with open("/sys/kernel/mm/transparent_hugepage/enabled", "r") as f:
             return "[madvise]" in f.read()
     except:
@@ -30,11 +33,11 @@ def _must_ask() -> Bool:
 
 
 @no_inline
-def _ask(start: Int, bytes: Int):
+def _ask(start: Int, bytes: Int, shared: Bool = False):
     """Ask for huge pages where they fit in `bytes` bytes from the address `start`."""
     var first = (start + _HUGE - 1) & -_HUGE
     var end = (start + bytes) & -_HUGE
-    if end > first and _must_ask():
+    if end > first and _must_ask(shared):
         # it is only advice: a failure changes nothing
         _ = external_call["madvise", Int32](first, end - first, _MADV_HUGEPAGE)
 
@@ -52,7 +55,8 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
 
 struct WordTable(Movable, Sized):
     """A table of 64-bit words, in huge pages if it is long. If `shared` (Linux only), the processes
-    forked later see what this one writes to it, and writing copies no pages."""
+    forked later see what this one writes to it, and writing copies no pages; many systems give
+    such memory no huge pages."""
 
     var data: MutPointer[UInt64, MutUntrackedOrigin]
     var words: Int
@@ -71,7 +75,7 @@ struct WordTable(Movable, Sized):
             abort("out of memory")
         comptime if CompilationTarget.is_linux():
             if bytes >= HUGE_MIN:
-                _ask(addr, bytes)
+                _ask(addr, bytes, shared)
         self.data = {unsafe_from_address = addr}
         Span(unsafe_ptr=self.data, length=words).fill(value)
 
