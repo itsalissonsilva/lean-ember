@@ -232,11 +232,14 @@ def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
     var hit = k.vals.levels.get(key)
     if hit != EMPTY32:
         return hit
-    var ls = k.lls.get(ll)
-    walked(k, len(ls))
-    for i in range(len(ls)):
-        ls[i] = level_in(k, ls[i], root)
-    var r = k.lls.intern(ls, k.levels)
+    var n = k.lls.size(ll)
+    walked(k, n)
+    var base = len(k.vals.stack)
+    for i in range(n):
+        var l = level_in(k, k.lls.at(ll, i), root)
+        k.vals.stack.append(l)
+    var r = k.lls.intern(Span(k.vals.stack)[base:], k.levels)
+    k.vals.stack.shrink(base)
     k.vals.levels.put(key, r)
     return r
 

@@ -214,7 +214,7 @@ struct ValueStore(Movable):
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
     var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
     var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
-    var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
+    var stack: List[UInt32]  # arguments waiting to be applied, the first one on top; also scratch space above a saved `base`
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
     var depth: Int  # of recursion
     var counted: Int  # values and environments already counted as steps
