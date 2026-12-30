@@ -8,7 +8,7 @@ An expression is a `Node` of 16 bytes: its kind and operands, and what is known 
 from std.memory import bitcast
 from std.os import abort
 from std.sys import get_defined_int, size_of
-from mojolean.pages import ZeroedTable, filled, push
+from mojolean.pages import SharedTable, filled, push
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
@@ -807,14 +807,13 @@ comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
 """Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
 are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 slots to 88%."""
 
-comptime SLOT_EMPTY: UInt64 = 0
-"""An empty slot of the expression table: a slot holds the complement of an id, and no node has
-id NONE."""
+comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
+"""An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
 
 
 @always_inline
 def _slot(tag: UInt32, id: UInt32) -> UInt64:
-    return (UInt64(tag) << 32) | UInt64(~id)
+    return (UInt64(tag) << 32) | UInt64(id)
 
 
 comptime LINE = 8
@@ -824,7 +823,7 @@ comptime LINE = 8
 @always_inline
 def _probe[
     frozen: Bool = False
-](slots: ZeroedTable, lines: Int, nodes: List[Node], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
+](slots: SharedTable, lines: Int, nodes: List[Node], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
     was full, in the next one with room, at steps that its tag fixes. They are long, since a full
     line has full lines around it, and odd, so they visit every line. Only the newest nodes are
@@ -855,7 +854,7 @@ def _slot_tag(s: UInt64) -> UInt32:
 
 @always_inline
 def _slot_id(s: UInt64) -> UInt32:
-    return ~s.cast[DType.uint32]()
+    return s.cast[DType.uint32]()
 
 
 # The loader validates expression references and each node follows its children.
@@ -867,7 +866,7 @@ struct ExprStore(Movable):
     var nodes: List[Node]
     # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
     # probe skips other nodes, and growing need not hash again. See `_probe`.
-    var slots: ZeroedTable
+    var slots: SharedTable
     var mask: Int
     var temp_start: Int
     var temp_slots: List[UInt32]
@@ -886,13 +885,13 @@ struct ExprStore(Movable):
     # In a forked process (`freeze`), the nodes below `frozen` are hash-consed in `fslots`, which
     # only its parent writes, and the nodes from it up in `slots`.
     var frozen: Int
-    var fslots: ZeroedTable
+    var fslots: SharedTable
     var fmask: Int
 
     def __init__(out self):
         self.nodes = List[Node]()
         self.n_intern = 0
-        self.slots = ZeroedTable(1 << 16)
+        self.slots = SharedTable(1 << 16, SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
@@ -905,7 +904,7 @@ struct ExprStore(Movable):
         self.one = List[UInt32](length=1, fill=0)
         self.shared = False
         self.frozen = 0
-        self.fslots = ZeroedTable(0)
+        self.fslots = SharedTable(0, SLOT_EMPTY)
         self.fmask = 0
 
     def share(mut self):
@@ -923,7 +922,7 @@ struct ExprStore(Movable):
         self.fslots = self.slots^
         self.fmask = self.mask
         self.shared = False
-        self.slots = ZeroedTable(1 << 16)
+        self.slots = SharedTable(1 << 16, SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.inst_map = GenMap()
         self.lift_map = GenMap()
@@ -968,7 +967,7 @@ struct ExprStore(Movable):
 
     def _resize(mut self, cap: Int):
         var old = self.slots^
-        self.slots = ZeroedTable(cap, self.shared)
+        self.slots = SharedTable(cap, SLOT_EMPTY, self.shared)
         self.mask = cap - 1
         # Temporaries come last (see `_probe`).
         var limit = self.size() if self.temp_start < 0 else self.temp_start

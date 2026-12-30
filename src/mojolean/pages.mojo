@@ -50,45 +50,44 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
     return out^
 
 
-struct ZeroedTable(Movable, Sized):
-    """A table of 64-bit words, all 0 at first, aligned to cache lines and in huge pages if it is
-    long. The system gives its memory only as it is used. If `shared` (Linux only), the processes
-    forked later see what this one writes, and writing copies no pages."""
+struct SharedTable(Movable, Sized):
+    """A table of 64-bit words, in huge pages if it is long. If `shared` (Linux only), the processes
+    forked later see what this one writes to it, and writing copies no pages."""
 
-    var addr: Int
+    var data: MutPointer[UInt64, MutUntrackedOrigin]
     var words: Int
-    var block: Int  # what to free: the address from `calloc`, or 0 if mapped
+    var shared: Bool
 
-    def __init__(out self, words: Int, shared: Bool = False):
-        var bytes = words * 8
+    def __init__(out self, words: Int, value: UInt64, shared: Bool = False):
+        var bytes = max(words, 8) * 8
         self.words = words
+        self.shared = shared
+        var addr: Int
         if shared:
-            self.block = 0
-            self.addr = external_call["mmap", Int](0, bytes, _PROT_READ_WRITE, _MAP_SHARED_ANONYMOUS, Int32(-1), 0)
-            if self.addr == -1:
-                abort("out of memory")
+            addr = external_call["mmap", Int](0, bytes, _PROT_READ_WRITE, _MAP_SHARED_ANONYMOUS, Int32(-1), 0)
         else:
-            self.block = external_call["calloc", Int](bytes + 64, 1)
-            if self.block == 0:
-                abort("out of memory")
-            self.addr = (self.block + 63) & -64
+            addr = external_call["aligned_alloc", Int](64, bytes)
+        if addr == 0 or addr == -1:
+            abort("out of memory")
         comptime if CompilationTarget.is_linux():
             if bytes >= HUGE_MIN:
-                _ask(self.addr, bytes)
+                _ask(addr, bytes)
+        self.data = {unsafe_from_address = addr}
+        Span(unsafe_ptr=self.data, length=words).fill(value)
 
     def __deinit__(deinit self):
-        if self.block != 0:
-            external_call["free", NoneType](self.block)
+        if self.shared:
+            _ = external_call["munmap", Int32](Int(self.data), max(self.words, 8) * 8)
         else:
-            _ = external_call["munmap", Int32](self.addr, self.words * 8)
+            external_call["free", NoneType](Int(self.data))
 
     def __len__(self) -> Int:
         return self.words
 
     @always_inline
-    def _at(self, i: Int) -> Pointer[UInt64, MutUntrackedOrigin]:
+    def _at(self, i: Int) -> MutPointer[UInt64, MutUntrackedOrigin]:
         debug_assert(0 <= i < self.words, "index out of the table")
-        return Pointer[UInt64, MutUntrackedOrigin](unsafe_from_address=self.addr + 8 * i)
+        return self.data.unsafe_offset(i)
 
     @always_inline
     def unsafe_get(self, i: Int) -> UInt64:
