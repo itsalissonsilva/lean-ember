@@ -41,9 +41,9 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
     the declarations queued before it, so those are checked first (docs/PARALLEL.md)."""
     try:
         var file = open(path, "r")
-        if ld.jobs == 1:
-            # With workers, the reader would write to more of the pages that they share, and copy them.
-            k.exprs.expect(min(file_size(path) // BYTES_PER_NODE, MAX_EXPECTED))
+        if ld.jobs > 1:
+            k.exprs.share()
+        k.exprs.expect(min(file_size(path) // BYTES_PER_NODE, MAX_EXPECTED))
         var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
         var pending = 0
         while True:

@@ -8,7 +8,7 @@ An expression is a `Node` of 16 bytes: its kind and operands, and what is known 
 from std.memory import bitcast
 from std.os import abort
 from std.sys import get_defined_int, size_of
-from mojolean.pages import filled, push
+from mojolean.pages import WordTable, filled, push
 from mojolean.stats import STATS
 from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
 
@@ -821,11 +821,15 @@ comptime LINE = 8
 
 
 @always_inline
-def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node: Node) -> Tuple[UInt32, Int]:
+def _probe[
+    frozen: Bool = False
+](slots: WordTable, lines: Int, nodes: List[Node], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
     was full, in the next one with room, at steps that its tag fixes. They are long, since a full
     line has full lines around it, and odd, so they visit every line. Only the newest nodes are
-    ever removed, so a line that was full when a node passed it still is."""
+    ever removed, so a line that was full when a node passed it still is.
+
+    With `frozen`, look only for the nodes below `limit`: another process may be adding later ones."""
     var line = Int(node.home(tag)) & (lines - 1)
     while True:
         for i in range(LINE):
@@ -835,6 +839,9 @@ def _probe(slots: List[UInt64], lines: Int, nodes: List[Node], tag: UInt32, node
                 return (NONE, h)
             if _slot_tag(s) == tag:
                 var id = _slot_id(s)
+                comptime if frozen:
+                    if Int(id) >= limit:
+                        continue
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
         line = (line + Int((tag >> 7) | 1)) & (lines - 1)
@@ -859,7 +866,7 @@ struct ExprStore(Movable):
     var nodes: List[Node]
     # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
     # probe skips other nodes, and growing need not hash again. See `_probe`.
-    var slots: List[UInt64]
+    var slots: WordTable
     var mask: Int
     var temp_start: Int
     var temp_slots: List[UInt32]
@@ -873,16 +880,18 @@ struct ExprStore(Movable):
     var abs_pos: GenMap
     var one: List[UInt32]
     var n_intern: Int
-    # In a worker process (`freeze`), the nodes below `frozen` are hash-consed in `fslots`, which
-    # is not written, and the nodes from it up in `slots`.
+    # Whether forked processes share the table (`share`).
+    var shared: Bool
+    # In a forked process (`freeze`), the nodes below `frozen` are hash-consed in `fslots`, which
+    # only its parent writes, and the nodes from it up in `slots`.
     var frozen: Int
-    var fslots: List[UInt64]
+    var fslots: WordTable
     var fmask: Int
 
     def __init__(out self):
         self.nodes = List[Node]()
         self.n_intern = 0
-        self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
+        self.slots = WordTable(1 << 16, SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
@@ -893,20 +902,27 @@ struct ExprStore(Movable):
         self.abs_map = GenMap()
         self.abs_pos = GenMap()
         self.one = List[UInt32](length=1, fill=0)
+        self.shared = False
         self.frozen = 0
-        self.fslots = List[UInt64]()
+        self.fslots = WordTable(0, SLOT_EMPTY)
         self.fmask = 0
 
+    def share(mut self):
+        """Keep the table in memory shared with the processes forked from now on, so that adding
+        nodes, which are spread over all of it, copies no pages. Those processes must `freeze`."""
+        self.shared = True
+        self._resize(self.mask + 1)
+
     def freeze(mut self):
-        """Hash-cons the nodes made from now on in a table of their own, and stop writing the
-        table of the nodes so far. A worker process (procs.mojo) shares that table with its
-        parent copy on write: inserting into it would copy every page it touches, and nodes are
-        spread over all of them. The traversal memos start empty for the same reason."""
+        """Hash-cons the nodes made from now on in a table of their own, since the parent of this
+        process goes on writing the one it shares. The traversal memos start empty, so as not to
+        copy the pages of the parent's."""
         debug_assert(self.temp_start < 0 and self.frozen == 0)
         self.frozen = self.size()
         self.fslots = self.slots^
         self.fmask = self.mask
-        self.slots = List[UInt64](length=1 << 16, fill=SLOT_EMPTY)
+        self.shared = False
+        self.slots = WordTable(1 << 16, SLOT_EMPTY)
         self.mask = (1 << 16) - 1
         self.inst_map = GenMap()
         self.lift_map = GenMap()
@@ -951,7 +967,7 @@ struct ExprStore(Movable):
 
     def _resize(mut self, cap: Int):
         var old = self.slots^
-        self.slots = filled(cap, SLOT_EMPTY)
+        self.slots = WordTable(cap, SLOT_EMPTY, self.shared)
         self.mask = cap - 1
         # Temporaries come last (see `_probe`).
         var limit = self.size() if self.temp_start < 0 else self.temp_start
@@ -960,7 +976,7 @@ struct ExprStore(Movable):
             if s != SLOT_EMPTY and Int(_slot_id(s)) < limit:
                 _ = self._place(s)
         for j in range(len(self.temp_slots)):
-            self.temp_slots[j] = UInt32(self._place(old[Int(self.temp_slots[j])]))
+            self.temp_slots[j] = UInt32(self._place(old.unsafe_get(Int(self.temp_slots[j]))))
 
     @always_inline
     def _place(mut self, slot: UInt64) -> Int:
@@ -1005,7 +1021,7 @@ struct ExprStore(Movable):
             return found[0]
         var h = found[1]
         if self.frozen > 0:
-            var frozen = _probe(self.fslots, (self.fmask + 1) // LINE, self.nodes, tag, node)[0]
+            var frozen = _probe[frozen=True](self.fslots, (self.fmask + 1) // LINE, self.nodes, tag, node, self.frozen)[0]
             if frozen != NONE:
                 return frozen
         var id = UInt32(len(self.nodes))

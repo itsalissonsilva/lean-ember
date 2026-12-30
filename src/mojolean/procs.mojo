@@ -1,19 +1,19 @@
 """Worker processes for checking declarations in parallel (docs/PARALLEL.md).
 
 A worker is a `fork` of the checker: it inherits the reader's stores and environment copy on
-write, so the checking code runs unchanged, with no locking and no extra cost per access. The
-workers and the parent communicate through one anonymous shared mapping. Linux only: the
-constants below are Linux's, and `main` rejects `--jobs` above 1 elsewhere.
+write, but for the table of expressions, which it only reads (`Kernel.freeze`). So the checking
+code runs unchanged, with no locking and no extra cost per access. The workers and the parent
+communicate through an anonymous shared mapping. Linux only: the constants below are Linux's, and
+`main` rejects `--jobs` above 1 elsewhere.
 """
 
 from std.ffi import external_call
 from std.atomic import Atomic
 from std.sys import CompilationTarget
+from mojolean.pages import map_memory, unmap_memory
 
 comptime WORKERS_SUPPORTED = CompilationTarget.is_linux()
 
-comptime _PROT_READ_WRITE: Int32 = 0x1 | 0x2
-comptime _MAP_SHARED_ANONYMOUS: Int32 = 0x01 | 0x20
 comptime _PR_SET_PDEATHSIG: Int32 = 1
 comptime _PR_SET_DUMPABLE: Int32 = 4
 comptime _WNOHANG: Int32 = 1
@@ -26,29 +26,27 @@ struct SharedRegion(Movable):
     """Memory shared with the worker processes forked after it was mapped: 64-bit words, which
     can be updated atomically, followed by bytes."""
 
-    var addr: Int
+    var data: MutPointer[UInt64, MutUntrackedOrigin]
     var size: Int
     var words: Int
 
     def __init__(out self, words: Int, bytes: Int) raises:
         self.words = words
         self.size = ((words * 8 + bytes + 4095) // 4096) * 4096
-        self.addr = external_call["mmap", Int](0, self.size, _PROT_READ_WRITE, _MAP_SHARED_ANONYMOUS, Int32(-1), 0)
-        if self.addr == -1 or self.addr == 0:
-            raise Error("could not map memory shared with the worker processes")
+        self.data = map_memory(self.size, shared=True)
 
     def __deinit__(deinit self):
-        _ = external_call["munmap", Int32](self.addr, self.size)
+        unmap_memory(self.data, self.size)
 
     @always_inline
     def word(self, i: Int) -> Pointer[Atomic[Int64], MutUntrackedOrigin]:
         debug_assert(0 <= i < self.words)
-        return Pointer[Atomic[Int64], MutUntrackedOrigin](unsafe_from_address=self.addr + 8 * i)
+        return self.data.unsafe_offset(i).unsafe_bitcast[Atomic[Int64]]()
 
     @always_inline
     def byte(self, i: Int) -> Pointer[UInt8, MutUntrackedOrigin]:
         debug_assert(0 <= i and self.words * 8 + i < self.size)
-        return Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=self.addr + 8 * self.words + i)
+        return self.data.unsafe_offset(self.words).unsafe_bitcast[UInt8]().unsafe_offset(i)
 
     def lower_to(self, i: Int, v: Int):
         """Atomically set word `i` to `v` if `v` is smaller."""

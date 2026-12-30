@@ -823,12 +823,21 @@ def _read_bounded(mut k: Kernel, mut ld: Loader, j: Json, body: Int, mark_lc: In
     k.step_limit = NO_LIMIT
 
 
+def _fork(mut k: Kernel) -> Int:
+    """`fork_worker`, with the kernel of the new process ready to use. Every fork must go through
+    here (`Kernel.freeze`)."""
+    var pid = fork_worker()
+    if pid == 0:
+        k.freeze()
+    return pid
+
+
 def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, body: Int) -> Bool:
     """Whether a forked process accepts the declaration within TRIAL_US. Then so does this one,
     which is in the same state. If the check does not terminate, or runs out of stack, only
     that process does."""
     default_sigchld()
-    var pid = fork_worker()
+    var pid = _fork(k)
     if pid == 0:
         crash_quietly()
         try:
@@ -1295,7 +1304,6 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
     var at = HEADER_WORDS + w * WORKER_WORDS
     var first = ld.next_task
     var mark_lc = k.lc_size()
-    k.freeze()
     var claim = max(1, min(CLAIM, n // (8 * ld.jobs)))
     var i = 0
     var claimed = 0  # the end of the declarations claimed; `i` is the next of them
@@ -1428,7 +1436,7 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
     default_sigchld()
     var pids = List[Int]()
     for w in range(jobs):
-        var pid = fork_worker()
+        var pid = _fork(k)
         if pid == 0:
             _worker(k, ld, sh, w, n, _done_at(jobs))
         if pid < 0:

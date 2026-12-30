@@ -62,9 +62,9 @@ fails to check and does not terminate. Two rules keep this from changing the ver
 ## Worker processes
 
 A worker is a `fork` of the checker (`procs.mojo`; `_launch`, `_worker` and `_collect` in
-`loader.mojo`). It inherits the stores and environment copy on write, so the checking code is
-unchanged and needs no locking. A run with one job costs the same as without worker support
-(`std`: 197.43G instructions both).
+`loader.mojo`). It inherits the stores and environment copy on write, except one table that it
+only reads (see Memory below), so the checking code is unchanged and needs no locking. A run
+with one job costs the same as without worker support (`std`: 197.43G instructions both).
 
 A worker sees the reader's state as it was at the `fork`. Entries of `env.consts` that
 inductive checking edits later are never seen half done, and every constant a task uses comes
@@ -83,8 +83,10 @@ before it, so it was read before the fork.
   workers, against 220,000 to 490,000 with growing batches.
 - **Failure.** Once a task of a batch fails, the reader stops after the declaration it is
   reading, waits until the failure is final, and reports it.
-- **Memory.** `Kernel.freeze` keeps the inherited expression table read only (a worker
-  hash-conses new expressions in its own table, probed first) and gives the worker empty
+- **Memory.** The reader keeps the hash table of expressions in shared memory
+  (`ExprStore.share`), since it writes all over it and would copy most of its pages after every
+  start. A worker only reads that table, skipping what the reader added since the `fork`, and
+  hash-conses new expressions in its own, probed first (`Kernel.freeze`). It also gets empty
   per-declaration caches and traversal memos, so it copies few pages. The nodes only
   grow at their end; the smaller tables (levels, Nat and String literals, the closed-type
   cache, the variables that `let`s and projections read) are written as before. Without
