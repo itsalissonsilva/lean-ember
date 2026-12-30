@@ -829,6 +829,7 @@ def _ends_alone(mut k: Kernel, mut ld: Loader, j: Json, body: Int) -> Bool:
     var pid = fork_worker()
     if pid == 0:
         crash_quietly()
+        k.exprs.freeze()
         try:
             read_decl(k, ld, j, body)
         except:

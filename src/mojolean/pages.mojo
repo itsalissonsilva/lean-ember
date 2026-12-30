@@ -7,10 +7,13 @@ lists work the same.
 """
 
 from std.ffi import external_call
+from std.os import abort
 from std.sys import CompilationTarget, get_defined_int, size_of
 
 comptime _HUGE = 1 << 21
 comptime _MADV_HUGEPAGE: Int32 = 14
+comptime _PROT_READ_WRITE: Int32 = 0x1 | 0x2
+comptime _MAP_SHARED_ANONYMOUS: Int32 = 0x01 | 0x20
 
 comptime HUGE_MIN = get_defined_int["HUGE_MIN", 2 * _HUGE]()
 """Lists of fewer bytes stay in usual pages: a huge page is all in memory once a byte is written."""
@@ -45,6 +48,55 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
         if n * size_of[T]() >= HUGE_MIN:
             _ask(Int(out.unsafe_ptr()), n * size_of[T]())
     return out^
+
+
+struct ZeroedTable(Movable, Sized):
+    """A table of 64-bit words, all 0 at first, aligned to cache lines and in huge pages if it is
+    long. The system gives its memory only as it is used. If `shared` (Linux only), the processes
+    forked later see what this one writes, and writing copies no pages."""
+
+    var addr: Int
+    var words: Int
+    var block: Int  # what to free: the address from `calloc`, or 0 if mapped
+
+    def __init__(out self, words: Int, shared: Bool = False):
+        var bytes = words * 8
+        self.words = words
+        if shared:
+            self.block = 0
+            self.addr = external_call["mmap", Int](0, bytes, _PROT_READ_WRITE, _MAP_SHARED_ANONYMOUS, Int32(-1), 0)
+            if self.addr == -1:
+                abort("out of memory")
+        else:
+            self.block = external_call["calloc", Int](bytes + 64, 1)
+            if self.block == 0:
+                abort("out of memory")
+            self.addr = (self.block + 63) & -64
+        comptime if CompilationTarget.is_linux():
+            if bytes >= HUGE_MIN:
+                _ask(self.addr, bytes)
+
+    def __deinit__(deinit self):
+        if self.block != 0:
+            external_call["free", NoneType](self.block)
+        else:
+            _ = external_call["munmap", Int32](self.addr, self.words * 8)
+
+    def __len__(self) -> Int:
+        return self.words
+
+    @always_inline
+    def _at(self, i: Int) -> Pointer[UInt64, MutUntrackedOrigin]:
+        debug_assert(0 <= i < self.words, "index out of the table")
+        return Pointer[UInt64, MutUntrackedOrigin](unsafe_from_address=self.addr + 8 * i)
+
+    @always_inline
+    def unsafe_get(self, i: Int) -> UInt64:
+        return self._at(i)[]
+
+    @always_inline
+    def unsafe_set(mut self, i: Int, value: UInt64):
+        self._at(i)[] = value
 
 
 def filled[T: Copyable & Deinitable](n: Int, value: T) -> List[T]:
