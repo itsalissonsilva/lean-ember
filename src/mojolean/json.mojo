@@ -122,31 +122,41 @@ def _eight_digits(x: UInt64) -> UInt64:
     return (v * 10000 + (v >> 32)) & 0xFFFFFFFF
 
 
+struct JsonNode(TrivialRegisterPassable):
+    """A value read by `parse`. Other nodes are given by their index, or -1."""
+
+    var kind: JsonKind
+    var has_escapes: Bool
+    var number: UInt64
+    var start: Int  # byte range of a string's content
+    var end: Int
+    var key_start: Int  # and of the member name, in an object
+    var key_end: Int  # -1 if the name has escapes
+    var first: Int  # member or element
+    var next: Int  # in the same object or array
+
+    @always_inline
+    def __init__(out self, kind: JsonKind, number: UInt64 = 0, start: Int = 0, end: Int = 0, has_escapes: Bool = False):
+        self.kind = kind
+        self.has_escapes = has_escapes
+        self.number = number
+        self.start = start
+        self.end = end
+        self.key_start = 0
+        self.key_end = 0
+        self.first = -1
+        self.next = -1
+
+
 struct Json(Movable):
     var buf: List[UInt8]
-    var kind: List[JsonKind]
-    var ival: List[UInt64]
-    var s_start: List[Int]  # string value byte range
-    var s_end: List[Int]
-    var s_esc: List[Bool]
-    var k_start: List[Int]  # object member key byte range
-    var k_end: List[Int]  # -1 if the key has escapes
-    var first: List[Int]
-    var next: List[Int]
+    var nodes: List[JsonNode]
     var pos: Int
     var end: Int
 
     def __init__(out self, var buf: List[UInt8]):
         self.buf = buf^
-        self.kind = List[JsonKind]()
-        self.ival = List[UInt64]()
-        self.s_start = List[Int]()
-        self.s_end = List[Int]()
-        self.s_esc = List[Bool]()
-        self.k_start = List[Int]()
-        self.k_end = List[Int]()
-        self.first = List[Int]()
-        self.next = List[Int]()
+        self.nodes = List[JsonNode]()
         self.pos = 0
         self.end = 0
 
@@ -168,32 +178,17 @@ struct Json(Movable):
         return i
 
     def parse(mut self, start: Int, end: Int) raises -> Int:
-        self.kind.clear()
-        self.ival.clear()
-        self.s_start.clear()
-        self.s_end.clear()
-        self.s_esc.clear()
-        self.k_start.clear()
-        self.k_end.clear()
-        self.first.clear()
-        self.next.clear()
+        self.nodes.clear()
         self.pos = start
         self.end = end
         var root = self._value()
         self.c_end()
         return root
 
-    def _new(mut self, k: JsonKind) -> Int:
-        self.kind.append(k)
-        self.ival.append(0)
-        self.s_start.append(0)
-        self.s_end.append(0)
-        self.s_esc.append(False)
-        self.k_start.append(0)
-        self.k_end.append(0)
-        self.first.append(-1)
-        self.next.append(-1)
-        return len(self.kind) - 1
+    @always_inline
+    def _new(mut self, node: JsonNode) -> Int:
+        self.nodes.append(node)
+        return len(self.nodes) - 1
 
     @always_inline
     def _ws(mut self):
@@ -256,7 +251,7 @@ struct Json(Movable):
         var c = self.buf[self.pos]
         if c == char["{"]:
             self.pos += 1
-            var obj = self._new(.OBJ)
+            var obj = self._new(JsonNode(.OBJ))
             self._ws()
             if self.pos < self.end and self.buf[self.pos] == char["}"]:
                 self.pos += 1
@@ -266,12 +261,12 @@ struct Json(Movable):
                 var kr = self._scan_string()
                 self._expect(char[":"])
                 var v = self._value()
-                self.k_start[v] = kr[0]
-                self.k_end[v] = -1 if kr[2] else kr[1]
+                self.nodes[v].key_start = kr[0]
+                self.nodes[v].key_end = -1 if kr[2] else kr[1]
                 if last < 0:
-                    self.first[obj] = v
+                    self.nodes[obj].first = v
                 else:
-                    self.next[last] = v
+                    self.nodes[last].next = v
                 last = v
                 self._ws()
                 if self.pos < self.end and self.buf[self.pos] == char[","]:
@@ -281,7 +276,7 @@ struct Json(Movable):
                 return obj
         if c == char["["]:
             self.pos += 1
-            var arr = self._new(.ARR)
+            var arr = self._new(JsonNode(.ARR))
             self._ws()
             if self.pos < self.end and self.buf[self.pos] == char["]"]:
                 self.pos += 1
@@ -290,9 +285,9 @@ struct Json(Movable):
             while True:
                 var v = self._value()
                 if last < 0:
-                    self.first[arr] = v
+                    self.nodes[arr].first = v
                 else:
-                    self.next[last] = v
+                    self.nodes[last].next = v
                 last = v
                 self._ws()
                 if self.pos < self.end and self.buf[self.pos] == char[","]:
@@ -302,15 +297,9 @@ struct Json(Movable):
                 return arr
         if c == char['"']:
             var r = self._scan_string()
-            var n = self._new(.STR)
-            self.s_start[n] = r[0]
-            self.s_end[n] = r[1]
-            self.s_esc[n] = r[2]
-            return n
+            return self._new(JsonNode(.STR, start=r[0], end=r[1], has_escapes=r[2]))
         var scalar = self._scalar()
-        var n = self._new(scalar[0])
-        self.ival[n] = scalar[1]
-        return n
+        return self._new(JsonNode(scalar[0], number=scalar[1]))
 
     def _scalar(mut self) raises -> Tuple[JsonKind, UInt64]:
         """Read `true`, `false`, `null` or a number, whose value is only right if it is an integer
@@ -527,10 +516,10 @@ struct Json(Movable):
 
     def _key_is(self, node: Int, key: StringSpan) raises -> Bool:
         var kb = key.as_bytes()
-        var s = self.k_start[node]
-        if self.k_end[node] < 0:
+        var s = self.nodes[node].key_start
+        if self.nodes[node].key_end < 0:
             raise Error(ESCAPED_NAME)
-        var n = self.k_end[node] - s
+        var n = self.nodes[node].key_end - s
         if n != len(kb):
             return False
         for i in range(n):
@@ -540,16 +529,16 @@ struct Json(Movable):
 
     def get(self, obj: Int, key: StringSpan) raises -> Int:
         """Member `key` of object `obj`, or -1. Rejects a repeated one, as `_once` does (loader.mojo)."""
-        if obj < 0 or self.kind[obj] != .OBJ:
+        if obj < 0 or self.nodes[obj].kind != .OBJ:
             return -1
         var found = -1
-        var c = self.first[obj]
+        var c = self.nodes[obj].first
         while c >= 0:
             if self._key_is(c, key):
                 if found >= 0:
                     raise Error("REJECT: repeated member in an export record")
                 found = c
-            c = self.next[c]
+            c = self.nodes[c].next
         return found
 
     def has(self, obj: Int, key: StringSpan) raises -> Bool:
@@ -563,9 +552,9 @@ struct Json(Movable):
 
     def uint_of(self, v: Int) raises -> UInt64:
         if v >= 0:
-            match self.kind[v]:
+            match self.nodes[v].kind:
                 case .INT:
-                    return self.ival[v]
+                    return self.nodes[v].number
                 case .NEG_INT:
                     raise Error("REJECT: expected a nonnegative integer in export")
                 case .INT_OVERFLOW:
@@ -579,11 +568,11 @@ struct Json(Movable):
 
     def str_eq(self, v: Int, s: StringSpan) -> Bool:
         """Is node `v` a string equal to `s` (compared as raw bytes)?"""
-        if v < 0 or self.kind[v] != .STR:
+        if v < 0 or self.nodes[v].kind != .STR:
             return False
         var sb = s.as_bytes()
-        var st = self.s_start[v]
-        var n = self.s_end[v] - st
+        var st = self.nodes[v].start
+        var n = self.nodes[v].end - st
         if n != len(sb):
             return False
         for i in range(n):
@@ -592,29 +581,29 @@ struct Json(Movable):
         return True
 
     def string_of(self, v: Int) raises -> String:
-        if v < 0 or self.kind[v] != .STR:
+        if v < 0 or self.nodes[v].kind != .STR:
             raise Error("expected string in export")
-        return self.range_string(self.s_start[v], self.s_end[v], self.s_esc[v])
+        return self.range_string(self.nodes[v].start, self.nodes[v].end, self.nodes[v].has_escapes)
 
     def str_at(self, obj: Int, key: StringSpan) raises -> String:
         return self.string_of(self.get(obj, key))
 
     def bool_at(self, obj: Int, key: StringSpan) raises -> Bool:
         var v = self.get(obj, key)
-        if v >= 0 and self.kind[v] == .TRUE:
+        if v >= 0 and self.nodes[v].kind == .TRUE:
             return True
-        if v < 0 or self.kind[v] != .FALSE:
+        if v < 0 or self.nodes[v].kind != .FALSE:
             raise Error("REJECT: missing or invalid flag: ", key)
         return False
 
     def elems(self, arr: Int) raises -> List[Int]:
-        if arr < 0 or self.kind[arr] != .ARR:
+        if arr < 0 or self.nodes[arr].kind != .ARR:
             raise Error("expected array in export")
         var out = List[Int]()
-        var c = self.first[arr]
+        var c = self.nodes[arr].first
         while c >= 0:
             out.append(c)
-            c = self.next[c]
+            c = self.nodes[c].next
         return out^
 
 
