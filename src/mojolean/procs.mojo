@@ -10,14 +10,15 @@ communicate through an anonymous shared mapping. Linux only: the constants below
 from std.ffi import external_call
 from std.atomic import Atomic
 from std.sys import CompilationTarget
+from std.sys import _libc
+from std.sys._libc import SignalCodes, WaitFlags
 from mojolean.pages import map_memory, unmap_memory
 
 comptime WORKERS_SUPPORTED = CompilationTarget.is_linux()
 
 comptime _PR_SET_PDEATHSIG: Int32 = 1
 comptime _PR_SET_DUMPABLE: Int32 = 4
-comptime _WNOHANG: Int32 = 1
-comptime SIGKILL: Int32 = 9
+comptime SIGKILL = Int32(SignalCodes.kill)
 comptime _RLIMIT_STACK: Int32 = 3
 comptime _STACK: UInt64 = 1 << 30  # not unlimited: an endless recursion must not take all the memory
 
@@ -85,11 +86,11 @@ def crash_quietly():
 def reap(pid: Int, mut status: Int32, block: Bool) -> Int:
     """`waitpid`: the process id of an ended child (`pid`, or any child if -1), 0 if none ended
     and `block` is false, -1 on error."""
-    return Int(external_call["waitpid", Int32](Int32(pid), Pointer(to=status), Int32(0) if block else _WNOHANG))
+    return Int(_libc.waitpid(Int32(pid), Pointer(to=status), 0 if block else WaitFlags.WNOHANG))
 
 
 def kill(pid: Int, sig: Int32):
-    _ = external_call["kill", Int32](Int32(pid), sig)
+    _ = _libc.kill(Int32(pid), sig)
 
 
 def sleep_us(us: Int):
