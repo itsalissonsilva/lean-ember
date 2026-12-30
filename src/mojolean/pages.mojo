@@ -50,7 +50,7 @@ def with_capacity[T: Copyable & Deinitable](n: Int) -> List[T]:
     return out^
 
 
-struct SharedTable(Movable, Sized):
+struct WordTable(Movable, Sized):
     """A table of 64-bit words, in huge pages if it is long. If `shared` (Linux only), the processes
     forked later see what this one writes to it, and writing copies no pages."""
 

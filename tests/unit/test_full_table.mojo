@@ -5,7 +5,7 @@ Rounds of new nodes are kept, committed or rolled back, before and after `freeze
 process looks for its nodes while its parent adds others.
 """
 
-from mojolean.pages import SharedTable
+from mojolean.pages import WordTable
 from mojolean.procs import WORKERS_SUPPORTED, SharedRegion, exit_now, exited_normally, fork_worker, reap, sleep_us
 from mojolean.store import LARGE_TABLE, SLOT_EMPTY, ExprKind, ExprStore, Node
 from std.random import random_ui64, seed
@@ -43,7 +43,7 @@ def check_expect(count: Int) raises:
         raise Error("the table is not as large as one that grew")
 
 
-def used(table: SharedTable) -> Int:
+def used(table: WordTable) -> Int:
     var count = 0
     for i in range(len(table)):
         count += Int(table.unsafe_get(i) != SLOT_EMPTY)
