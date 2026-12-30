@@ -20,8 +20,9 @@ comptime HUGE_MIN = get_defined_int["HUGE_MIN", 2 * _HUGE]()
 
 
 def _must_ask(shared: Bool) -> Bool:
-    """Whether Linux gives huge pages only on request, for private or for shared memory. Where it gives them to every program, asking
-    also makes it join fragmented memory at once, which can take longer than they save."""
+    """Whether Linux gives huge pages only on request, for private or for shared memory. Where it
+    gives them to every program, asking also makes it join fragmented memory at once, which can take
+    longer than they save."""
     try:
         if shared:
             with open("/sys/kernel/mm/transparent_hugepage/shmem_enabled", "r") as f:

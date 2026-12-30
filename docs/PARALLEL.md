@@ -62,9 +62,9 @@ fails to check and does not terminate. Two rules keep this from changing the ver
 ## Worker processes
 
 A worker is a `fork` of the checker (`procs.mojo`; `_launch`, `_worker` and `_collect` in
-`loader.mojo`). It inherits the stores and environment copy on write, except one table that it only
-reads (see Memory below), so the checking code is unchanged and needs no locking. A run with one job costs the same as without worker support
-(`std`: 197.43G instructions both).
+`loader.mojo`). It inherits the stores and environment copy on write, except one table that it
+only reads (see Memory below), so the checking code is unchanged and needs no locking. A run
+with one job costs the same as without worker support (`std`: 197.43G instructions both).
 
 A worker sees the reader's state as it was at the `fork`. Entries of `env.consts` that
 inductive checking edits later are never seen half done, and every constant a task uses comes
