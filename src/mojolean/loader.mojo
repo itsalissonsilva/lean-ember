@@ -152,6 +152,7 @@ struct ExportIndices(Movable):
 
 
 struct Loader(Movable):
+    var lvls: List[UInt32]  # the levels of the constant being read
     var name_map: ExportIndices
     var level_map: ExportIndices
     var expr_map: ExportIndices
@@ -174,6 +175,7 @@ struct Loader(Movable):
     var started: Int  # declarations given to workers so far
 
     def __init__(out self):
+        self.lvls = List[UInt32]()
         self.name_map = ExportIndices(True)
         self.level_map = ExportIndices(True)
         self.expr_map = ExportIndices(False)
@@ -459,7 +461,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     var x3 = -1
     var number: UInt64 = 0
     var srng = (-1, 0, False)
-    var lvls = List[UInt32]()
+    ld.lvls.clear()
     while True:
         var key = j.c_key()
         if j.c_is(key, "ie"):
@@ -506,7 +508,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                         j.pos += 1
                     else:
                         while True:
-                            lvls.append(ld.level_map.get(j.c_int(), "level"))
+                            ld.lvls.append(ld.level_map.get(j.c_int(), "level"))
                             if not j.c_more(char["]"]):
                                 break
                 else:
@@ -628,7 +630,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
         case .SORT:
             e = k.mk_sort(ld.level_map.get(x1, "level"))
         case .CONST:
-            e = k.mk_const(ld.name_map.get(x1, "name"), lvls)
+            e = k.mk_const(ld.name_map.get(x1, "name"), ld.lvls)
         case .APP:
             e = k.exprs.app(ld.expr_map.get(x1, "expression"), ld.expr_map.get(x2, "expression"))
         case .LAM:
@@ -1102,9 +1104,12 @@ def match_size(k: Kernel, value: UInt32) -> Int:
         size += 1
         match k.exprs.k(e):
             case .APP | .LAM | .PI:
-                todo += [k.exprs.ga(e), k.exprs.gb(e)]
+                todo.append(k.exprs.ga(e))
+                todo.append(k.exprs.gb(e))
             case .LET:
-                todo += [k.exprs.ga(e), k.exprs.gb(e), k.exprs.gc(e)]
+                todo.append(k.exprs.ga(e))
+                todo.append(k.exprs.gb(e))
+                todo.append(k.exprs.gc(e))
             case .PROJ:
                 todo.append(k.exprs.gc(e))
             case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:

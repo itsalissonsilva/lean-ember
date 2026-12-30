@@ -649,7 +649,7 @@ struct LevelLists(Movable):
     def has_param(self, ll: UInt32) -> Bool:
         return self.hasp[Int(ll)]
 
-    def _same(self, id: UInt32, ls: List[UInt32]) -> Bool:
+    def _same(self, id: UInt32, ls: Span[UInt32, _]) -> Bool:
         if Int(self.length[Int(id)]) != len(ls):
             return False
         var s = Int(self.start[Int(id)])
@@ -658,7 +658,7 @@ struct LevelLists(Movable):
                 return False
         return True
 
-    def intern(mut self, ls: List[UInt32], levels: LevelStore) -> UInt32:
+    def intern(mut self, ls: Span[UInt32, _], levels: LevelStore) -> UInt32:
         if len(ls) == 0:
             return 0
         var h: UInt64 = 0x84222325CBF29CE4
@@ -686,7 +686,7 @@ struct LevelLists(Movable):
         return id
 
     def get(self, id: UInt32) -> List[UInt32]:
-        var out = List[UInt32]()
+        var out = List[UInt32](capacity=self.size(id))
         var s = Int(self.start[Int(id)])
         for i in range(Int(self.length[Int(id)])):
             out.append(self.items[s + i])

@@ -166,23 +166,27 @@ struct Interner[T: Interned](Movable):
             i = (i + 1) & mask
         return self._add(row, tag, i)
 
-    @no_inline
+    @always_inline
     def _add(mut self, row: Self.T, tag: UInt32, slot: Int) -> UInt32:
         var id = UInt32(len(self.rows))
         self.slots.unsafe_set(slot, pair(tag, id))
         push(self.rows, row)
         self.used += 1
         if self.used * 2 > len(self.slots):
-            var old = self.slots^
-            self.slots = filled(len(old) * 2, EMPTY_SLOT)
-            var mask = len(self.slots) - 1
-            for j in range(len(old)):
-                if old[j] != EMPTY_SLOT:
-                    var i = Int(old[j] >> 32) & mask
-                    while self.slots.unsafe_get(i) != EMPTY_SLOT:
-                        i = (i + 1) & mask
-                    self.slots.unsafe_set(i, old[j])
+            self._grow()
         return id
+
+    @no_inline
+    def _grow(mut self):
+        var old = self.slots^
+        self.slots = filled(len(old) * 2, EMPTY_SLOT)
+        var mask = len(self.slots) - 1
+        for j in range(len(old)):
+            if old[j] != EMPTY_SLOT:
+                var i = Int(old[j] >> 32) & mask
+                while self.slots.unsafe_get(i) != EMPTY_SLOT:
+                    i = (i + 1) & mask
+                self.slots.unsafe_set(i, old[j])
 
     def clear(mut self):
         if self.rows.capacity() == 0:
@@ -214,7 +218,7 @@ struct ValueStore(Movable):
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
     var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
     var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
-    var stack: List[UInt32]  # arguments waiting to be applied, the first one on top
+    var stack: List[UInt32]  # arguments waiting to be applied, the first one on top; also scratch space above a saved `base`
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
     var depth: Int  # of recursion
     var counted: Int  # values and environments already counted as steps
@@ -444,6 +448,7 @@ struct ValueStore(Movable):
     def field_index(self, field: UInt32) -> Int:
         return Int(self.fields[Int(field)] & 0xFFFFFFFF)
 
+    @always_inline
     def closure(mut self, kind: ValueKind, e: UInt32, env: UInt32) -> UInt32:
         return self._value(kind, e, env, self.env_depth(env))
 
@@ -451,7 +456,7 @@ struct ValueStore(Movable):
     def push(mut self, env: UInt32, v: UInt32) -> UInt32:
         """`env` with `v` as bound variable 0. The first environment made from `env` is not in the
         table: `env` has its number. So two thirds of the calls need no search."""
-        var rest = self.envs.at(env)
+        ref rest = self.envs.at(env)
         if rest.child != EMPTY32 and self.envs.at(rest.child).a == v:
             return rest.child
         var row = Env(v, env, max(self.dep(v), rest.depth), rest.root, self.steps(env, FAR - 1), EMPTY32)
