@@ -1079,7 +1079,7 @@ def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
 
 
 def compare(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
-    """`is_def_eq` for different values."""
+    """`is_def_eq` for values with different ids."""
     var key = unordered(t, s)
     var hit = k.vals.equal.get(key)
     if hit == 1 or (hit == 0 and not k.vals.eager):
