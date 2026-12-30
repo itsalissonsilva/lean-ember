@@ -63,6 +63,7 @@ struct WordTable(Movable, Sized):
     var words: Int
     var shared: Bool
 
+    @always_inline  # else the fill is not vectorized
     def __init__(out self, words: Int, value: UInt64, shared: Bool = False):
         var bytes = max(words, 8) * 8
         self.words = words
