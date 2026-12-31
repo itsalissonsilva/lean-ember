@@ -138,6 +138,7 @@ def scope(k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     return ENV_NONE
 
 
+@always_inline
 def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     """`env`, the `scope` of `e`, without the values of variables that `e` does not read. Equal
     terms are then more often the same value, and the variables that comparing them creates do
@@ -155,6 +156,7 @@ def trim(mut k: Kernel, e: UInt32, env: UInt32) -> UInt32:
     return r
 
 
+@no_inline
 def without_unread(mut k: Kernel, mask: UInt32, env: UInt32) -> UInt32:
     """`env` without the values of variables that are not in `mask`."""
     var n = 32 - Int(count_leading_zeros(mask))  # the cells to look at
@@ -287,6 +289,7 @@ def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     return eval(k, e, env)
 
 
+@always_inline
 def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     """The value of `e` in `env0`, with beta and `let` reduced at its head and in its arguments."""
     var kind = k.exprs.k(e)
@@ -299,13 +302,18 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     if kind == .PI:
         return k.vals.closure(.PI, e, trim(k, e, env))
     var key = memo_key(k, e, env)
-    var slot = k.vals.eval_slot(key)
-    ref known = k.vals.evaluated.unsafe_get(slot)
+    ref known = k.vals.evaluated.unsafe_get(k.vals.eval_slot(key))
     if known.key == key:
         return known.value
+    return eval_new(k, e, env, key)
+
+
+@no_inline
+def eval_new(mut k: Kernel, e: UInt32, env: UInt32, key: UInt64) raises Left -> UInt32:
+    """`eval` for a term that is not in its memo: `key` is its `memo_key`."""
     enter(k)
     var r: UInt32
-    match kind:
+    match k.exprs.k(e):
         case .APP:
             var base = len(k.vals.stack)
             var f = e
@@ -334,7 +342,7 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
         case .BVAR | .FVAR | .LAM | .PI:
             raise Left("unexpected expression")
     k.vals.depth -= 1
-    k.vals.evaluated.unsafe_set(slot, Evaluated(key, r))
+    k.vals.evaluated.unsafe_set(k.vals.eval_slot(key), Evaluated(key, r))
     return r
 
 
@@ -576,9 +584,15 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     var hit = checked_type(k, e, env)
     if hit != EMPTY32:
         return hit
+    return check_new(k, e, env)
+
+
+@no_inline
+def check_new(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
+    """`check` for a term that is not known to be well typed in `env`, its `scope`."""
     enter(k)
     var r: UInt32
-    match kind:
+    match k.exprs.k(e):
         case .APP:
             r = check_app(k, e, env)
         case .CONST:
