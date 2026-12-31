@@ -88,6 +88,7 @@ jobs:
           for t in ${{ matrix.tests }}; do for round in 1 2 3; do for e in ${{ matrix.runs }}; do
             read -r b l <<< "$e"
             status=0
+            times > "$RUNNER_TEMP/cpu"; cpu0=$(tail -n 1 "$RUNNER_TEMP/cpu"); echo "$t $e round $round: before: $cpu0" >> "$OUTPUT/summary.txt"
             "$CHECKER_PATH/build/$b" --jobs $l "$ARENA_PATH/_build/tests/$t.ndjson" > "$OUTPUT/log" 2>&1 &
             pid=$!; huge=0
             while kill -0 $pid 2>/dev/null; do
@@ -98,6 +99,7 @@ jobs:
               sleep 1
             done
             wait $pid || status=$?
+            times > "$RUNNER_TEMP/cpu"; cpu=$(tail -n 1 "$RUNNER_TEMP/cpu"); echo "$t $e round $round: total CPU of the children so far (user system): $cpu" >> "$OUTPUT/summary.txt"
             echo "$t $e round $round: exit $status, huge $((huge/1024)) MiB, peak $((rss/1024)) MiB, $(tail -n 1 "$OUTPUT/log")" | tee -a "$OUTPUT/summary.txt"
             [ "$status" = 0 ] || failed=1
           done; done; done
