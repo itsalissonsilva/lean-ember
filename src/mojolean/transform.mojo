@@ -172,7 +172,7 @@ def transform_mul(a: List[UInt32], b: List[UInt32]) -> List[UInt32]:
     while n > 1:
         scale = scale // 2 if scale % 2 == 0 else scale // 2 + P // 2 + 1
         n //= 2
-    var limbs = List[UInt32](capacity=len(a) + len(b) + 1)
+    var limbs = List[UInt32](capacity=len(a) + len(b) + 2)
     var mask = (UInt64(1) << UInt64(bits)) - 1
     var carry: UInt64 = 0
     var pending: UInt64 = 0
