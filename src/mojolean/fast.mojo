@@ -97,7 +97,7 @@ def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool)
 
 @always_inline
 def charge(mut k: Kernel, n: Int) raises Left:
-    """`Kernel.charge`."""
+    """As `Kernel.charge`, but raising `Left`."""
     k.steps += n
     if k.steps > k.step_limit:
         raise Left(SOFT_LIMIT)
