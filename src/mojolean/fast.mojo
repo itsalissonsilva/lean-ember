@@ -309,7 +309,7 @@ def eval_new(mut k: Kernel, e: UInt32, env: UInt32, key: UInt64) raises Left -> 
             var kind = k.vals.k(fv)
             if kind == .LAM or kind == .APP:
                 r = apply_stack(k, fv, base)
-            else:  # what it would do, without the call: three of four times
+            else:  # as `apply_stack`, without a call in the usual case
                 r = k.vals.app_stack(fv, base)
         case .LET:
             var v = eval(k, k.exprs.gb(e), env)
@@ -704,43 +704,45 @@ def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
 
 
 @always_inline
-def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
+def check_has_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
     """Check that `e` is well typed and has type `type`."""
     var kind = k.exprs.k(e)
     if kind == .LAM or kind == .LET:
-        return check_body(k, e, env0, type)
-    var t = check(k, e, scope(k, e, env0))
-    if not is_def_eq(k, type, t):
+        check_body(k, e, scope(k, e, env), type)
+    else:
+        check_type(k, e, scope(k, e, env), type)
+
+
+@always_inline
+def check_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
+    """`check_has_type` by comparing `type` with the type of `e`, in its `scope`."""
+    if not is_def_eq(k, type, check(k, e, env)):
         raise Left("type mismatch")
 
 
 @no_inline
-def check_body(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
-    """`check_has_type` for a lambda or `let`. A lambda is checked with the variable and the type
-    that comparing its type with `type` would use, so its body is typed once."""
-    var kind = k.exprs.k(e)
-    var env = scope(k, e, env0)
-    if kind == .LAM and checked_type(k, e, env) == EMPTY32:
-        var t = type if k.vals.is_pi(type) else whnf(k, type)
-        if k.vals.is_pi(t):
-            enter(k)
-            _ = check_sort(k, k.exprs.ga(e), env)
-            var d = eval(k, k.exprs.ga(e), env)
-            if not is_def_eq(k, domain(k, t), d):
-                raise Left("type mismatch")
-            var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
-            check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
-            k.vals.depth -= 1
-            remember_type(k, e, env, k.vals.closure(.LAM_TYPE, e, trim(k, e, env)))
-            return
-    elif kind == .LET:
+def check_body(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
+    """`check_has_type` for a lambda or `let`, in its `scope`. A lambda is checked with the variable
+    and the type that comparing its type with `type` would use, so its body is typed once."""
+    if k.exprs.k(e) == .LET:
         enter(k)
         check_has_type(k, k.exprs.gc(e), check_let(k, e, env), type)
         k.vals.depth -= 1
         return
-    var t = check(k, e, env)
-    if not is_def_eq(k, type, t):
+    if checked_type(k, e, env) != EMPTY32:
+        return check_type(k, e, env, type)
+    var t = type if k.vals.is_pi(type) else whnf(k, type)
+    if not k.vals.is_pi(t):
+        return check_type(k, e, env, type)
+    enter(k)
+    _ = check_sort(k, k.exprs.ga(e), env)
+    var d = eval(k, k.exprs.ga(e), env)
+    if not is_def_eq(k, domain(k, t), d):
         raise Left("type mismatch")
+    var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
+    check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
+    k.vals.depth -= 1
+    remember_type(k, e, env, k.vals.closure(.LAM_TYPE, e, trim(k, e, env)))
 
 
 # ---------------------------------------------------------------------------
