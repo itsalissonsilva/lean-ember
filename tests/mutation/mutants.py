@@ -364,7 +364,7 @@ MUTANTS = [
          old="        var unread = (mask >> UInt32(seen)) & 1 == 0\n",
          new="        var unread = seen >= 3 or (mask >> UInt32(seen)) & 1 == 0\n"),
     dict(id="fast-closure-changed-cells", file="fast.mojo",
-         why="a closure loses the cell of the last variable that its term does not read",
+         why="a closure loses the last cell whose value it leaves out",
          old="            changed = seen\n            rest = at\n",
          new="            changed = seen - 1\n            rest = at\n"),
     dict(id="fast-closure-far-variables", file="fast.mojo",

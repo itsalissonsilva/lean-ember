@@ -166,8 +166,8 @@ def without_unread(mut k: Kernel, mask: UInt32, env: UInt32) -> UInt32:
     var cells = Array[UInt32, 32](uninitialized=True)  # their values in the result
     var at = env
     var seen = 0
-    var changed = 0  # the cells up to the last value left out: those after it stay
-    var rest = env  # those after it
+    var changed = 0  # how many of them to make again: up to the last value left out
+    var rest = env  # what they go on top of
     while seen < n:
         ref cell = k.vals.envs.at(at)
         if cell.b == at:
