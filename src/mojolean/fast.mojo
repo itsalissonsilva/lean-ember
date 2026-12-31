@@ -306,7 +306,11 @@ def eval_new(mut k: Kernel, e: UInt32, env: UInt32, key: UInt64) raises Left -> 
                 f = k.exprs.ga(f)
             walked(k, len(k.vals.stack) - base)
             var fv = eval(k, f, env)
-            r = apply_stack(k, fv, base)
+            var kind = k.vals.k(fv)
+            if kind == .LAM or kind == .APP:
+                r = apply_stack(k, fv, base)
+            else:  # what it would do, without the call: three of four times
+                r = k.vals.app_stack(fv, base)
         case .LET:
             var v = eval(k, k.exprs.gb(e), env)
             r = eval(k, k.exprs.gc(e), k.vals.push(env, v))
