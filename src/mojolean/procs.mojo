@@ -7,17 +7,17 @@ communicate through an anonymous shared mapping. Linux only: the constants below
 `main` rejects `--jobs` above 1 elsewhere.
 """
 
-from std.ffi import external_call
+from std.ffi import c_ulong, external_call
 from std.atomic import Atomic
 from std.sys import CompilationTarget
+from std.sys import _libc
+from std.sys._libc import SignalCodes, WaitFlags
 from mojolean.pages import map_memory, unmap_memory
 
 comptime WORKERS_SUPPORTED = CompilationTarget.is_linux()
 
 comptime _PR_SET_PDEATHSIG: Int32 = 1
-comptime _PR_SET_DUMPABLE: Int32 = 4
-comptime _WNOHANG: Int32 = 1
-comptime SIGKILL: Int32 = 9
+comptime SIGKILL = Int32(SignalCodes.kill)
 comptime _RLIMIT_STACK: Int32 = 3
 comptime _STACK: UInt64 = 1 << 30  # not unlimited: an endless recursion must not take all the memory
 
@@ -60,10 +60,10 @@ def fork_worker() -> Int:
     """Fork a worker: 0 in the worker, its process id in the parent, -1 on failure. A worker
     is killed when its parent exits, so an interrupted run leaves no workers behind."""
     var parent = external_call["getpid", Int32]()
-    var pid = Int(external_call["fork", Int32]())
+    var pid = Int(_libc.fork())
     if pid == 0:
         comptime if WORKERS_SUPPORTED:
-            _ = external_call["prctl", Int32](_PR_SET_PDEATHSIG, Int(SIGKILL), 0, 0, 0)
+            _ = _libc.prctl(_PR_SET_PDEATHSIG, c_ulong(SignalCodes.kill))
         if external_call["getppid", Int32]() != parent:
             exit_now(1)
     return pid
@@ -71,13 +71,13 @@ def fork_worker() -> Int:
 
 def exit_now(status: Int):
     """End a worker without running exit handlers, which belong to the parent (open files)."""
-    external_call["_exit", NoneType](Int32(status))
+    _libc._exit(Int32(status))
 
 
 def crash_quietly():
     """If this process crashes, end it without a core file or the runtime's report."""
     comptime if WORKERS_SUPPORTED:
-        _ = external_call["prctl", Int32](_PR_SET_DUMPABLE, 0, 0, 0, 0)
+        _ = _libc.prctl(_libc.PR_SET_DUMPABLE, 0)
         for sig in range(4, 12):  # SIGILL to SIGSEGV
             _ = external_call["signal", Int](Int32(sig), Int(0))
 
@@ -85,11 +85,11 @@ def crash_quietly():
 def reap(pid: Int, mut status: Int32, block: Bool) -> Int:
     """`waitpid`: the process id of an ended child (`pid`, or any child if -1), 0 if none ended
     and `block` is false, -1 on error."""
-    return Int(external_call["waitpid", Int32](Int32(pid), Pointer(to=status), Int32(0) if block else _WNOHANG))
+    return Int(_libc.waitpid(Int32(pid), Pointer(to=status), 0 if block else WaitFlags.WNOHANG))
 
 
 def kill(pid: Int, sig: Int32):
-    _ = external_call["kill", Int32](Int32(pid), sig)
+    _ = _libc.kill(Int32(pid), sig)
 
 
 def sleep_us(us: Int):
