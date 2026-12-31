@@ -122,6 +122,13 @@ def push[T: Copyable & Deinitable](mut list: List[T], var value: T):
     list.append(value^)
 
 
+@always_inline
+def make_room[T: Copyable & Deinitable](mut list: List[T], n: Int):
+    """Room for `n` more elements, as `push` makes it for one."""
+    while list.capacity() - len(list) < n:
+        _double(list)
+
+
 @no_inline
 def _double[T: Copyable & Deinitable](mut list: List[T]):
     var larger = with_capacity[T](max(16, 2 * list.capacity()))

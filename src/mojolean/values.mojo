@@ -25,7 +25,7 @@ universe parameters are instantiated and their values, or ENV_NONE for the decla
 from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
-from mojolean.pages import filled, push, with_capacity
+from mojolean.pages import filled, make_room, push, with_capacity
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
 # arguments, which take the memory of one, count as one.
@@ -424,11 +424,13 @@ struct ValueStore(Movable):
             slot = (slot + 1) & mask
         var at = UInt32(len(self.args))
         var depth = self.dep(f)
-        push(self.args, UInt32(n))
-        for i in range(base, base + n):
-            var x = self.stack.unsafe_get(i)
+        make_room(self.args, n + 1)
+        self.args.resize(unsafe_uninit_length=len(self.args) + n + 1)
+        self.args.unsafe_set(Int(at), UInt32(n))
+        for i in range(n):
+            var x = self.stack.unsafe_get(base + i)
             depth = max(depth, self.dep(x))
-            push(self.args, x)
+            self.args.unsafe_set(Int(at) + 1 + i, x)
         self.stack.shrink(base)
         return self.cells._add(Value(.APP, f, at, depth, EMPTY32, EMPTY32, EMPTY32, EMPTY32), tag, slot)
 
