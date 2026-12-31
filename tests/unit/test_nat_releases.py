@@ -8,10 +8,17 @@
           + (2^90 >>> 20) + Nat.gcd (2^70 * 3) (6^30) = 1180591620720633083914 := by
       rfl
 
-Its div, mod, land, shiftRight and gcd differ from the Lean 4.36.0 ones. Without the 4.34.1
-reference they are unfolded on these literals and do not finish: the recursion exhausts the
-stack or memory. The address-space cap keeps a failing run from taking the machine's memory;
-the native run needs far less.
+and `data/nat-literals-lean-4.37.0.ndjson` a Lean 4.37.0 export of
+
+    theorem natLiterals437 :
+        (((1 <<< 65536) + 12345) &&& ((1 <<< 65536) + (1 <<< 100))) % 1000003
+          + (((1 <<< 65536) + 12345) ||| ((1 <<< 65536) + (1 <<< 100))) % 1000003
+          + (((1 <<< 65536) + 12345) ^^^ ((1 <<< 65536) + (1 <<< 100))) % 1000003 = 1581110 := by
+      rfl
+
+Without the reference of their release, operations of each are unfolded on these literals and do
+not finish: the recursion exhausts the stack or memory. The address-space cap keeps a failing run
+from taking the machine's memory; the native run needs far less.
 """
 
 import resource
@@ -27,12 +34,13 @@ def limit_memory():
 
 
 def main(*command):
-    export = Path(__file__).parent / "data" / "nat-literals-lean-4.34.1.ndjson"
-    result = subprocess.run([*command, export], capture_output=True, text=True, timeout=20,
-                            preexec_fn=limit_memory)
-    if result.returncode != 0 or not result.stdout.startswith("accepted"):
-        raise AssertionError(f"{export.name}: exit {result.returncode}\n{result.stdout}{result.stderr[-2000:]}")
-    print("Nat releases: Lean 4.34.1 literals reduced natively")
+    for release in ("4.34.1", "4.37.0"):
+        export = Path(__file__).parent / "data" / f"nat-literals-lean-{release}.ndjson"
+        result = subprocess.run([*command, export], capture_output=True, text=True, timeout=20,
+                                preexec_fn=limit_memory)
+        if result.returncode != 0 or not result.stdout.startswith("accepted"):
+            raise AssertionError(f"{export.name}: exit {result.returncode}\n{result.stdout}{result.stderr[-2000:]}")
+        print(f"Nat releases: Lean {release} literals reduced natively")
 
 
 if __name__ == "__main__":
