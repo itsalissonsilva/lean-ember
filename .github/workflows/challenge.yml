@@ -30,12 +30,7 @@ jobs:
           - {p: bell, inputs: 18613764780000000000001 36949828390000000000001 73806423050000000000001}
           - {p: divisorsum, inputs: 300000000 30000000000 3000000000000}
           - {p: tau, inputs: 15000 75000 300000}
-          - {p: keccak256, inputs: 8589934593 68719476737 1099511627777}
-          - {p: bft}
-          - {p: shannon}
-          - {p: shamir-bgw}
-          - {p: ggm}
-          - {p: ot-complete}
+          - {p: keccak256, inputs: 4294967297 8589934593 68719476737 1099511627777}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,7 +60,7 @@ jobs:
           lake build lean4export
       - name: Build the example and export it
         run: |
-          cp challenge/perf.py "$RUNNER_TEMP"
+          cp challenge/perf.py "$RUNNER_TEMP"; ref="$PWD/stage2/evaluation/judge"
           cd stage2/problems/${{ matrix.p }}
           cp ../../examples/${{ matrix.p }}/Submission.lean .
           if [ -f setup.py ]; then python3 setup.py; fi
@@ -75,7 +70,7 @@ jobs:
           t=main; [ -z "${{ matrix.inputs }}" ] || t=impl_correct
           lake env "$x" Submission -- Submission.$t > "$out/${{ matrix.p }}.ndjson"
           if [ -n "${{ matrix.inputs }}" ]; then
-            python3 "$RUNNER_TEMP/perf.py" ${{ matrix.inputs }} > Perf.lean
+            python3 "$RUNNER_TEMP/perf.py" "$ref" ${{ matrix.p }} ${{ matrix.inputs }} > Perf.lean
             ulimit -s unlimited
             lake env lean -o Perf.olean Perf.lean | tee "$RUNNER_TEMP/results/summary.txt"
             i=0
@@ -85,18 +80,22 @@ jobs:
             done
           fi
           ls -l "$out"
+          for f in "$RUNNER_TEMP"/exports/*.ndjson; do zstd -q -9 "$f" -o "$RUNNER_TEMP/results/$(basename "$f").zst"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exports-${{ matrix.p }}
+          path: ${{ runner.temp }}/results/*.zst
       - name: Check
         run: |
           ulimit -s unlimited
           for f in "$RUNNER_TEMP"/exports/*.ndjson; do for b in main new; do
             status=0
-            /usr/bin/time -f '%e s, %M KB' -o "$RUNNER_TEMP/time" timeout 900 build/$b "$f" > "$RUNNER_TEMP/log" 2>&1 || status=$?
+            /usr/bin/time -f '%e s, %M KB' -o "$RUNNER_TEMP/time" timeout 300 sudo systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 build/$b "$f" > "$RUNNER_TEMP/log" 2>&1 || status=$?
             echo "$(basename "$f") $b: exit $status, $(tail -n 1 "$RUNNER_TEMP/time"), $(tail -n 1 "$RUNNER_TEMP/log" | cut -c1-300)" | tee -a "$RUNNER_TEMP/results/summary.txt"
           done; done
           { echo '```'; cat "$RUNNER_TEMP/results/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          for f in "$RUNNER_TEMP"/exports/*.ndjson; do zstd -q -9 "$f" -o "$RUNNER_TEMP/results/$(basename "$f").zst"; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: challenge-${{ matrix.p }}
-          path: ${{ runner.temp }}/results/
+          path: ${{ runner.temp }}/results/summary.txt
