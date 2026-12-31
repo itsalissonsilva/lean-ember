@@ -163,27 +163,29 @@ def without_unread(mut k: Kernel, mask: UInt32, env: UInt32) -> UInt32:
     var full = n == 32
     if full:
         n = 31  # keep the others
-    var base = len(k.vals.stack)
+    var cells = Array[UInt32, 32](uninitialized=True)  # their values in the result
     var at = env
-    var same = True
-    for i in range(n):
-        if k.vals.is_root(at):
+    var seen = 0
+    var changed = 0  # how many of them to make again: up to the last value left out
+    var rest = env  # what they go on top of
+    while seen < n:
+        ref cell = k.vals.envs.at(at)
+        if cell.b == at:
             break
-        var v = k.vals.envs.at(at).a
-        if (mask >> UInt32(i)) & 1 == 0 and v != UNREAD:
-            v = UNREAD
-            same = False
-        k.vals.stack.append(v)
-        at = k.vals.envs.at(at).b
+        at = cell.b
+        var v = cell.a
+        var unread = (mask >> UInt32(seen)) & 1 == 0
+        cells.unsafe_get(seen) = UNREAD if unread else v
+        seen += 1
+        if unread and v != UNREAD:
+            changed = seen
+            rest = at
     if not full and not k.vals.is_root(at):
-        at = k.vals.env_root(env)
-        same = False
-    if same:
-        k.vals.stack.shrink(base)
-        return env
-    while len(k.vals.stack) > base:
-        at = k.vals.push(at, k.vals.stack.pop())
-    return at
+        changed = seen
+        rest = k.vals.env_root(env)
+    for i in reversed(range(changed)):
+        rest = k.vals.push(rest, cells.unsafe_get(i))
+    return rest
 
 
 @always_inline
