@@ -33,7 +33,6 @@ comptime MAX_VALUES = get_defined_int["MAX_VALUES", 1 << 21]()
 
 comptime EVAL_BITS = get_defined_int["EVAL_BITS", 20]()
 comptime EVAL_SLOTS = 1 << EVAL_BITS
-comptime CONST_SLOTS = 1 << get_defined_int["CONST_BITS", 12]()
 comptime TRIM_BITS = get_defined_int["TRIM_BITS", 12]()
 
 comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
@@ -228,7 +227,6 @@ struct ValueStore(Movable):
     # memos of fast.mojo
     # Each in the slot of its hash. It may forget: evaluating again gives the same value.
     var evaluated: List[Evaluated]
-    var constants: List[Evaluated]
     var trimmed: List[Evaluated]  # (variables read, environment) -> environment
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
@@ -255,7 +253,6 @@ struct ValueStore(Movable):
         self.args = List[UInt32]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
-        self.constants = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
         self.trimmed = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
         self.evaluated = List[Evaluated](length=1, fill=Evaluated(EMPTY_SLOT, 0))
         self.level = U64Scratch()
@@ -308,7 +305,6 @@ struct ValueStore(Movable):
         self.fields.clear()
         self.field_of.clear()
         self.evaluated = filled(EVAL_SLOTS, Evaluated(EMPTY_SLOT, 0))
-        self.constants = filled(CONST_SLOTS, Evaluated(EMPTY_SLOT, 0))
         self.trimmed = filled(1 << TRIM_BITS, Evaluated(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
