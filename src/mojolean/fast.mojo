@@ -416,16 +416,23 @@ def count_args(mut k: Kernel, v: UInt32) raises Left -> Int:
 # ---------------------------------------------------------------------------
 
 
+@always_inline
 def value_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The type of the well-typed value `v`."""
+    ref row = k.vals.cells.at(v)
+    if row.kind == .LOCAL:
+        return row.b
+    if row.type != EMPTY32:
+        return row.type
+    return new_type(k, v)
+
+
+@no_inline
+def new_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`value_type` for a value whose type is not known."""
     var kind = k.vals.k(v)
-    if kind == .LOCAL:
-        return k.vals.gb(v)
     if kind == .LAM:
         return k.vals.closure(.LAM_TYPE, k.vals.ga(v), k.vals.gb(v))
-    var hit = k.vals.cells.at(v).type
-    if hit != EMPTY32:
-        return hit
     enter(k)
     var r: UInt32
     match kind:
