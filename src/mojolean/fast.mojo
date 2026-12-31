@@ -15,7 +15,7 @@ from mojolean.hashmap import EMPTY32
 from mojolean.store import NONE
 from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
-from mojolean.values import CONST_SLOTS, ENV_NONE, FAST_WHY, Evaluated, Left, pair
+from mojolean.values import ENV_NONE, FAST_WHY, Evaluated, Left, pair
 from mojolean.tc import (
     ATTEMPT_STEPS,
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
@@ -270,26 +270,6 @@ def variable(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
 
 
 @always_inline
-def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
-    """`eval` for terms that are often a variable or a constant. On `std`, over a third of the terms
-    looked up are constants, nearly all known: a small memo of their own answers without a call."""
-    var kind = k.exprs.k(e)
-    if kind == .BVAR:
-        return variable(k, e, env)
-    if kind == .CONST:
-        var root = k.vals.env_root(env) if k.exprs.has_lparam(e) else ENV_NONE
-        var key = pair(e, root)
-        var slot = Int(e ^ ((root * 0x9E3779B1) >> 16)) & (CONST_SLOTS - 1)
-        ref known = k.vals.constants.unsafe_get(slot)
-        if known.key == key:
-            return known.value
-        var v = eval(k, e, root)
-        k.vals.constants.unsafe_set(slot, Evaluated(key, v))
-        return v
-    return eval(k, e, env)
-
-
-@always_inline
 def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     """The value of `e` in `env0`, with beta and `let` reduced at its head and in its arguments."""
     var kind = k.exprs.k(e)
@@ -319,11 +299,11 @@ def eval_new(mut k: Kernel, e: UInt32, env: UInt32, key: UInt64) raises Left -> 
             var f = e
             while k.exprs.k(f) == .APP:
                 var arg = k.exprs.gb(f)
-                var x = eval_part(k, arg, env)
+                var x = eval(k, arg, env)
                 k.vals.stack.append(x)
                 f = k.exprs.ga(f)
             walked(k, len(k.vals.stack) - base)
-            var fv = eval_part(k, f, env)
+            var fv = eval(k, f, env)
             r = apply_stack(k, fv, base)
         case .LET:
             var v = eval(k, k.exprs.gb(e), env)
@@ -356,7 +336,7 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises Left -> UInt32:
             while len(k.vals.stack) > base and k.exprs.k(body) == .LAM:
                 env = k.vals.push(env, k.vals.stack.pop())
                 body = k.exprs.gb(body)
-            f = eval_part(k, body, env)
+            f = eval(k, body, env)
         else:
             if k.vals.k(f) == .APP:
                 walked(k, k.vals.nargs(f))
@@ -679,17 +659,17 @@ def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
         if k.vals.k(t) == .LAM_TYPE:
             var x = k.vals.pending.pop()
             check_arg(k, x, env, domain(k, t))
-            t = open(k, t, eval_part(k, x, env))
+            t = open(k, t, eval(k, x, env))
             continue
         var pi = k.vals.ga(t)
         var pi_env = k.vals.gb(t)
         while len(k.vals.pending) > base and k.exprs.k(pi) == .PI:
             var x = k.vals.pending.pop()
-            check_arg(k, x, env, eval_part(k, k.exprs.ga(pi), pi_env))
+            check_arg(k, x, env, eval(k, k.exprs.ga(pi), pi_env))
             # a variable that is not read may have any value
-            pi_env = k.vals.push(pi_env, eval_part(k, x, env) if reads_variable(k, pi) else UNREAD)
+            pi_env = k.vals.push(pi_env, eval(k, x, env) if reads_variable(k, pi) else UNREAD)
             pi = k.exprs.gb(pi)
-        t = eval_part(k, pi, pi_env)
+        t = eval(k, pi, pi_env)
     return t
 
 
