@@ -42,7 +42,7 @@ comptime ENV_NONE: UInt32 = 0
 comptime FAR = 4
 
 
-# With `-D FAST_WHY`, print why each declaration is left.
+# With `-D FAST_WHY`, fast.mojo prints why each declaration is left.
 comptime FAST_WHY = is_defined["FAST_WHY"]()
 
 

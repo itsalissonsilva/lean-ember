@@ -1039,7 +1039,7 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     try:
         r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
     except:
-        raise Left("Nat operation too large")
+        raise Left("Nat operation too large, or no steps left")
     if r == NONE:
         return NONE
     # not `eval`: its cache outlives the declaration, and this expression does not
@@ -1200,7 +1200,7 @@ def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises Left -> Bool:
     try:
         return levels_equiv_counted(k, x, y)
     except:
-        raise Left("levels too large")
+        raise Left(SOFT_LIMIT)
 
 
 def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises Left -> Bool:
