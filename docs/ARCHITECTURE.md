@@ -229,20 +229,22 @@ file, so a failure in one reports the last line.
 - Theorem types must be propositions; safe declarations may not use unsafe or partial ones.
 - The checker requires the standard `Nat` inductive type with `Nat.zero` and `Nat.succ`.
   Each of the 14 native `Nat` operations is enabled only after its definition and its
-  transitive dependencies match the reference prelude of one supported Lean release (4.36.0
-  or 4.34.1) and the definition passes ordinary type checking. The comparison uses interned
-  expression structure and accepts any type-checked theorem proof of the same proposition.
-  Recursors are derived from the matched inductive declarations. An operation that differs
-  from every reference (an unsupported Lean release, or a modified definition) is not
-  rejected: it stays an ordinary definition, checked and unfolded like any other, and is
-  never reduced natively. An axiom, opaque or theorem with one of these names is still
-  rejected.
-- The native Nat references come from the `Init` exports of Lean 4.36.0 (the pinned one) and
-  Lean 4.34.1. In 4.34.1, `div`, `mod`, `land`, `shiftRight` and `gcd` have other
-  dependencies, and unfolding them on literals does not finish. To regenerate the references
-  from trusted toolchains, run `scripts/fetch-large.sh init init-4.34.1`, then run
-  `python3 scripts/gen_nat_reference.py ~/mojo-lean-data/init.ndjson ~/mojo-lean-data/init-4.34.1.ndjson > src/mojolean/nat_reference.mojo`.
-  Add a release by passing its `Init` export too.
+  transitive dependencies match the reference prelude of one supported Lean release (4.34.1,
+  4.36.0, 4.37.0 or 4.38.0-rc1) and the definition passes ordinary type checking. The
+  comparison uses interned expression structure and accepts any type-checked theorem proof of
+  the same proposition. Recursors are derived from the matched inductive declarations. An
+  operation that differs from every reference (an unsupported Lean release, or a modified
+  definition) is not rejected: it stays an ordinary definition, checked and unfolded like any
+  other, and is never reduced natively. An axiom, opaque or theorem with one of these names is
+  still rejected.
+- Unfolding `div`, `mod`, `gcd` or a bitwise operation on literals may not finish, so a release
+  whose definitions or their dependencies differ needs its own reference. Compared with 4.36.0,
+  these differ: `div`, `mod`, `gcd`, `shiftRight`, `land`, `lor` and `xor` in 4.34.1; `gcd`,
+  `land`, `lor` and `xor` in 4.37.0; all 14 in 4.38.0-rc1, where `PProd` and the exported
+  inductive fields change. To regenerate the references from trusted toolchains, run
+  `scripts/fetch-large.sh init init-4.34.1 init-4.37.0 init-4.38.0-rc1`, then pass the four
+  exports of `~/mojo-lean-data`, in that order, to `scripts/gen_nat_reference.py` and write its
+  output to `src/mojolean/nat_reference.mojo`. Add a release by passing its `Init` export too.
 - `Bool`, `Char.ofNat` and `String.ofList` are checked as in Lean4Lean (`primitives.mojo`):
   `Bool` must be the inductive type with `Bool.false` and `Bool.true`; `Char.ofNat` must be a
   safe definition of type `Nat → Char`, and `String.ofList` one of type `List Char → String`,
