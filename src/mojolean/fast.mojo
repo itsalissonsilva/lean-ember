@@ -197,6 +197,21 @@ def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     return pair(e, k.vals.drop(env, Int(count_trailing_zeros(k.exprs.reads(e)))))
 
 
+def root(mut k: Kernel, i: Int, levels: UInt32) raises Left -> UInt32:
+    """The environment for the terms of constant `i` with the universe arguments `levels`."""
+    var params = k.env.consts[i].params
+    var env = k.vals.root(params, levels)
+    if env != EMPTY32:
+        return env
+    walked(k, len(k.env.param_lists[Int(params)]))
+    ref names = k.env.param_lists[Int(params)]
+    var own = True  # each parameter stands for itself, as in ENV_NONE
+    for j in range(len(names)):
+        var l = k.lls.at(levels, j)
+        own = own and k.levels.k(l) == .PARAM and k.levels.ga(l) == names[j]
+    return k.vals.new_root(params, levels, own)
+
+
 def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises Left -> UInt32:
     """Level `l` with the universe arguments of `env`, as `LevelStore.instantiate`, but visiting a
     level shared by several others once."""
@@ -456,7 +471,8 @@ def new_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
                     raise Left("function expected")
         case .CONST:
             var i = Int(k.vals.ga(v))
-            r = eval(k, k.env.consts[i].type, k.vals.root(k.env.consts[i].params, k.vals.gb(v)))
+            var env = root(k, i, k.vals.gb(v))
+            r = eval(k, k.env.consts[i].type, env)
         case .PROJ:
             var s = k.vals.gb(v)
             var stype = value_type(k, s)
@@ -884,8 +900,8 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
         var nf = count_args(k, major)
         if nfields > nf:
             return NONE
-        var root_levels = head_levels(k, v)
-        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(k.env.consts[rec].params, root_levels))
+        var env = root(k, rec, head_levels(k, v))
+        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], env)
         var base = len(k.vals.stack)
         for q in range(nargs - 1, major_idx, -1):
             k.vals.stack.append(k.vals.arg(v, q))
@@ -1024,8 +1040,8 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
         var branch = reduce_cases_on(k, v, i)
         if branch != NONE:
             return branch
-    var root_levels = head_levels(k, v)
-    var f = eval(k, k.env.consts[i].value, k.vals.root(k.env.consts[i].params, root_levels))
+    var env = root(k, i, head_levels(k, v))
+    var f = eval(k, k.env.consts[i].value, env)
     var base = len(k.vals.stack)
     _ = push_args(k, v)
     return apply_stack(k, f, base)
