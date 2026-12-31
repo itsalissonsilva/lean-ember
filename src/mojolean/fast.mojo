@@ -696,9 +696,21 @@ def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
     k.vals.eager = saved
 
 
+@always_inline
 def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
-    """Check that `e` is well typed and has type `type`. A lambda is checked with the variable and
-    the type that comparing its type with `type` would use, so its body is typed once."""
+    """Check that `e` is well typed and has type `type`."""
+    var kind = k.exprs.k(e)
+    if kind == .LAM or kind == .LET:
+        return check_body(k, e, env0, type)
+    var t = check(k, e, scope(k, e, env0))
+    if not is_def_eq(k, type, t):
+        raise Left("type mismatch")
+
+
+@no_inline
+def check_body(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
+    """`check_has_type` for a lambda or `let`. A lambda is checked with the variable and the type
+    that comparing its type with `type` would use, so its body is typed once."""
     var kind = k.exprs.k(e)
     var env = scope(k, e, env0)
     if kind == .LAM and checked_type(k, e, env) == EMPTY32:
