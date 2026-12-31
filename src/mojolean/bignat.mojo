@@ -142,7 +142,12 @@ def nat_mul(a: BigNat, b: BigNat) -> BigNat:
     var smaller = min(len(a.limbs), len(b.limbs))
     if smaller < KARATSUBA_LIMBS:
         return _mul_schoolbook(a, b)
-    if smaller >= TRANSFORM_LIMBS and a.limbs[0] != 0 and b.limbs[0] != 0:
+    if smaller >= TRANSFORM_LIMBS:
+        var zeros_a = _low_zeros(a)
+        var zeros_b = _low_zeros(b)
+        if zeros_a + zeros_b > 0:  # common in powers of two
+            var product = nat_mul(_limbs(a, zeros_a, len(a.limbs)), _limbs(b, zeros_b, len(b.limbs)))
+            return nat_shl(product, 32 * (zeros_a + zeros_b))
         var limbs = transform_mul(a.limbs, b.limbs)
         _trim(limbs)
         return BigNat(limbs^)
@@ -161,6 +166,14 @@ def nat_mul(a: BigNat, b: BigNat) -> BigNat:
     var high = nat_mul(a1, b1)
     var middle = nat_sub(nat_sub(nat_mul(nat_add(a0, a1), nat_add(b0, b1)), low), high)
     return nat_add(nat_add(low, nat_shl(middle, 32 * half)), nat_shl(high, 64 * half))
+
+
+def _low_zeros(a: BigNat) -> Int:
+    """How many limbs of `a`, not zero, are zero below the lowest one that is not."""
+    var n = 0
+    while a.limbs[n] == 0:
+        n += 1
+    return n
 
 
 def _limbs(a: BigNat, start: Int, end: Int) -> BigNat:

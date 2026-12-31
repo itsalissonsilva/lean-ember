@@ -17,7 +17,7 @@ comptime ROOT: UInt64 = 1753635133440165772
 """A root of unity of order 2^32: 7^((P - 1) / 2^32)."""
 
 comptime BLOCK = 1 << 12
-"""Transforms of this size stay in the L1 cache; larger ones are split in two first."""
+"""Transforms of this size stay in the nearest caches; larger ones are split in two first."""
 
 
 @always_inline
@@ -49,7 +49,8 @@ def _mul(a: UInt64, b: UInt64) -> UInt64:
 
 
 def _twiddles(half: Int) -> List[UInt64]:
-    """w[i] for i < half, where w[0] = 1 and w[2^t + j] = w[j] * z for z of order 2^(t + 2)."""
+    """w[i] for i < half, where w[0] = 1 and w[2^t + j] = w[j] * z for z of order 2^(t + 2).
+    No root has an order over 2^32: a longer transform stops at the check of `roots`."""
     var roots = List[UInt64](length=33, fill=ROOT)  # roots[k] has order 2^k
     for k in range(31, -1, -1):
         roots[k] = _mul(roots[k + 1], roots[k + 1])
@@ -176,7 +177,7 @@ def transform_mul(a: List[UInt32], b: List[UInt32]) -> List[UInt32]:
     var carry: UInt64 = 0
     var pending: UInt64 = 0
     var have = 0
-    for i in range(size):
+    for i in range(digits):  # the coefficients above are zero
         carry += _mul(x.unsafe_get(i), scale)
         pending |= (carry & mask) << UInt64(have)
         carry >>= UInt64(bits)

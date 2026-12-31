@@ -10,6 +10,9 @@ import sys
 import tempfile
 
 
+P = 2**64 - 2**32 + 1  # the modulus of transform.mojo
+
+
 def gen(rng: random.Random) -> int:
     kind = rng.randrange(6)
     if kind == 0:
@@ -72,6 +75,14 @@ def expected(op: str, a: int, b: int) -> int:
         return (a > b) - (a < b)
     if op == "log2":
         return max(a.bit_length() - 1, 0)
+    if op == "ones":
+        return 1
+    if op == "padd":
+        return (a + b) % P
+    if op == "psub":
+        return (a - b) % P
+    if op == "pmul":
+        return a * b % P
     raise ValueError(op)
 
 
@@ -105,6 +116,11 @@ def main() -> int:
         cases += [("mul", a, b), ("mul", a, a), ("mul", a << rng.randrange(32, 9000), b)]
     for a, b in ((3, 20000), (2, 30000), (12, 9000), (2**64 - 1, 300)):
         cases.append(("pow", a, b))
+    # Transforms of many sizes and widths of digit, with every digit at its maximum.
+    for a, b in ((2500, 2500), (6399, 6400), (6400, 6400), (25000, 25000), (2500, 100000), (300000, 280000)):
+        cases.append(("ones", a, b))
+    edges = [x + d for x in (0, 2**31, 2**32, 2**33, 2**63, P - 2**32, P) for d in (-2, -1, 0, 1, 2) if 0 <= x + d < P]
+    cases += [(op, a, b) for op in ("padd", "psub", "pmul") for a in edges for b in edges]
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
         for op, a, b in cases:
             f.write(f"{op} {a} {b}\n")

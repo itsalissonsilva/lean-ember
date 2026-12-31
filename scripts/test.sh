@@ -31,7 +31,7 @@ unit_tests() {
   python3 tests/unit/test_engine.py build/mojolean build/mojolean-bug
 
   echo "== bignat"
-  mojo build -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
+  mojo build -D ASSERT=all -I src tests/unit/bignat_cli.mojo -o build/bignat_cli
   python3 tests/unit/test_bignat.py build/bignat_cli 3000
 
   echo "== hash maps"
