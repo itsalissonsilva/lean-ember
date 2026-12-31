@@ -924,18 +924,23 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UIn
     return k.vals.arg(c, n) if n < nargs else NONE
 
 
+@always_inline
 def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises Left -> UInt32:
     """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
     projection is reduced in the same way, not by `whnf`."""
-    var kind = k.vals.k(v)
-    if kind != .APP and kind != .PROJ:
+    ref row = k.vals.cells.at(v)
+    if row.kind != .APP and row.kind != .PROJ:
         return v
-    var hit = k.vals.cells.at(v).core_cheap if cheap else k.vals.cells.at(v).core
-    if hit != EMPTY32:
-        return hit
+    var hit = row.core_cheap if cheap else row.core
+    return hit if hit != EMPTY32 else new_core(k, v, cheap)
+
+
+@no_inline
+def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
+    """`whnf_core` for an application or projection whose result is not known."""
     enter(k)
     var r = v
-    match kind:
+    match k.vals.k(v):
         case .PROJ:
             var s = k.vals.gb(v)
             s = whnf_core(k, s, True) if cheap else whnf(k, s)
@@ -1067,15 +1072,19 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return constant(k, k.exprs.ga(r), k.exprs.gb(r))
 
 
+@always_inline
 def whnf(mut k: Kernel, v: UInt32) raises Left -> UInt32:
-    match k.vals.k(v):
+    ref row = k.vals.cells.at(v)
+    match row.kind:
         case .SORT | .NAT | .STR | .LOCAL | .LAM | .PI | .LAM_TYPE:
             return v
         case .CONST | .APP | .PROJ:
-            pass
-    var hit = k.vals.cells.at(v).full
-    if hit != EMPTY32:
-        return hit
+            return row.full if row.full != EMPTY32 else new_whnf(k, v)
+
+
+@no_inline
+def new_whnf(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`whnf` for a value whose result is not known."""
     enter(k)
     var t = v
     while True:
