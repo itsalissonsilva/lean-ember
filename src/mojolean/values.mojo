@@ -22,7 +22,7 @@ An environment is a cell (value of bound variable 0, rest), and ends in a root: 
 universe parameters are instantiated and their values, or ENV_NONE for the declaration's own.
 """
 
-from std.sys import get_defined_int, size_of
+from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.hashmap import U32Scratch, U64Scratch, EMPTY32
 from mojolean.pages import filled, push, with_capacity
@@ -40,6 +40,25 @@ comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
 
 comptime ENV_NONE: UInt32 = 0
 comptime FAR = 4
+
+
+# With `-D FAST_WHY`, print why each declaration is left.
+comptime FAST_WHY = is_defined["FAST_WHY"]()
+
+
+struct Left(Movable, Writable):
+    """Why the fast engine leaves a declaration. It is empty without `FAST_WHY`, so functions return
+    in registers: an `Error` takes 40 bytes, which each return writes even if there is none."""
+
+    var why: Array[StaticString, 1 if FAST_WHY else 0]
+
+    @always_inline
+    def __init__(out self, why: StaticString):
+        self.why = Array[StaticString, 1 if FAST_WHY else 0](fill=why)
+
+    def write_to(self, mut writer: Some[Writer]):
+        comptime if FAST_WHY:
+            writer.write(self.why[0])
 
 
 enum ValueKind(Equatable, TrivialRegisterPassable):
@@ -509,10 +528,10 @@ struct ValueStore(Movable):
         return self.steps(at, left)
 
     @always_inline
-    def bound(self, env: UInt32, i: UInt32) raises -> UInt32:
+    def bound(self, env: UInt32, i: UInt32) raises Left -> UInt32:
         """The value of bound variable `i`. There may be none: the value of an unsafe or partial
         definition is checked last, so it can be unfolded with loose variables."""
         var at = self.drop(env, Int(i))
         if self.is_root(at):
-            raise Error("loose bound variable")
+            raise Left("loose bound variable")
         return self.envs.at(at).a
