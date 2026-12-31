@@ -238,10 +238,10 @@ file, so a failure in one reports the last line.
   other, and is never reduced natively. An axiom, opaque or theorem with one of these names is
   still rejected.
 - Unfolding `div`, `mod`, `gcd` or a bitwise operation on literals may not finish, so a release
-  whose definitions or their dependencies differ needs its own reference. From Lean 4.36.0 differ
-  `div`, `mod`, `gcd`, `shiftRight` and the bitwise operations in 4.34.1; `land`, `lor`, `xor` and
-  `gcd` in 4.37.0; and all of them in 4.38.0-rc1, where `PProd` and the exported inductive fields
-  change. To regenerate the references from trusted toolchains, run
+  whose definitions or their dependencies differ needs its own reference. Compared with 4.36.0,
+  these differ: `div`, `mod`, `gcd`, `shiftRight`, `land`, `lor` and `xor` in 4.34.1; `gcd`,
+  `land`, `lor` and `xor` in 4.37.0; all 14 in 4.38.0-rc1, where `PProd` and the exported
+  inductive fields change. To regenerate the references from trusted toolchains, run
   `scripts/fetch-large.sh init init-4.34.1 init-4.37.0 init-4.38.0-rc1`, then pass the four
   exports of `~/mojo-lean-data`, in that order, to `scripts/gen_nat_reference.py` and write its
   output to `src/mojolean/nat_reference.mojo`. Add a release by passing its `Init` export too.

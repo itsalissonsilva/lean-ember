@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that the native Nat reducer covers every Lean release with a built-in reference.
+"""Check native Nat reduction on exports of Lean 4.34.1 and 4.37.0.
 
 `data/nat-literals-lean-4.34.1.ndjson` is a Lean 4.34.1 export of
 
