@@ -34,6 +34,14 @@ def gen_large(rng: random.Random) -> int:
     return rng.getrandbits(64) << bits | rng.getrandbits(64)
 
 
+def gen_huge(rng: random.Random) -> int:
+    """An odd number large enough for a transform (TRANSFORM_LIMBS): random or nearly all ones."""
+    bits = rng.choice([80032, 131072, 131073, rng.randrange(80032, 200000)])
+    if rng.randrange(2):
+        return rng.getrandbits(bits) | 1 << (bits - 1) | 1
+    return 2**bits - 1 - (rng.randrange(2) << rng.randrange(1, bits))
+
+
 def expected(op: str, a: int, b: int) -> int:
     if op == "add":
         return a + b
@@ -92,6 +100,9 @@ def main() -> int:
         shift = rng.randrange(8000, 20000)
         cases.append(("mul", gen_large(rng) << shift, gen_large(rng)))
         cases.append(("mul", gen_large(rng), gen_large(rng) << shift))
+    for _ in range(count // 300):
+        a, b = gen_huge(rng), gen_huge(rng)
+        cases += [("mul", a, b), ("mul", a, a), ("mul", a << rng.randrange(32, 9000), b)]
     for a, b in ((3, 20000), (2, 30000), (12, 9000), (2**64 - 1, 300)):
         cases.append(("pow", a, b))
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
