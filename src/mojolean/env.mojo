@@ -129,7 +129,7 @@ comptime NO_LIMIT = Int(1) << 62
 struct Env(Movable):
     var consts: List[ConstInfo]
     var by_name: U32Map
-    var param_lists: List[List[UInt32]]  # of universe parameters; empty for one that only starts others
+    var param_lists: List[List[UInt32]]  # of universe parameters; empty if only a prefix of others
     var param_ids: U64Map  # (number of a list, one more name) -> number of the longer list
     var quot_added: Int  # quotient constants added so far, in the order of `QuotKind`
     var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce

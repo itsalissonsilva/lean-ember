@@ -12,7 +12,7 @@ def main() raises:
         v.clear()
         var envs: List[UInt32] = [ENV_NONE, v.root(3, 1), v.root(3, 2), v.root(4, 1)]
         assert_equal(v.root(3, 1), envs[1])
-        assert_equal(v.root_index(envs[2]), 3)
+        assert_equal(v.root_params(envs[2]), 3)
         assert_equal(v.root_levels(envs[2]), 2)
         var roots = envs.copy()
         var values: List[List[UInt32]] = [[], [], [], []]  # of each, the last one first

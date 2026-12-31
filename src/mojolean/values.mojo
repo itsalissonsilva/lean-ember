@@ -18,8 +18,8 @@ checking.
 
 LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no expression spells.
 
-An environment is a cell (value of bound variable 0, rest), and ends in a root: the constant whose
-universe parameters are instantiated and their values, or ENV_NONE for the declaration's own.
+An environment is a cell (value of bound variable 0, rest), and ends in a root: a list of universe
+parameters and their values, or ENV_NONE for the declaration's own.
 """
 
 from std.sys import get_defined_int, is_defined, size_of
