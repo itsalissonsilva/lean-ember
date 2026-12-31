@@ -215,12 +215,12 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises Left -> UInt32:
         case .ZERO:
             pass
         case .PARAM:
-            ref lparams = k.env.consts[k.vals.root_index(root)].lparams
+            ref lparams = k.env.param_lists[Int(k.vals.root_params(root))]
             for i in range(len(lparams)):
                 if lparams[i] == a:
                     r = k.lls.at(k.vals.root_levels(root), i)
                     break
-            walked(k, len(k.env.consts[k.vals.root_index(root)].lparams))
+            walked(k, len(k.env.param_lists[Int(k.vals.root_params(root))]))
         case .SUCC:
             r = k.levels.succ(level_in(k, a, root))
         case .MAX | .IMAX:
@@ -445,7 +445,7 @@ def value_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
                     raise Left("function expected")
         case .CONST:
             var i = Int(k.vals.ga(v))
-            r = eval(k, k.env.consts[i].type, k.vals.root(UInt32(i), k.vals.gb(v)))
+            r = eval(k, k.env.consts[i].type, k.vals.root(k.env.consts[i].params, k.vals.gb(v)))
         case .PROJ:
             var s = k.vals.gb(v)
             var stype = value_type(k, s)
@@ -860,7 +860,7 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
         if nfields > nf:
             return NONE
         var root_levels = head_levels(k, v)
-        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(UInt32(rec), root_levels))
+        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], k.vals.root(k.env.consts[rec].params, root_levels))
         var base = len(k.vals.stack)
         for q in range(nargs - 1, major_idx, -1):
             k.vals.stack.append(k.vals.arg(v, q))
@@ -995,7 +995,7 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
         if branch != NONE:
             return branch
     var root_levels = head_levels(k, v)
-    var f = eval(k, k.env.consts[i].value, k.vals.root(UInt32(i), root_levels))
+    var f = eval(k, k.env.consts[i].value, k.vals.root(k.env.consts[i].params, root_levels))
     var base = len(k.vals.stack)
     _ = push_args(k, v)
     return apply_stack(k, f, base)
