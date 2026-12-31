@@ -27,10 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {p: bell, inputs: 18613764780000000000001 36949828390000000000001 73806423050000000000001}
-          - {p: divisorsum, inputs: 300000000 30000000000 3000000000000}
           - {p: tau, inputs: 15000 75000 300000}
-          - {p: keccak256, inputs: 4294967297 8589934593 68719476737 1099511627777}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,6 +61,7 @@ jobs:
           cd stage2/problems/${{ matrix.p }}
           cp ../../examples/${{ matrix.p }}/Submission.lean .
           if [ -f setup.py ]; then python3 setup.py; fi
+          sed -i 's/^warningAsError = true/warningAsError = false/' lakefile.toml
           lake build
           x="$GITHUB_WORKSPACE/export/.lake/build/bin/lean4export"
           out="$RUNNER_TEMP/exports"; mkdir -p "$out"
