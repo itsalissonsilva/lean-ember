@@ -28,6 +28,9 @@ jobs:
       matrix:
         include:
           - {p: tau, inputs: 15000 75000 300000}
+          - {p: bell, inputs: 18613764780000000000001 36949828390000000000001 73806423050000000000001}
+          - {p: divisorsum, inputs: 300000000 30000000000 3000000000000}
+          - {p: keccak256, inputs: 4294967297 8589934593 68719476737 1099511627777}
     steps:
       - uses: actions/checkout@v7
         with:
