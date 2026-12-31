@@ -16,9 +16,9 @@ and `data/nat-literals-lean-4.37.0.ndjson` a Lean 4.37.0 export of
           + (((1 <<< 65536) + 12345) ^^^ ((1 <<< 65536) + (1 <<< 100))) % 1000003 = 1581110 := by
       rfl
 
-Without the reference of their release, operations of each are unfolded on these literals and do
-not finish: the recursion exhausts the stack or memory. The address-space cap keeps a failing run
-from taking the machine's memory; the native run needs far less.
+Without the reference of its release, each export has operations that are unfolded on these
+literals and do not finish: the recursion exhausts the stack or memory. The address-space cap
+keeps a failing run from taking the machine's memory; the native run needs far less.
 """
 
 import resource

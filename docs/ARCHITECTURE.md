@@ -232,15 +232,16 @@ file, so a failure in one reports the last line.
   transitive dependencies match the reference prelude of one supported Lean release (4.34.1,
   4.36.0, 4.37.0 or 4.38.0-rc1) and the definition passes ordinary type checking. The
   comparison uses interned expression structure and accepts any type-checked theorem proof of
-  the same proposition. Recursors are derived from the matched inductive declarations. An operation that differs
-  from every reference (an unsupported Lean release, or a modified definition) is not
-  rejected: it stays an ordinary definition, checked and unfolded like any other, and is
-  never reduced natively. An axiom, opaque or theorem with one of these names is still
-  rejected.
+  the same proposition. Recursors are derived from the matched inductive declarations. An
+  operation that differs from every reference (an unsupported Lean release, or a modified
+  definition) is not rejected: it stays an ordinary definition, checked and unfolded like any
+  other, and is never reduced natively. An axiom, opaque or theorem with one of these names is
+  still rejected.
 - Unfolding `div`, `mod`, `gcd` or a bitwise operation on literals may not finish, so a release
-  whose definitions or their dependencies differ needs its own reference: `div`, `mod`, `land`,
-  `shiftRight` and `gcd` in 4.34.1; `land`, `lor`, `xor` and `gcd` in 4.37.0, which 4.38.0-rc1
-  keeps with other inductive fields. To regenerate the references from trusted toolchains, run
+  whose definitions or their dependencies differ needs its own reference. From Lean 4.36.0 differ
+  `div`, `mod`, `gcd`, `shiftRight` and the bitwise operations in 4.34.1; `land`, `lor`, `xor` and
+  `gcd` in 4.37.0; and all of them in 4.38.0-rc1, where `PProd` and the exported inductive fields
+  change. To regenerate the references from trusted toolchains, run
   `scripts/fetch-large.sh init init-4.34.1 init-4.37.0 init-4.38.0-rc1`, then pass the four
   exports of `~/mojo-lean-data`, in that order, to `scripts/gen_nat_reference.py` and write its
   output to `src/mojolean/nat_reference.mojo`. Add a release by passing its `Init` export too.
