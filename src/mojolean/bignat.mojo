@@ -3,11 +3,15 @@
 Representation: little-endian base-2^32 limbs with no leading zero limbs, so
 zero is the empty list and equal values have equal limb lists. All operations
 return fresh values. The algorithms are textbook (schoolbook and Karatsuba
-multiplication, Knuth algorithm D for division); they are part of the trusted
-base and are tested against Python integers in tests/unit/test_bignat.py.
+multiplication, a transform for the largest numbers in transform.mojo, Knuth
+algorithm D for division); they are part of the trusted base and are tested
+against Python integers in tests/unit/test_bignat.py.
 """
 
+from std.sys import get_defined_int
+
 from mojolean.json import char
+from mojolean.transform import transform_mul
 
 
 @fieldwise_init
@@ -130,9 +134,23 @@ comptime KARATSUBA_LIMBS = 256
 are of similar size."""
 
 
+comptime TRANSFORM_LIMBS = get_defined_int["TRANSFORM_LIMBS", 2500]()
+"""The size of the smaller factor from which a transform is faster."""
+
+
 def nat_mul(a: BigNat, b: BigNat) -> BigNat:
-    if min(len(a.limbs), len(b.limbs)) < KARATSUBA_LIMBS:
+    var smaller = min(len(a.limbs), len(b.limbs))
+    if smaller < KARATSUBA_LIMBS:
         return _mul_schoolbook(a, b)
+    if smaller >= TRANSFORM_LIMBS:
+        var zeros_a = _low_zeros(a)
+        var zeros_b = _low_zeros(b)
+        if zeros_a + zeros_b > 0:  # common in powers of two
+            var product = nat_mul(_limbs(a, zeros_a, len(a.limbs)), _limbs(b, zeros_b, len(b.limbs)))
+            return nat_shl(product, 32 * (zeros_a + zeros_b))
+        var limbs = transform_mul(a.limbs, b.limbs)
+        _trim(limbs)
+        return BigNat(limbs^)
     # With a = a1 * B + a0 and b = b1 * B + b0, where B = 2^(32 * half), the middle term
     # a1 * b0 + a0 * b1 is (a0 + a1) * (b0 + b1) - a0 * b0 - a1 * b1: three products, not four.
     var half = max(len(a.limbs), len(b.limbs)) // 2
@@ -148,6 +166,14 @@ def nat_mul(a: BigNat, b: BigNat) -> BigNat:
     var high = nat_mul(a1, b1)
     var middle = nat_sub(nat_sub(nat_mul(nat_add(a0, a1), nat_add(b0, b1)), low), high)
     return nat_add(nat_add(low, nat_shl(middle, 32 * half)), nat_shl(high, 64 * half))
+
+
+def _low_zeros(a: BigNat) -> Int:
+    """How many limbs of `a`, not zero, are zero below the lowest one that is not."""
+    var n = 0
+    while a.limbs[n] == 0:
+        n += 1
+    return n
 
 
 def _limbs(a: BigNat, start: Int, end: Int) -> BigNat:

@@ -12,7 +12,7 @@ declarations before it. The first failure rejects the file.
 | Term representation | Hash-consed nodes of 16 bytes, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
 | Binding | Locally nameless (de Bruijn bound variables, free variables for opened binders) | Same as the reference kernel, so the port stays faithful. |
 | Caches | Flat open-addressing `UInt32`/`UInt64` maps (`hashmap.mojo`) | Mojo's general `Dict` was the main constant-factor cost; replacing it halved the run time. |
-| Big numbers | Own `BigNat` (base 2^32, Karatsuba, Knuth algorithm D), differentially tested against Python | Mojo has no standard bignum; GMP via FFI is a possible later swap. |
+| Big numbers | Own `BigNat` (base 2^32, Karatsuba, a number-theoretic transform from 80,000 bits, Knuth algorithm D), differentially tested against Python | Mojo has no standard bignum; GMP via FFI is a possible later swap. |
 | Universe levels | C++ kernel normalization as a fast path, plus a complete decision procedure | Lean 4.36 exports need `imax 1 u = u`-style equalities that the old normalization misses. The complete check splits on whether parameters under `imax` are zero. |
 | Untrusted export data | Recursors, quotient types, `isRec`/`isReflexive`, constructor metadata are derived by the checker and only compared with the export | Nothing the export claims about generated declarations is believed. |
 | Unsupported input | Exit 2 (decline) with a reason | Never an unchecked acceptance. |
@@ -25,6 +25,7 @@ declarations before it. The first failure rejects the file.
 | `hashmap.mojo` | `U32Map`, `U64Map` |
 | `pages.mojo` | Large lists and tables in huge pages, and memory shared with worker processes |
 | `bignat.mojo` | Arbitrary-precision naturals |
+| `transform.mojo` | Products of very large numbers |
 | `env.mojo` | `ConstInfo`, `Env` |
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |

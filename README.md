@@ -98,6 +98,7 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Normalization by evaluation for definitional equality (the technique behind the fastest Arena checkers), as a separate engine that can only accept ([#76](https://github.com/itsalissonsilva/lean-ember/issues/76)). It is on by default; `--engine base` turns it off. See [the results](docs/RESULTS.md#lean-4380-rc1-fast-engine) and [the design](docs/NBE.md).
 - [x] In the fast engine, compare the arguments of two applications of one constant before reducing them (−29% instructions on the first 138,000 declarations of Mathlib).
 - [x] Multiply large numbers 64 bits at a time and with Karatsuba's method: `3^354294` takes 15 ms, not 117. Some proofs in Mathlib compute such powers.
+- [x] Multiply numbers from 80,000 bits with a number-theoretic transform: two numbers of 9.6 million bits take 0.11 s, not 1.6.
 - [x] Keep each expression in 16 bytes, with the variables that it reads, so that evaluating it waits less for memory (−14% cycles on the same declarations).
 - [x] Read an argument that is a bound variable without the general evaluation (−2% instructions on the same declarations).
 - [x] Keep the arguments of an application together, not in a chain of applications to one argument (full Mathlib in 14% less time, 8% with `--jobs 4`).
