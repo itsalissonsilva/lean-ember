@@ -10,12 +10,12 @@ Raising, like answering False, only means that the declaration is left.
 
 from std.bit import count_leading_zeros, count_trailing_zeros
 from std.sys import get_defined_int, is_defined
-from mojolean.kernel import Kernel
+from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.hashmap import EMPTY32
 from mojolean.store import NONE
 from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
-from mojolean.values import CONST_SLOTS, ENV_NONE, Evaluated, pair
+from mojolean.values import CONST_SLOTS, ENV_NONE, FAST_WHY, Evaluated, Left, pair
 from mojolean.tc import (
     ATTEMPT_STEPS,
     LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
@@ -35,9 +35,6 @@ comptime ENGINES_DISAGREE = "only the fast engine accepts this declaration: "
 
 # A planted bug, for tests/unit/test_engine.py: the fast engine accepts everything.
 comptime FAST_BUG = is_defined["FAST_BUG"]()
-
-# With `-D FAST_WHY`, print why each declaration is left.
-comptime FAST_WHY = is_defined["FAST_WHY"]()
 
 # The work of one declaration, and its recursion, which must fit in the default 8 MiB stack. A lower
 # limit leaves large proofs to tc.mojo, where they cost more; a higher one wastes more on the rest.
@@ -90,31 +87,39 @@ def fast_accepts(
     return accepted
 
 
-def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool) raises:
+def check_declaration(mut k: Kernel, type: UInt32, value: UInt32, theorem: Bool) raises Left:
     var level = check_sort(k, type, ENV_NONE)
     if theorem and not k.levels.is_always_zero(level):
-        raise Error("theorem type is not a proposition")
+        raise Left("theorem type is not a proposition")
     if value != NONE:
         check_has_type(k, value, ENV_NONE, eval(k, type, ENV_NONE))
 
 
 @always_inline
-def walked(mut k: Kernel, n: Int) raises:
-    """Count a loop that visits `n` things."""
-    if n >= WALK:
-        k.charge(n // WALK)
+def charge(mut k: Kernel, n: Int) raises Left:
+    """As `Kernel.charge`, but raising `Left`."""
+    k.steps += n
+    if k.steps > k.step_limit:
+        raise Left(SOFT_LIMIT)
 
 
 @always_inline
-def enter(mut k: Kernel) raises:
+def walked(mut k: Kernel, n: Int) raises Left:
+    """Count a loop that visits `n` things."""
+    if n >= WALK:
+        charge(k, n // WALK)
+
+
+@always_inline
+def enter(mut k: Kernel) raises Left:
     """Count a step, the values made since the last one, and a level of recursion. The caller
     subtracts the level when it returns."""
     var size = k.vals.size()
-    k.charge(1 + size - k.vals.counted)
+    charge(k, 1 + size - k.vals.counted)
     k.vals.counted = size
     k.vals.depth += 1
     if k.vals.depth > MAX_DEPTH:
-        raise Error("too deep")
+        raise Left("too deep")
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +193,7 @@ def memo_key(mut k: Kernel, e: UInt32, env: UInt32) -> UInt64:
     return pair(e, k.vals.drop(env, Int(count_trailing_zeros(k.exprs.reads(e)))))
 
 
-def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
+def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises Left -> UInt32:
     """Level `l` with the universe arguments of `env`, as `LevelStore.instantiate`, but visiting a
     level shared by several others once."""
     var root = k.vals.env_root(env)
@@ -223,7 +228,7 @@ def level_in(mut k: Kernel, l: UInt32, env: UInt32) raises -> UInt32:
     return r
 
 
-def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
+def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises Left -> UInt32:
     """`level_in` for a list of levels."""
     var root = k.vals.env_root(env)
     if root == ENV_NONE or not k.lls.has_param(ll):
@@ -244,18 +249,18 @@ def levels_in(mut k: Kernel, ll: UInt32, env: UInt32) raises -> UInt32:
     return r
 
 
-def constant(mut k: Kernel, name: UInt32, ll: UInt32) raises -> UInt32:
+def constant(mut k: Kernel, name: UInt32, ll: UInt32) raises Left -> UInt32:
     """The value of a constant, which must be visible and get as many levels as it takes."""
     var i = k.env.find(name)
     if i < 0:
-        raise Error("unknown constant")
+        raise Left("unknown constant")
     if len(k.env.consts[i].lparams) != k.lls.size(ll):
-        raise Error("wrong number of universe levels")
+        raise Left("wrong number of universe levels")
     return k.vals.const(UInt32(i), ll)
 
 
 @always_inline
-def variable(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+def variable(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     """The value of the bound variable `e`."""
     var i = k.exprs.ga(e)
     walked(k, Int(i))
@@ -263,7 +268,7 @@ def variable(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
 
 
 @always_inline
-def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     """`eval` for terms that are often a variable or a constant. On `std`, over a third of the terms
     looked up are constants, nearly all known: a small memo of their own answers without a call."""
     var kind = k.exprs.k(e)
@@ -282,7 +287,7 @@ def eval_part(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
     return eval(k, e, env)
 
 
-def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
+def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     """The value of `e` in `env0`, with beta and `let` reduced at its head and in its arguments."""
     var kind = k.exprs.k(e)
     if kind == .BVAR:
@@ -327,13 +332,13 @@ def eval(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         case .STR:
             r = k.vals.str(k.exprs.ga(e))
         case .BVAR | .FVAR | .LAM | .PI:
-            raise Error("unexpected expression")
+            raise Left("unexpected expression")
     k.vals.depth -= 1
     k.vals.evaluated.unsafe_set(slot, Evaluated(key, r))
     return r
 
 
-def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
+def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises Left -> UInt32:
     """Apply `f0` to the arguments on the stack above `base`, removing them."""
     var f = f0
     while len(k.vals.stack) > base:
@@ -351,7 +356,7 @@ def apply_stack(mut k: Kernel, f0: UInt32, base: Int) raises -> UInt32:
     return f
 
 
-def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
+def push_args(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """Put the arguments of `v` on the stack, and return its head."""
     if k.vals.k(v) != .APP:
         return v
@@ -360,12 +365,12 @@ def push_args(mut k: Kernel, v: UInt32) raises -> UInt32:
     return k.vals.ga(v)
 
 
-def apply(mut k: Kernel, f: UInt32, x: UInt32) raises -> UInt32:
+def apply(mut k: Kernel, f: UInt32, x: UInt32) raises Left -> UInt32:
     k.vals.stack.append(x)
     return apply_stack(k, f, len(k.vals.stack) - 1)
 
 
-def apply_range(mut k: Kernel, f: UInt32, v: UInt32, start: Int, end: Int) raises -> UInt32:
+def apply_range(mut k: Kernel, f: UInt32, v: UInt32, start: Int, end: Int) raises Left -> UInt32:
     """Apply `f` to the arguments of `v` from `start` to `end`."""
     var base = len(k.vals.stack)
     walked(k, end - start)
@@ -374,36 +379,36 @@ def apply_range(mut k: Kernel, f: UInt32, v: UInt32, start: Int, end: Int) raise
     return apply_stack(k, f, base)
 
 
-def open(mut k: Kernel, v: UInt32, x: UInt32) raises -> UInt32:
+def open(mut k: Kernel, v: UInt32, x: UInt32) raises Left -> UInt32:
     """The body of a lambda or Pi value with `x` as its variable."""
     var r = eval(k, k.exprs.gb(k.vals.ga(v)), k.vals.push(k.vals.gb(v), x))
     return value_type(k, r) if k.vals.k(v) == .LAM_TYPE else r
 
 
-def domain(mut k: Kernel, v: UInt32) raises -> UInt32:
+def domain(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The domain of a lambda or Pi value."""
     return eval(k, k.exprs.ga(k.vals.ga(v)), k.vals.gb(v))
 
 
 @always_inline
-def head(mut k: Kernel, v: UInt32) raises -> UInt32:
+def head(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return k.vals.ga(v) if k.vals.k(v) == .APP else v
 
 
-def head_levels(mut k: Kernel, v: UInt32) raises -> UInt32:
+def head_levels(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The universe arguments of the constant at the head of `v`."""
     var f = head(k, v)
     return k.vals.gb(f)
 
 
-def head_const(mut k: Kernel, v: UInt32) raises -> Int:
+def head_const(mut k: Kernel, v: UInt32) raises Left -> Int:
     """The index in the environment of the constant at the head of `v`, or -1."""
     var f = head(k, v)
     return Int(k.vals.ga(f)) if k.vals.k(f) == .CONST else -1
 
 
 @always_inline
-def count_args(mut k: Kernel, v: UInt32) raises -> Int:
+def count_args(mut k: Kernel, v: UInt32) raises Left -> Int:
     """How many arguments `v` has, for a loop that reads them with `k.vals.arg`."""
     if k.vals.k(v) != .APP:
         return 0
@@ -417,7 +422,7 @@ def count_args(mut k: Kernel, v: UInt32) raises -> Int:
 # ---------------------------------------------------------------------------
 
 
-def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
+def value_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The type of the well-typed value `v`."""
     var kind = k.vals.k(v)
     if kind == .LOCAL:
@@ -447,7 +452,7 @@ def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
                 elif k.vals.k(r) == .LAM_TYPE:
                     r = open(k, r, k.vals.stack.pop())
                 else:
-                    raise Error("function expected")
+                    raise Left("function expected")
         case .CONST:
             var i = Int(k.vals.ga(v))
             r = eval(k, k.env.consts[i].type, k.vals.root(UInt32(i), k.vals.gb(v)))
@@ -467,52 +472,52 @@ def value_type(mut k: Kernel, v: UInt32) raises -> UInt32:
             var b = open(k, v, k.vals.local(k.vals.dep(v), d))
             r = k.vals.sort(k.levels.imax_simp(u, sort_of(k, b)))
         case .LOCAL | .LAM:
-            raise Error("unexpected value")
+            raise Left("unexpected value")
     k.vals.depth -= 1
     k.vals.cells.at(v).type = r
     return r
 
 
-def sort_level(mut k: Kernel, t: UInt32) raises -> UInt32:
+def sort_level(mut k: Kernel, t: UInt32) raises Left -> UInt32:
     """The level of the sort that `t` reduces to."""
     var s = whnf(k, t)
     if k.vals.k(s) != .SORT:
-        raise Error("type expected")
+        raise Left("type expected")
     return k.vals.ga(s)
 
 
-def sort_of(mut k: Kernel, t: UInt32) raises -> UInt32:
+def sort_of(mut k: Kernel, t: UInt32) raises Left -> UInt32:
     """The level of the type of the type `t`."""
     return sort_level(k, value_type(k, t))
 
 
-def is_prop(mut k: Kernel, t: UInt32) raises -> Bool:
+def is_prop(mut k: Kernel, t: UInt32) raises Left -> Bool:
     return k.levels.is_always_zero(sort_of(k, t))
 
 
-def whnf_pi(mut k: Kernel, t: UInt32) raises -> UInt32:
+def whnf_pi(mut k: Kernel, t: UInt32) raises Left -> UInt32:
     var r = t if k.vals.is_pi(t) else whnf(k, t)
     if not k.vals.is_pi(r):
-        raise Error("function expected")
+        raise Left("function expected")
     return r
 
 
-def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> UInt32:
+def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises Left -> UInt32:
     """The type of a projection of `s : stype`, with every check of `infer_proj`."""
     var sname = k.vals.struct_name(field)
     var idx = k.vals.field_index(field)
     var type = whnf(k, stype)
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].name != sname:
-        raise Error("invalid projection: structure type mismatch")
+        raise Left("invalid projection: structure type mismatch")
     if k.env.consts[i].kind != .INDUCT or len(k.env.consts[i].ctors) != 1:
-        raise Error("invalid projection: not a structure")
+        raise Left("invalid projection: not a structure")
     if k.lean_438_rules and not k.env.consts[i].has_projections:
-        raise Error("invalid projection: inductive type does not have projections")
+        raise Left("invalid projection: inductive type does not have projections")
     var nargs = count_args(k, type)
     var nparams = k.env.consts[i].num_params
     if nargs != nparams + k.env.consts[i].num_indices:
-        raise Error("invalid projection: wrong number of arguments")
+        raise Left("invalid projection: wrong number of arguments")
     var levels = head_levels(k, type)
     var c = constant(k, k.env.consts[i].ctors[0], levels)
     var r = value_type(k, c)
@@ -524,11 +529,11 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises -> 
         r = whnf_pi(k, r)
         if maybe_prop and reads_variable(k, k.vals.ga(r)):
             if not is_prop(k, domain(k, r)):
-                raise Error("invalid projection: dependent data field of a proposition")
+                raise Left("invalid projection: dependent data field of a proposition")
         r = open(k, r, k.vals.proj(k.vals.field(sname, UInt32(j)), s))
     var d = domain(k, whnf_pi(k, r))
     if maybe_prop and not is_prop(k, d):
-        raise Error("invalid projection: data field of a proposition")
+        raise Left("invalid projection: data field of a proposition")
     return d
 
 
@@ -561,7 +566,7 @@ def remember_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32):
         k.vals.checked.put(key, type)
 
 
-def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
+def check(mut k: Kernel, e: UInt32, env0: UInt32) raises Left -> UInt32:
     """The type of `e`, after checking that it is well typed. `env0` gives each bound variable a
     variable of its type, or its definition if a `let` binds it."""
     var kind = k.exprs.k(e)
@@ -594,54 +599,54 @@ def check(mut k: Kernel, e: UInt32, env0: UInt32) raises -> UInt32:
         case .SORT:
             var l = k.exprs.ga(e)
             if not k.level_params_ok(l):
-                raise Error("undefined universe level parameter")
+                raise Left("undefined universe level parameter")
             r = k.vals.sort(k.levels.succ(l))
         case .NAT:
             if not k.nat_validated:
-                raise Error("Nat literal without a validated Nat")
+                raise Left("Nat literal without a validated Nat")
             r = constant(k, k.n_Nat, 0)
         case .STR:
             if not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):
-                raise Error("String literal without its primitives")
+                raise Left("String literal without its primitives")
             r = constant(k, k.n_String, 0)
         case .PROJ:
             var stype = check(k, k.exprs.gc(e), env)
             var s = eval(k, k.exprs.gc(e), env)
             r = proj_type(k, k.vals.field(k.exprs.ga(e), k.exprs.gb(e)), s, stype)
         case .BVAR | .FVAR:
-            raise Error("unexpected expression")
+            raise Left("unexpected expression")
     k.vals.depth -= 1
     remember_type(k, e, env, r)
     return r
 
 
-def check_sort(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+def check_sort(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     """Check that `e` is a type, and return the level of its sort."""
     return sort_level(k, check(k, e, env))
 
 
-def check_constant(mut k: Kernel, e: UInt32) raises -> UInt32:
+def check_constant(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     var ll = k.exprs.gb(e)
     var v = constant(k, k.exprs.ga(e), ll)
     ref c = k.env.consts[Int(k.vals.ga(v))]
     if c.safety == .UNSAFE and k.safety != .UNSAFE:
-        raise Error("unsafe constant")
+        raise Left("unsafe constant")
     if c.kind == .DEFN and c.safety == .PARTIAL and k.safety == .SAFE:
-        raise Error("partial constant")
+        raise Left("partial constant")
     for i in range(k.lls.size(ll)):
         if not k.level_params_ok(k.lls.at(ll, i)):
-            raise Error("undefined universe level parameter")
+            raise Left("undefined universe level parameter")
     return value_type(k, v)
 
 
-def check_let(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+def check_let(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     """Check the type and the value of a `let`, and return the environment of its body."""
     _ = check_sort(k, k.exprs.ga(e), env)
     check_has_type(k, k.exprs.gb(e), env, eval(k, k.exprs.ga(e), env))
     return k.vals.push(env, eval(k, k.exprs.gb(e), env))
 
 
-def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises -> UInt32:
+def check_app(mut k: Kernel, e: UInt32, env: UInt32) raises Left -> UInt32:
     var base = len(k.vals.pending)
     var f = e
     var t = EMPTY32
@@ -680,18 +685,18 @@ def reads_variable(mut k: Kernel, e: UInt32) -> Bool:
     return k.exprs.reads(body) & 1 == 1
 
 
-def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises:
+def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
     if not k.is_app_of_arity(e, k.n_eagerReduce, 2):
         return check_has_type(k, e, env, type)
     var t = check(k, e, env)
     var saved = k.vals.eager
     k.vals.eager = True
     if not is_def_eq(k, type, t):
-        raise Error("type mismatch")
+        raise Left("type mismatch")
     k.vals.eager = saved
 
 
-def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
+def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
     """Check that `e` is well typed and has type `type`. A lambda is checked with the variable and
     the type that comparing its type with `type` would use, so its body is typed once."""
     var kind = k.exprs.k(e)
@@ -703,7 +708,7 @@ def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
             _ = check_sort(k, k.exprs.ga(e), env)
             var d = eval(k, k.exprs.ga(e), env)
             if not is_def_eq(k, domain(k, t), d):
-                raise Error("type mismatch")
+                raise Left("type mismatch")
             var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
             check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
             k.vals.depth -= 1
@@ -716,7 +721,7 @@ def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises:
         return
     var t = check(k, e, env)
     if not is_def_eq(k, type, t):
-        raise Error("type mismatch")
+        raise Left("type mismatch")
 
 
 # ---------------------------------------------------------------------------
@@ -739,22 +744,22 @@ def is_name(k: Kernel, v: UInt32, name: UInt32) -> Bool:
     return k.vals.k(v) == .CONST and k.env.consts[Int(k.vals.ga(v))].name == name
 
 
-def nat_pred(mut k: Kernel, v: UInt32) raises -> UInt32:
+def nat_pred(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The predecessor of a Nat literal, which must not be zero."""
     var n = k.nat_at(k.vals.ga(v))
-    k.charge(n.bit_length() // 64)
+    charge(k, n.bit_length() // 64)
     return k.vals.nat(k.intern_nat(nat_sub(n, BigNat.from_u64(1))))
 
 
-def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
+def nat_lit_to_ctor(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     if k.nat_is_zero(k.vals.ga(v)):
         return constant(k, k.n_Nat_zero, 0)
     return k.vals.app(constant(k, k.n_Nat_succ, 0), nat_pred(k, v))
 
 
-def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
+def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     var s = k.str_at(k.vals.ga(v))
-    k.charge(8 * s.byte_length())  # each character makes several values
+    charge(k, 8 * s.byte_length())  # each character makes several values
     var levels: List[UInt32] = [k.levels.zero()]
     var ll = k.lls.intern(levels, k.levels)
     var char = constant(k, k.n_Char, 0)
@@ -775,13 +780,13 @@ def str_lit_to_ctor(mut k: Kernel, v: UInt32) raises -> UInt32:
 # ---------------------------------------------------------------------------
 
 
-def ctor_of(mut k: Kernel, v: UInt32) raises -> Int:
+def ctor_of(mut k: Kernel, v: UInt32) raises Left -> Int:
     """The index of the constructor that `v` applies, or -1."""
     var i = head_const(k, v)
     return i if i >= 0 and k.env.consts[i].kind == .CTOR else -1
 
 
-def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
+def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises Left -> UInt32:
     var type = whnf(k, value_type(k, v))
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].name != k.env.consts[rec].induct or len(k.env.consts[i].ctors) == 0:
@@ -796,7 +801,7 @@ def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises -> UInt32:
     return c if is_def_eq(k, type, value_type(k, c)) else v
 
 
-def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt32:
+def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises Left -> UInt32:
     if not is_non_rec_structure(k, induct) or ctor_of(k, v) >= 0:
         return v
     var type = whnf(k, value_type(k, v))
@@ -820,7 +825,7 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises -> UInt
     return apply_stack(k, r, base)
 
 
-def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
+def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
     """`inductive_reduce_rec`: `v` applies the recursor `rec`. NONE if it does not reduce."""
     if k.lean_438_rules:
         if len(k.env.consts[rec].rule_ctor) == 0:
@@ -871,7 +876,7 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises -> UInt32:
     return NONE
 
 
-def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
+def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     """`quot_reduce_rec`: `v` applies the quotient constant `i`. NONE if it does not reduce."""
     var mk_pos: Int
     if k.env.consts[i].name == k.n_Quot_lift:
@@ -889,7 +894,7 @@ def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     return apply_range(k, apply(k, k.vals.arg(v, 3), k.vals.arg(mk, 2)), v, mk_pos + 1, nargs)
 
 
-def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
+def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UInt32:
     """The field of the constructor application `s`, or NONE."""
     var c = whnf(k, str_lit_to_ctor(k, s)) if k.vals.k(s) == .STR else s
     var i = ctor_of(k, c)
@@ -900,7 +905,7 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises -> UInt32:
     return k.vals.arg(c, n) if n < nargs else NONE
 
 
-def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
+def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises Left -> UInt32:
     """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
     projection is reduced in the same way, not by `whnf`."""
     var kind = k.vals.k(v)
@@ -936,7 +941,7 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
                 if m != NONE:
                     r = whnf_core(k, m, cheap)
         case .SORT | .NAT | .STR | .LOCAL | .CONST | .LAM | .PI | .LAM_TYPE:
-            raise Error("unexpected value")
+            raise Left("unexpected value")
     k.vals.depth -= 1
     if cheap:
         k.vals.cells.at(v).core_cheap = r
@@ -945,13 +950,13 @@ def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises -> UInt32:
     return r
 
 
-def delta_index(mut k: Kernel, v: UInt32) raises -> Int:
+def delta_index(mut k: Kernel, v: UInt32) raises Left -> Int:
     """The index of the definition or theorem at the head of `v`, or -1."""
     var i = head_const(k, v)
     return i if i >= 0 and k.env.consts[i].has_delta() else -1
 
 
-def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
+def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     """The branch that the `casesOn` application `v` takes, or NONE."""
     var nargs = count_args(k, v)
     var arity = k.env.consts[i].cases_arity
@@ -984,7 +989,7 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises -> UInt32:
     return NONE
 
 
-def unfold_definition(mut k: Kernel, v: UInt32) raises -> UInt32:
+def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """`v` with its head unfolded, or NONE."""
     var i = delta_index(k, v)
     if i < 0:
@@ -1011,7 +1016,7 @@ def native_nat_op(k: Kernel, v: UInt32) -> UInt32:
     return name if is_nat_bin_op(k, name) and k.native_nat_op(name) else NONE
 
 
-def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
+def reduce_nat(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     if not k.nat_validated or k.vals.k(v) != .APP:
         return NONE
     if k.vals.nargs(v) == 1 and is_name(k, k.vals.ga(v), k.n_Nat_succ):
@@ -1019,7 +1024,7 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
         if n == NONE:
             return NONE
         var pred = k.nat_at(n)
-        k.charge(pred.bit_length() // 64)
+        charge(k, pred.bit_length() // 64)
         return k.vals.nat(k.intern_nat(nat_add(pred, BigNat.from_u64(1))))
     var op = native_nat_op(k, v)
     if op == NONE:
@@ -1030,7 +1035,11 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     var y = nat_index(k, whnf(k, k.vals.arg(v, 1)))
     if y == NONE:
         return NONE
-    var r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
+    var r: UInt32
+    try:
+        r = nat_bin_op(k, op, k.nat_at(x), k.nat_at(y))
+    except:
+        raise Left("Nat operation too large, or no steps left")
     if r == NONE:
         return NONE
     # not `eval`: its cache outlives the declaration, and this expression does not
@@ -1039,7 +1048,7 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises -> UInt32:
     return constant(k, k.exprs.ga(r), k.exprs.gb(r))
 
 
-def whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
+def whnf(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     match k.vals.k(v):
         case .SORT | .NAT | .STR | .LOCAL | .LAM | .PI | .LAM_TYPE:
             return v
@@ -1051,7 +1060,7 @@ def whnf(mut k: Kernel, v: UInt32) raises -> UInt32:
     enter(k)
     var t = v
     while True:
-        k.tick()
+        charge(k, 1)
         t = whnf_core(k, t)
         var n = reduce_nat(k, t)
         if n != NONE:
@@ -1077,12 +1086,12 @@ def unordered(t: UInt32, s: UInt32) -> UInt64:
 
 
 @always_inline
-def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     """Whether two well-typed values are definitionally equal. False if that is not found."""
     return t == s or compare(k, t, s)
 
 
-def compare(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def compare(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     """`is_def_eq` for values with different ids."""
     var key = unordered(t, s)
     var hit = k.vals.equal.get(key)
@@ -1095,7 +1104,7 @@ def compare(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     return r
 
 
-def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
     if t == s:
         return LTRUE
     var tk = k.vals.k(t)
@@ -1109,7 +1118,7 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return LUNDEF
 
 
-def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     var d = domain(k, s)
     if not is_def_eq(k, domain(k, t), d):
         return False
@@ -1118,7 +1127,7 @@ def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     return is_def_eq(k, tb, open(k, s, x))
 
 
-def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     """Whether two applications have the same number of arguments, and equal ones."""
     var n = k.vals.nargs(t0)
     if n != k.vals.nargs(s0):
@@ -1130,7 +1139,7 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return True
 
 
-def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
     """Compare two applications of one constant by their arguments, before reducing them: for a
     definition, in a limited number of steps. LFALSE only for inductive types: they do not reduce, are
     not proofs, and no eta rule applies to them."""
@@ -1151,7 +1160,7 @@ def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return LTRUE if same else LUNDEF
 
 
-def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises -> Bool:
+def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises Left -> Bool:
     """`is_def_eq_args` within a number of steps; False if they do not suffice."""
     var key = unordered(t, s)
     if k.vals.wasted >= WASTED_ARGS_STEPS or k.vals.failure.contains(key):
@@ -1183,15 +1192,18 @@ def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises -> Bool:
     return same
 
 
-def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
+def level_equiv(mut k: Kernel, x: UInt32, y: UInt32) raises Left -> Bool:
     if x == y:
         return True
     var visits = min(k.levels.visits[Int(x)] + k.levels.visits[Int(y)], 16 * ATTEMPT_STEPS)
-    k.charge(visits * visits // 256)  # to normalize a level may take the square of its size
-    return levels_equiv_counted(k, x, y)
+    charge(k, visits * visits // 256)  # to normalize a level may take the square of its size
+    try:
+        return levels_equiv_counted(k, x, y)
+    except:
+        raise Left(SOFT_LIMIT)
 
 
-def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
+def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises Left -> Bool:
     """Whether two lists of levels are equivalent."""
     if a == b:
         return True
@@ -1206,18 +1218,18 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises -> Bool:
     return True
 
 
-def delta(mut k: Kernel, v: UInt32) raises -> UInt32:
+def delta(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return whnf_core(k, unfold_definition(k, v), True)
 
 
-def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises -> UInt32:
+def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     if k.vals.k(head(k, v)) != .PROJ:
         return NONE
     var r = whnf_core(k, v)
     return r if r != v else NONE
 
 
-def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises -> Bool:
+def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises Left -> Bool:
     var n = k.vals.nargs(v) if k.vals.k(v) == .APP else 0
     walked(k, n)
     for i in range(n):
@@ -1226,13 +1238,13 @@ def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises -> Bool:
     return False
 
 
-def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
+def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> Int:
     """`lazy_delta_reduction_step`: unfold `t` or `s`, or both, and compare them quickly."""
     var i = delta_index(k, t)
     var j = delta_index(k, s)
     if i < 0 and j < 0:
         return RS_UNKNOWN
-    k.tick()
+    charge(k, 1)
     var unfold_t = i >= 0
     var unfold_s = j >= 0
     if j < 0:
@@ -1270,7 +1282,7 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
     return RS_TRUE if q == LTRUE else RS_FALSE
 
 
-def nat_succ_of(mut k: Kernel, v: UInt32) raises -> UInt32:
+def nat_succ_of(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The Nat that `v` is the successor of, or NONE."""
     if k.vals.k(v) == .NAT:
         return NONE if k.nat_is_zero(k.vals.ga(v)) else nat_pred(k, v)
@@ -1283,7 +1295,7 @@ def is_nat_zero(k: Kernel, v: UInt32) -> Bool:
     return is_name(k, v, k.n_Nat_zero) or (k.vals.k(v) == .NAT and k.nat_is_zero(k.vals.ga(v)))
 
 
-def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
     if not k.nat_validated:
         return LUNDEF
     if is_nat_zero(k, t) and is_nat_zero(k, s):
@@ -1297,7 +1309,7 @@ def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
     return LTRUE if is_def_eq(k, tp, sp) else LFALSE
 
 
-def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> Int:
+def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> Int:
     while True:
         var r = is_def_eq_offset(k, t, s)
         if r != LUNDEF:
@@ -1314,7 +1326,7 @@ def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises -> 
             return step
 
 
-def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, field: UInt32) raises -> Bool:
+def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, field: UInt32) raises Left -> Bool:
     """Whether `field` of `t0` and of `s0` are equal."""
     var t = t0
     var s = s0
@@ -1331,13 +1343,13 @@ def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, field: UInt
     return is_def_eq(k, t, s)
 
 
-def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if k.vals.k(t) != .APP or k.vals.k(s) != .APP:
         return False
     return is_def_eq(k, head(k, t), head(k, s)) and is_def_eq_args(k, t, s)
 
 
-def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if k.vals.k(t) == .LAM and k.vals.k(s) != .LAM:
         var type = whnf(k, value_type(k, s))
         if not k.vals.is_pi(type):
@@ -1380,7 +1392,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     return reduced != NONE and is_def_eq(k, ta, reduced)
 
 
-def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     var t = t0
     var s = s0
     var i = ctor_of(k, s)
@@ -1412,13 +1424,13 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
     return True
 
 
-def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
+def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if k.vals.k(t) != .STR or k.vals.k(s) != .APP or k.vals.nargs(s) != 1 or not is_name(k, k.vals.ga(s), k.n_String_ofList):
         return False
     return is_def_eq(k, str_lit_to_ctor(k, t), s)
 
 
-def is_unit_like(mut k: Kernel, type0: UInt32) raises -> Bool:
+def is_unit_like(mut k: Kernel, type0: UInt32) raises Left -> Bool:
     """Whether all values of a type are equal (`_is_unit_like` with the rules of Lean 4.38, else
     a structure without fields)."""
     enter(k)
@@ -1427,11 +1439,11 @@ def is_unit_like(mut k: Kernel, type0: UInt32) raises -> Bool:
     return r
 
 
-def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
+def is_unit_like_core(mut k: Kernel, type0: UInt32) raises Left -> Bool:
     var type = whnf(k, type0)
     if k.lean_438_rules:
         while k.vals.is_pi(type):
-            k.tick()  # `T := A → T`, unsafe, is not checked yet
+            charge(k, 1)  # `T := A → T`, unsafe, is not checked yet
             type = whnf(k, open(k, type, k.vals.local(k.vals.dep(type), domain(k, type))))
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].kind != .INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
@@ -1450,7 +1462,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
         fields = open(k, whnf_pi(k, fields), k.vals.arg(type, j))
     fields = whnf(k, fields)
     while k.vals.is_pi(fields):
-        k.tick()
+        charge(k, 1)
         var d = domain(k, fields)
         if not is_prop(k, d) and not is_unit_like(k, d):
             return False
@@ -1458,7 +1470,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises -> Bool:
     return True
 
 
-def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     """The rules of `is_def_eq_core` in the same order, after `compare_args`."""
     var q = quick_is_def_eq(k, t0, s0)
     if q == LUNDEF:
