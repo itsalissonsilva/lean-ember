@@ -56,14 +56,20 @@ comptime PAR_GROWTH = 4
 # More would save more work, but leave more slow neighbours to one worker.
 comptime CLAIM = 8
 
-# The memory shared with worker processes (`_launch`): words 0, 1 and 2 are the next queued
-# declaration to claim, the first one that failed (or NO_FAILURE) and how many workers have
-# finished; then each worker has WORKER_WORDS words (the declaration it is checking, the one
-# that failed in it or -1, the length of its message, and its work counters). The bytes are
-# each worker's message, then one per queued declaration, set to 1 once it is checked.
-comptime NO_FAILURE = Int(1) << 62
+# The memory shared with worker processes (`_launch`) starts with these words. The bytes are each
+# worker's message, then one per queued declaration, set to 1 once it is checked.
+comptime NEXT = 0  # the next queued declaration to claim
+comptime FIRST_FAILED = 1  # the first one that failed, or NO_FAILURE
+comptime FINISHED = 2  # how many workers have finished
 comptime HEADER_WORDS = 3
-comptime WORKER_WORDS = 3 + N_COUNTERS
+comptime NO_FAILURE = Int(1) << 62
+
+# Then each worker has these (`_worker_word`), and its work counters from FIRST_COUNTER on.
+comptime CURRENT = 0  # the declaration it is checking, or -1
+comptime FAILED = 1  # the one that failed in it, or -1
+comptime MSG_SIZE = 2  # the length of its message
+comptime FIRST_COUNTER = 3
+comptime WORKER_WORDS = FIRST_COUNTER + N_COUNTERS
 comptime MSG_BYTES = 1 << 16  # a longer message is not passed back: the parent repeats the check
 
 # A worker waits this long before it records a failure. CI's checked build sets it, so other
@@ -72,6 +78,7 @@ comptime MSG_BYTES = 1 << 16  # a longer message is not passed back: the parent 
 comptime FAILURE_DELAY_US = get_defined_int["FAILURE_DELAY_US", 0]()
 
 
+@fieldwise_init
 struct Task(Copyable, Movable):
     """A declaration whose check is deferred until `drain`. It is checked against the constants
     before it (`idx`, its index in the environment) and with the reader's state at its line."""
@@ -83,26 +90,14 @@ struct Task(Copyable, Movable):
     var quot_init: Bool
     var string_prim: Bool
 
-    def __init__(
-        out self, idx: Int, line: Int, safety: Safety, nat_validated: Bool, quot_init: Bool, string_prim: Bool
-    ):
-        self.idx = idx
-        self.line = line
-        self.safety = safety
-        self.nat_validated = nat_validated
-        self.quot_init = quot_init
-        self.string_prim = string_prim
 
-
+@fieldwise_init
 struct Pending(Copyable, Movable):
+    """An unsafe or partial definition whose value `finish` checks."""
+
     var idx: Int
     var safety: Safety
     var line: Int
-
-    def __init__(out self, idx: Int, safety: Safety, line: Int):
-        self.idx = idx
-        self.safety = safety
-        self.line = line
 
 
 struct ExportIndices(Movable):
@@ -196,6 +191,12 @@ struct Loader(Movable):
         self.flight = List[Flight]()
         self.launched = 0
         self.started = 0
+
+    def go_to(mut self, k: Kernel, idx: Int, line: Int):
+        """Report the next errors at the declaration `idx` of the environment, read from `line`."""
+        self.line_no = line
+        self.decl_line = line
+        self.current = k.env.consts[idx].name
 
 
 def _expr_index(i: Int, what: StaticString, maximum: Int = 0xFFFFFFFF) raises -> UInt32:
@@ -464,20 +465,13 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
     ld.lvls.clear()
     while True:
         var key = j.c_key()
-        if j.c_is(key, "ie"):
+        if j.c_is(key, "ie") or j.c_is(key, "in") or j.c_is(key, "il"):
             if index_kind != .NONE:
                 reject("multiple indices in one export record")
-            index_kind = .EXPR
-            idx = j.c_int()
-        elif j.c_is(key, "in"):
-            if index_kind != .NONE:
-                reject("multiple indices in one export record")
-            index_kind = .NAME
-            idx = j.c_int()
-        elif j.c_is(key, "il"):
-            if index_kind != .NONE:
-                reject("multiple indices in one export record")
-            index_kind = .LEVEL
+            if j.c_is(key, "ie"):
+                index_kind = .EXPR
+            else:
+                index_kind = IndexKind.NAME if j.c_is(key, "in") else IndexKind.LEVEL
             idx = j.c_int()
         elif kind != .NONE:
             return False
@@ -940,10 +934,8 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
     var digits = hex.as_bytes()
     if len(digits) % 2 != 0:
         reject("byte array literal must contain complete hexadecimal byte pairs")
-    var none = List[UInt32]()
-    var zero = List[UInt32]()
-    zero.append(0)
-    var byte_type = k.mk_const(k.names.intern_dotted("UInt8"), none)
+    var zero: List[UInt32] = [0]
+    var byte_type = k.mk_const(k.names.intern_dotted("UInt8"))
     var array_type = k.exprs.app(k.mk_const(k.names.intern_dotted("Array"), zero), byte_type)
     var name = k.names.intern_dotted("ByteArray")
     var ind = k.env.find(name)
@@ -951,7 +943,7 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
     var ctor = k.env.find(ctor_name)
     if ind < 0 or ctor < 0:
         reject("byte array literal requires the ByteArray structure")
-    var ctor_type = k.exprs.pi(array_type, k.mk_const(name, none))
+    var ctor_type = k.exprs.pi(array_type, k.mk_const(name))
     if (
         k.env.consts[ind].kind != .INDUCT or not k.env.consts[ind].has_eta
         or k.env.consts[ctor].kind != .CTOR or k.env.consts[ctor].induct != name
@@ -962,15 +954,13 @@ def _read_byte_array(mut k: Kernel, hex: String) raises -> UInt32:
     # the corresponding constructor term and check that term as usual.
     var items = k.exprs.app(k.mk_const(k.n_List_nil, zero), byte_type)
     var cons = k.exprs.app(k.mk_const(k.n_List_cons, zero), byte_type)
-    var of_nat = k.mk_const(k.names.intern_dotted("UInt8.ofNat"), none)
-    var i = len(digits) - 2
-    while i >= 0:
+    var of_nat = k.mk_const(k.names.intern_dotted("UInt8.ofNat"))
+    for i in range(len(digits) - 2, -1, -2):
         var value = (_hex_digit(digits[i]) << 4) | _hex_digit(digits[i + 1])
         var item = k.exprs.app(of_nat, k.mk_nat(BigNat.from_u64(value)))
         items = k.exprs.app(k.exprs.app(cons, item), items)
-        i -= 2
     var array_mk = k.exprs.app(k.mk_const(k.names.intern_dotted("Array.mk"), zero), byte_type)
-    return k.exprs.app(k.mk_const(ctor_name, none), k.exprs.app(array_mk, items))
+    return k.exprs.app(k.mk_const(ctor_name), k.exprs.app(array_mk, items))
 
 
 def read_expr(mut k: Kernel, ld: Loader, j: Json, root: Int) raises -> UInt32:
@@ -1194,9 +1184,7 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     var lps = k.env.consts[t.idx].lparams.copy()
     var type = k.env.consts[t.idx].type
     var value = k.env.consts[t.idx].value
-    ld.line_no = t.line
-    ld.decl_line = t.line
-    ld.current = name
+    ld.go_to(k, t.idx, t.line)
     k.env.limit = t.idx
     k.nat_validated = t.nat_validated
     k.env.quot_init = t.quot_init
@@ -1301,7 +1289,6 @@ def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
 def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, done_at: Int):
     """The loop of worker process `w`: check queued declarations, claimed in file order, until
     none is left or one before the next has failed. A failure is recorded, and ends the loop."""
-    var at = HEADER_WORDS + w * WORKER_WORDS
     var first = ld.next_task
     var mark_lc = k.lc_size()
     var claim = max(1, min(CLAIM, n // (8 * ld.jobs)))
@@ -1309,11 +1296,11 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
     var claimed = 0  # the end of the declarations claimed; `i` is the next of them
     while True:
         if i == claimed:
-            i = Int(sh.word(0)[].fetch_add(Int64(claim)))
+            i = Int(sh.word(NEXT)[].fetch_add(Int64(claim)))
             claimed = i + claim
-        if i >= n or i > Int(sh.word(1)[].load()):
+        if i >= n or i > Int(sh.word(FIRST_FAILED)[].load()):
             break
-        sh.word(at)[].store(Int64(i))
+        sh.word(_worker_word(w, CURRENT))[].store(Int64(i))
         k.exprs.begin_temps()
         try:
             check_task(k, ld, ld.tasks[first + i].copy())
@@ -1328,9 +1315,9 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
             if len(bytes) <= MSG_BYTES:
                 for j in range(len(bytes)):
                     sh.byte(w * MSG_BYTES + j)[] = bytes[j]
-            sh.word(at + 2)[].store(Int64(len(bytes)))
-            sh.word(at + 1)[].store(Int64(i))
-            sh.lower_to(1, i)
+            sh.word(_worker_word(w, MSG_SIZE))[].store(Int64(len(bytes)))
+            sh.word(_worker_word(w, FAILED))[].store(Int64(i))
+            sh.lower_to(FIRST_FAILED, i)
             break
         k.stable_limit = 0
         k.exprs.rollback()
@@ -1339,8 +1326,8 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
         i += 1
     var c = k.counters()
     for j in range(N_COUNTERS):
-        sh.word(at + 3 + j)[].store(Int64(c[j]))
-    _ = sh.word(2)[].fetch_add(1)
+        sh.word(_worker_word(w, FIRST_COUNTER + j))[].store(Int64(c[j]))
+    _ = sh.word(FINISHED)[].fetch_add(1)
     exit_now(0)
 
 
@@ -1371,9 +1358,9 @@ struct Flight(Movable):
     def ready(self) -> Bool:
         """Whether every worker has finished or ended, or a declaration has failed."""
         return (
-            Int(self.sh.word(2)[].load()) == self.jobs
+            Int(self.sh.word(FINISHED)[].load()) == self.jobs
             or self.alive == 0
-            or Int(self.sh.word(1)[].load()) < NO_FAILURE
+            or Int(self.sh.word(FIRST_FAILED)[].load()) < NO_FAILURE
         )
 
     def reap_ended(mut self) raises -> Int:
@@ -1394,17 +1381,22 @@ struct Flight(Movable):
                     self.ended[w] = True
                     self.alive -= 1
                     count += 1
-                    var at = HEADER_WORDS + w * WORKER_WORDS
-                    var cur = Int(self.sh.word(at)[].load())
+                    var cur = Int(self.sh.word(_worker_word(w, CURRENT))[].load())
                     if (
                         not exited_normally(st)
                         and cur >= 0
                         and self.sh.byte(_done_at(self.jobs) + cur)[] == 0
-                        and self.sh.word(at + 1)[].load() < 0
+                        and self.sh.word(_worker_word(w, FAILED))[].load() < 0
                     ):
                         self.crashed_at[w] = cur
-                        self.sh.lower_to(1, cur)
+                        self.sh.lower_to(FIRST_FAILED, cur)
         return count
+
+
+@always_inline
+def _worker_word(w: Int, field: Int) -> Int:
+    """Where the word `field` of worker `w` is."""
+    return HEADER_WORDS + w * WORKER_WORDS + field
 
 
 @always_inline
@@ -1428,10 +1420,10 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
     var n = len(ld.tasks)
     var jobs = min(ld.jobs, n)
     var sh = SharedRegion(HEADER_WORDS + jobs * WORKER_WORDS, _done_at(jobs) + n)
-    sh.word(1)[].store(Int64(NO_FAILURE))
+    sh.word(FIRST_FAILED)[].store(Int64(NO_FAILURE))
     for w in range(jobs):
-        sh.word(HEADER_WORDS + w * WORKER_WORDS)[].store(-1)
-        sh.word(HEADER_WORDS + w * WORKER_WORDS + 1)[].store(-1)
+        sh.word(_worker_word(w, CURRENT))[].store(-1)
+        sh.word(_worker_word(w, FAILED))[].store(-1)
     var base = k.counters()
     default_sigchld()
     var pids = List[Int]()
@@ -1448,7 +1440,7 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
         return
     if len(pids) < jobs:
         # the workers that did start claim every declaration; the missing ones count as finished
-        _ = sh.word(2)[].fetch_add(Int64(jobs - len(pids)))
+        _ = sh.word(FINISHED)[].fetch_add(Int64(jobs - len(pids)))
     ld.flight.append(Flight(sh^, jobs, n, pids^, base^))
     ld.launched = n
     ld.started += n
@@ -1476,7 +1468,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
             raise err^
         if ended > 0:
             continue
-        var fail = Int(f.sh.word(1)[].load())
+        var fail = Int(f.sh.word(FIRST_FAILED)[].load())
         if fail < NO_FAILURE:
             while prefix < fail and f.sh.byte(done_at + prefix)[] == 1:
                 prefix += 1
@@ -1493,21 +1485,19 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
                 break
         sleep_us(200)
     ld.check_ns += Int(perf_counter_ns() - t0)
-    var fail = Int(f.sh.word(1)[].load())
+    var fail = Int(f.sh.word(FIRST_FAILED)[].load())
     for w in range(jobs):
         if exited_normally(f.status[w]) and not stopped:
             var c = List[Int](length=N_COUNTERS, fill=0)
             for j in range(N_COUNTERS):
-                c[j] = Int(f.sh.word(HEADER_WORDS + w * WORKER_WORDS + 3 + j)[].load())
+                c[j] = Int(f.sh.word(_worker_word(w, FIRST_COUNTER + j))[].load())
             k.add_counters(c, f.base)
     # Every declaration before the verdict must be checked (a worker could die after claiming
     # some and before recording them).
     for i in range(min(fail, n)):
         if f.sh.byte(done_at + i)[] != 1:
             var lost = ld.tasks[ld.next_task + i].copy()
-            ld.line_no = lost.line
-            ld.decl_line = lost.line
-            ld.current = k.env.consts[lost.idx].name
+            ld.go_to(k, lost.idx, lost.line)
             ld.failed = True
             raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
@@ -1515,9 +1505,7 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
         return
     var t = ld.tasks[ld.next_task + fail].copy()
     ld.next_task += fail
-    ld.line_no = t.line
-    ld.decl_line = t.line
-    ld.current = k.env.consts[t.idx].name
+    ld.go_to(k, t.idx, t.line)
     ld.failed = True
     for w in range(jobs):
         if f.crashed_at[w] == fail:
@@ -1526,9 +1514,8 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
                 raise Error(String("worker process killed by signal ", sig, " while checking this declaration"))
             raise Error("worker process exited while checking this declaration")
     for w in range(jobs):
-        var at = HEADER_WORDS + w * WORKER_WORDS
-        if Int(f.sh.word(at + 1)[].load()) == fail:
-            var m = Int(f.sh.word(at + 2)[].load())
+        if Int(f.sh.word(_worker_word(w, FAILED))[].load()) == fail:
+            var m = Int(f.sh.word(_worker_word(w, MSG_SIZE))[].load())
             if m > MSG_BYTES:
                 # too long to pass back: `tc.mojo` is deterministic, so repeat it here
                 _check_in_process(k, ld, ld.next_task + 1)
@@ -1540,105 +1527,83 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
     raise Error("lost the failure of a worker process")
 
 
+def _safety(j: Json, v: Int) raises -> Safety:
+    var name = j.str_at(v, "safety")
+    if name == "unsafe":
+        return .UNSAFE
+    if name == "partial":
+        return .PARTIAL
+    if name != "safe":
+        raise Error("unknown safety in export: ", name)
+    return .SAFE
+
+
+def _quot_kind(j: Json, v: Int) raises -> QuotKind:
+    var name = j.str_at(v, "kind")
+    if name == "ctor":
+        return .CTOR
+    if name == "lift":
+        return .LIFT
+    if name == "ind":
+        return .IND
+    if name != "type":
+        reject(t"unknown quotient kind: {name}")
+    return .TYPE
+
+
 def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     """Add the declaration `v`, a member of its record."""
-    if j._key_is(v, "axiom"):
-        var name = _name(ld, j, j.get(v, "name"))
-        ld.current = name
-        var lps = _names(ld, j, j.get(v, "levelParams"))
-        var type = _expr(ld, j, v, "type")
-        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
-        check_header_names(k, name, lps)
-        var ci = ConstInfo(DeclKind.AXIOM, name, lps^, type)
-        ci.safety = safety
-        _defer(k, ld, ci^)
-        return
-    if j._key_is(v, "def"):
-        var name = _name(ld, j, j.get(v, "name"))
-        ld.current = name
-        var lps = _names(ld, j, j.get(v, "levelParams"))
-        var type = _expr(ld, j, v, "type")
-        var value = _expr(ld, j, v, "value")
-        var sf = j.str_at(v, "safety")
-        var safety = Safety.SAFE
-        if sf == "unsafe":
-            safety = .UNSAFE
-        elif sf == "partial":
-            safety = .PARTIAL
-        elif sf != "safe":
-            raise Error("unknown safety in export: ", sf)
-        var hints = _hints(j, v)
-        check_header_names(k, name, lps, definition=True)
-        var ci = ConstInfo(DeclKind.DEFN, name, lps.copy(), type)
-        ci.value = value
-        ci.safety = safety
-        ci.hint_kind = hints[0]
-        ci.hint_height = hints[1]
-        var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
-        var string_prim = is_string_primitive(k, name)
-        var idx = k.env.size()
-        if safety == .SAFE:
-            ci.unfold_first = discards_argument(k, value)
-            ci.match_size = match_size(k, value)
-            find_cases_on(k, value, ci)
-            _defer(k, ld, ci^, string_prim)
-            # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
-            # own check fails, that failure comes first anyway.
-            if native_nat:
-                k.native_nat_ops.put(name, UInt32(idx))
-        else:
-            # unsafe and partial definitions may be (mutually) recursive: their type is checked
-            # in order, their value after everything else (`finish`)
-            _defer(k, ld, ci^, string_prim)
-            ld.pending.append(Pending(idx, safety, ld.line_no))
-        return
+    var kind: DeclKind
     if j._key_is(v, "thm"):
-        var name = _name(ld, j, j.get(v, "name"))
-        ld.current = name
-        var lps = _names(ld, j, j.get(v, "levelParams"))
-        var type = _expr(ld, j, v, "type")
-        var value = _expr(ld, j, v, "value")
-        check_header_names(k, name, lps)
-        var ci = ConstInfo(DeclKind.THM, name, lps^, type)
-        ci.value = value
-        _defer(k, ld, ci^)
-        return
-    if j._key_is(v, "opaque"):
-        var name = _name(ld, j, j.get(v, "name"))
-        ld.current = name
-        var lps = _names(ld, j, j.get(v, "levelParams"))
-        var type = _expr(ld, j, v, "type")
-        var value = _expr(ld, j, v, "value")
-        var safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
-        check_header_names(k, name, lps)
-        var ci = ConstInfo(DeclKind.OPAQUE, name, lps^, type)
-        ci.value = value
-        ci.safety = safety
-        _defer(k, ld, ci^)
-        return
-    if j._key_is(v, "quot"):
-        var name = _name(ld, j, j.get(v, "name"))
-        ld.current = name
-        var lps = _names(ld, j, j.get(v, "levelParams"))
-        var type = _expr(ld, j, v, "type")
-        var ks = j.str_at(v, "kind")
-        var kind = QuotKind.TYPE
-        if ks == "type":
-            kind = .TYPE
-        elif ks == "ctor":
-            kind = .CTOR
-        elif ks == "lift":
-            kind = .LIFT
-        elif ks == "ind":
-            kind = .IND
-        else:
-            reject(t"unknown quotient kind: {ks}")
-        add_quot(k, name, lps^, type, kind)
-        return
-    if j._key_is(v, "inductive"):
+        kind = .THM
+    elif j._key_is(v, "def"):
+        kind = .DEFN
+    elif j._key_is(v, "inductive"):
         read_inductive(k, ld, j, v)
         return
-    decline(UNKNOWN_RECORD)
+    elif j._key_is(v, "opaque"):
+        kind = .OPAQUE
+    elif j._key_is(v, "axiom"):
+        kind = .AXIOM
+    elif j._key_is(v, "quot"):
+        kind = .QUOT
+    else:
+        decline(UNKNOWN_RECORD)
+    var name = _name(ld, j, j.get(v, "name"))
+    ld.current = name
+    var ci = ConstInfo(kind, name, _names(ld, j, j.get(v, "levelParams")), _expr(ld, j, v, "type"))
+    if kind == .QUOT:
+        add_quot(k, name, ci.lparams.copy(), ci.type, _quot_kind(j, v))
+        return
+    if kind != .AXIOM:
+        ci.value = _expr(ld, j, v, "value")
+    if kind == .DEFN:
+        ci.safety = _safety(j, v)
+        ci.hint_kind, ci.hint_height = _hints(j, v)
+    elif kind != .THM:
+        ci.safety = Safety.UNSAFE if j.bool_at(v, "isUnsafe") else Safety.SAFE
+    check_header_names(k, name, ci.lparams, definition=kind == .DEFN)
+    if kind != .DEFN:
+        _defer(k, ld, ci^)
+        return
+    var native_nat = is_nat_bin_op(k, name) and matches_any(ld.nat_refs, k, ci)
+    var string_prim = is_string_primitive(k, name)
+    var idx = k.env.size()
+    var safety = ci.safety
+    if safety == .SAFE:
+        ci.unfold_first = discards_argument(k, ci.value)
+        ci.match_size = match_size(k, ci.value)
+        find_cases_on(k, ci.value, ci)
+        _defer(k, ld, ci^, string_prim)
+        # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
+        # own check fails, that failure comes first anyway.
+        if native_nat:
+            k.native_nat_ops.put(name, UInt32(idx))
+    else:
+        # unsafe and partial definitions may be (mutually) recursive: their type is checked
+        # in order, their value after everything else (`finish`)
+        _defer(k, ld, ci^, string_prim)
+        ld.pending.append(Pending(idx, safety, ld.line_no))
 
 
 def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
@@ -1664,12 +1629,8 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         ctor_cidx.append(j.int_at(c, "cidx"))
         ctor_nparams.append(j.int_at(c, "numParams"))
         ctor_nfields.append(j.int_at(c, "numFields"))
-        var clps = _names(ld, j, j.get(c, "levelParams"))
-        if len(clps) != len(lparams):
+        if _names(ld, j, j.get(c, "levelParams")) != lparams:
             reject("constructor universe parameters disagree with the inductive type")
-        for i in range(len(clps)):
-            if clps[i] != lparams[i]:
-                reject("constructor universe parameters disagree with the inductive type")
     var types = List[IndSpec]()
     for t in types_j:
         var spec = IndSpec(_name(ld, j, j.get(t, "name")), _expr(ld, j, t, "type"))
@@ -1688,12 +1649,8 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         spec.num_nested = j.int_at(t, "numNested")
         if spec.num_params != nparams or j.bool_at(t, "isUnsafe") != is_unsafe:
             reject("inconsistent inductive declaration block")
-        var tl = _names(ld, j, j.get(t, "levelParams"))
-        if len(tl) != len(lparams):
+        if _names(ld, j, j.get(t, "levelParams")) != lparams:
             reject("inconsistent universe parameters in inductive block")
-        for i in range(len(tl)):
-            if tl[i] != lparams[i]:
-                reject("inconsistent universe parameters in inductive block")
         for cn in _names(ld, j, j.get(t, "ctors")):
             var found = -1
             for i in range(len(ctor_name)):
@@ -1755,8 +1712,6 @@ def finish(mut k: Kernel, mut ld: Loader) raises:
     drain(k, ld)
     for i in range(len(ld.pending)):
         var idx = ld.pending[i].idx
-        ld.line_no = ld.pending[i].line
-        ld.decl_line = ld.line_no
-        ld.current = k.env.consts[idx].name
+        ld.go_to(k, idx, ld.pending[i].line)
         k.reset(k.env.consts[idx].lparams.copy(), ld.pending[i].safety)
         check_value(k, k.env.consts[idx].type, k.env.consts[idx].value)
