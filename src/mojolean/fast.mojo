@@ -752,6 +752,29 @@ def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     return r
 
 
+def check_and_eval(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> UInt32:
+    """`check`, and sets `value` to that of `e` in the context. The entry in `typed` has both."""
+    if k.exprs.k(e) == .BVAR:
+        value = k.vals.envs.value(k.vals.envs.context + Int(k.exprs.ga(e)))
+        return value_type(k, value)
+    if in_every_declaration(k, e):
+        var type = check(k, e)
+        value = eval_here(k, e)
+        return type
+    var key = key_of(k, e, k.vals.envs.context, k.vals.epoch)
+    var slot = key.slot(TYPE_BITS)
+    ref known = k.vals.typed.unsafe_get(slot)
+    if known.same(key):
+        key = known
+    else:
+        key.value = check_new(k, e)
+    if key.term_value == EMPTY32:
+        key.term_value = eval_here(k, e)
+        k.vals.typed.unsafe_set(slot, key)
+    value = key.term_value
+    return key.value
+
+
 @no_inline
 def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     """`check` for a term that is not known to be well typed in the context."""
@@ -764,16 +787,16 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
         case .CONST:
             r = check_constant(k, e)
         case .LAM:
-            _ = check_sort(k, k.exprs.ga(e))
-            var d = eval_here(k, k.exprs.ga(e))
+            var d: UInt32 = EMPTY32
+            _ = check_sort(k, k.exprs.ga(e), d)
             var x = fresh(k, d)
             k.vals.envs.bind(x)
             _ = check(k, k.exprs.gb(e))
             k.vals.envs.unbind()
             r = closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT)
         case .PI:
-            var u = check_sort(k, k.exprs.ga(e))
-            var d = eval_here(k, k.exprs.ga(e))
+            var d: UInt32 = EMPTY32
+            var u = check_sort(k, k.exprs.ga(e), d)
             var x = fresh(k, d)
             k.vals.envs.bind(x)
             r = k.vals.sort(k.levels.imax_simp(u, check_sort(k, k.exprs.gb(e))))
@@ -796,8 +819,8 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
                 raise Left("String literal without its primitives")
             r = constant(k, k.n_String, 0)
         case .PROJ:
-            var stype = check(k, k.exprs.gc(e))
-            var s = eval_here(k, k.exprs.gc(e))
+            var s: UInt32 = EMPTY32
+            var stype = check_and_eval(k, k.exprs.gc(e), s)
             r = proj_type(k, k.vals.field(k.exprs.ga(e), k.exprs.gb(e)), s, stype)
         case .BVAR | .FVAR:
             raise Left("unexpected expression")
@@ -809,6 +832,11 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
 def check_sort(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     """Check that `e` is a type, and return the level of its sort."""
     return sort_level(k, check(k, e))
+
+
+def check_sort(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> UInt32:
+    """The same, and sets `value` to that of `e`."""
+    return sort_level(k, check_and_eval(k, e, value))
 
 
 def check_constant(mut k: Kernel, e: UInt32) raises Left -> UInt32:
@@ -827,8 +855,9 @@ def check_constant(mut k: Kernel, e: UInt32) raises Left -> UInt32:
 
 def check_let(mut k: Kernel, e: UInt32) raises Left:
     """Check the type and the value of a `let`, and put the value in the context."""
-    _ = check_sort(k, k.exprs.ga(e))
-    check_has_type(k, k.exprs.gb(e), eval_here(k, k.exprs.ga(e)))
+    var type: UInt32 = EMPTY32
+    _ = check_sort(k, k.exprs.ga(e), type)
+    check_has_type(k, k.exprs.gb(e), type)
     var v = eval_here(k, k.exprs.gb(e))
     k.vals.envs.bind(v)
 
@@ -852,17 +881,15 @@ def check_app(mut k: Kernel, e: UInt32) raises Left -> UInt32:
         t = whnf_pi(k, t)
         if k.vals.k(t) == .LAM_TYPE:
             var x = k.vals.pending.pop()
-            check_arg(k, x, domain(k, t))
-            t = open(k, t, eval_here(k, x))
+            t = open(k, t, check_arg(k, x, domain(k, t), True))
             continue
         var pi = k.vals.ga(t)
         var top = k.vals.envs.top
         var root = enter_env(k, k.vals.gb(t), len(k.vals.pending) - base)
         while len(k.vals.pending) > base and k.exprs.k(pi) == .PI:
             var x = k.vals.pending.pop()
-            check_arg(k, x, eval(k, k.exprs.ga(pi), k.vals.envs.top, root))
-            # a variable that is not read may have any value
-            k.vals.envs.push(eval_here(k, x) if reads_variable(k, pi) else UNREAD)
+            var type = eval(k, k.exprs.ga(pi), k.vals.envs.top, root)
+            k.vals.envs.push(check_arg(k, x, type, reads_variable(k, pi)))
             pi = k.exprs.gb(pi)
         t = eval(k, pi, k.vals.envs.top, root)
         k.vals.envs.top = top
@@ -875,15 +902,26 @@ def reads_variable(mut k: Kernel, e: UInt32) -> Bool:
     return k.exprs.reads(body) & 1 == 1
 
 
-def check_arg(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
-    if not k.is_app_of_arity(e, k.n_eagerReduce, 2):
-        return check_has_type(k, e, type)
-    var t = check(k, e)
-    var saved = k.vals.eager
-    k.vals.eager = True
-    if not is_def_eq(k, type, t):
-        raise Left("type mismatch")
-    k.vals.eager = saved
+@always_inline
+def check_arg(mut k: Kernel, e: UInt32, type: UInt32, used: Bool) raises Left -> UInt32:
+    """Check that `e` is well typed and has type `type`. Returns its value, or UNREAD if not `used`:
+    a variable that is not read may have any value."""
+    var kind = k.exprs.k(e)
+    if k.is_app_of_arity(e, k.n_eagerReduce, 2):
+        var t = check(k, e)
+        var saved = k.vals.eager
+        k.vals.eager = True
+        if not is_def_eq(k, type, t):
+            raise Left("type mismatch")
+        k.vals.eager = saved
+    elif used and kind != .LAM and kind != .LET:
+        var value: UInt32 = EMPTY32
+        if not is_def_eq(k, type, check_and_eval(k, e, value)):
+            raise Left("type mismatch")
+        return value
+    else:
+        check_has_type(k, e, type)
+    return eval_here(k, e) if used else UNREAD
 
 
 @always_inline
@@ -921,8 +959,8 @@ def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
     if not k.vals.is_pi(t):
         return check_type(k, e, type)
     enter(k)
-    _ = check_sort(k, k.exprs.ga(e))
-    var d = eval_here(k, k.exprs.ga(e))
+    var d: UInt32 = EMPTY32
+    _ = check_sort(k, k.exprs.ga(e), d)
     if not is_def_eq(k, domain(k, t), d):
         raise Left("type mismatch")
     var scopes = len(k.vals.scopes)
