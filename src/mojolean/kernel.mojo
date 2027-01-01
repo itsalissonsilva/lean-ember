@@ -427,7 +427,7 @@ struct Kernel(Movable):
     def mk_sort(mut self, l: UInt32) -> UInt32:
         return self.exprs.sort(l, self.levels.has_param(l))
 
-    def mk_const(mut self, n: UInt32, ls: List[UInt32]) -> UInt32:
+    def mk_const(mut self, n: UInt32, ls: List[UInt32] = []) -> UInt32:
         var ll = self.lls.intern(ls, self.levels)
         return self.exprs.const(n, ll, self.lls.has_param(ll))
 
@@ -527,6 +527,12 @@ struct Kernel(Movable):
             return e
         self.exprs.memo.clear()
         return self._inst_lp(e, params, vals)
+
+    def instantiate_lparams_of(mut self, i: Int, e: UInt32, f: UInt32) -> UInt32:
+        """`e`, which belongs to the constant `i` of the environment, at the universe levels of `f`."""
+        if not self.exprs.has_lparam(e):
+            return e
+        return self.instantiate_lparams(e, self.env.consts[i].lparams.copy(), self.const_levels(f))
 
     def _inst_lp(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
         if not self.exprs.has_lparam(e):

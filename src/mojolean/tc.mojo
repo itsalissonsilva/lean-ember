@@ -7,7 +7,7 @@ by side.
 """
 
 from mojolean.store import NONE, ExprKind
-from mojolean.env import ConstInfo
+from mojolean.env import ConstInfo, DeclKind
 from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.pp import pp
 from mojolean.hashmap import EMPTY32
@@ -102,6 +102,12 @@ def const_index(k: Kernel, e: UInt32) -> Int:
     return k.env.find(k.exprs.ga(e))
 
 
+def const_of_kind(k: Kernel, e: UInt32, kind: DeclKind) -> Int:
+    """`const_index` if that constant is of the given kind, else -1."""
+    var i = const_index(k, e)
+    return i if i >= 0 and k.env.consts[i].kind == kind else -1
+
+
 def cheap_beta_reduce(mut k: Kernel, e: UInt32) -> UInt32:
     if k.exprs.k(e) != .APP:
         return e
@@ -182,22 +188,20 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var idx = k.env.find(name)
     if idx < 0:
         reject(t"unknown constant '{k.name_str(name)}'")
+    ref c = k.env.consts[idx]
     var ll = k.exprs.gb(e)
     var nl = k.lls.size(ll)
-    if len(k.env.consts[idx].lparams) != nl:
+    if len(c.lparams) != nl:
         reject(t"incorrect number of universe levels for '{k.name_str(name)}'")
     if not infer_only:
-        if k.env.consts[idx].safety == .UNSAFE and k.safety != .UNSAFE:
+        if c.safety == .UNSAFE and k.safety != .UNSAFE:
             reject(t"invalid declaration, it uses unsafe declaration '{k.name_str(name)}'")
-        if k.env.consts[idx].kind == .DEFN and k.env.consts[idx].safety == .PARTIAL and k.safety == .SAFE:
+        if c.kind == .DEFN and c.safety == .PARTIAL and k.safety == .SAFE:
             reject(t"invalid declaration, safe declaration must not contain partial declaration '{k.name_str(name)}'")
         for i in range(nl):
             if not k.level_params_ok(k.lls.at(ll, i)):
                 reject("invalid reference to undefined universe level parameter")
-    var t = k.env.consts[idx].type
-    if nl == 0 or not k.exprs.has_lparam(t):
-        return t
-    return k.instantiate_lparams(t, k.env.consts[idx].lparams.copy(), k.const_levels(e))
+    return k.instantiate_lparams_of(idx, k.env.consts[idx].type, e)
 
 
 def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
@@ -273,10 +277,8 @@ def infer_pi(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var body = k.exprs.instantiate_rev(cur, fvars)
     var s = ensure_sort(k, infer(k, body, infer_only))
     var lvl = sort_level(k, s)
-    var i = len(us) - 1
-    while i >= 0:
+    for i in range(len(us) - 1, -1, -1):
         lvl = k.levels.imax_simp(us[i], lvl)
-        i -= 1
     return k.mk_sort(lvl)
 
 
@@ -399,11 +401,9 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
     var ci = k.env.find(ind.ctors[0])
     if ci < 0:
         reject("invalid projection: unknown constructor")
-    var ilevels = k.const_levels(I)
-    var clparams = k.env.consts[ci].lparams.copy()
-    if len(ilevels) != len(clparams):
+    if k.lls.size(k.exprs.gb(I)) != len(k.env.consts[ci].lparams):
         reject("invalid projection: incorrect number of universe levels")
-    var r = k.instantiate_lparams(k.env.consts[ci].type, clparams, ilevels)
+    var r = k.instantiate_lparams_of(ci, k.env.consts[ci].type, I)
     for i in range(nparams):
         r = whnf(k, r)
         if k.exprs.k(r) != .PI:
@@ -479,7 +479,7 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
             # `String.ofList [Char.ofNat c, ...]`, a well-typed term of type `String`.
             if not infer_only and not (k.env.contains(k.n_Char_ofNat) and k.env.contains(k.n_String_ofList)):
                 reject("String literal used without Char.ofNat and String.ofList in the environment")
-            r = k.mk_const(k.n_String, List[UInt32]())
+            r = k.mk_const(k.n_String)
         case .PROJ:
             var st = infer(k, k.exprs.gc(e), infer_only)
             r = infer_proj(k, e, st)
@@ -538,23 +538,17 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
     # `_nat_op_cost` bounds Nat work
     if k.bounded():
         k.charge(min(s.byte_length() // 8 + 1, k.step_limit + 1))
-    var no_levels = List[UInt32]()
-    var lz = List[UInt32]()
-    lz.append(0)
-    var char_e = k.mk_const(k.n_Char, no_levels)
-    var nil = k.exprs.app(k.mk_const(k.n_List_nil, lz), char_e)
-    var cons = k.exprs.app(k.mk_const(k.n_List_cons, lz), char_e)
-    var of_nat = k.mk_const(k.n_Char_ofNat, no_levels)
-    var cps = List[UInt32]()
-    for cp in s.codepoints():
-        cps.append(UInt32(Int(cp)))
+    var zero: List[UInt32] = [0]
+    var char_e = k.mk_const(k.n_Char)
+    var nil = k.exprs.app(k.mk_const(k.n_List_nil, zero), char_e)
+    var cons = k.exprs.app(k.mk_const(k.n_List_cons, zero), char_e)
+    var of_nat = k.mk_const(k.n_Char_ofNat)
+    var chars: List[UInt64] = [UInt64(Int(c)) for c in s.codepoints()]
     var r = nil
-    var i = len(cps) - 1
-    while i >= 0:
-        var ch = k.exprs.app(of_nat, k.mk_nat(BigNat.from_u64(UInt64(cps[i]))))
+    for c in reversed(chars):
+        var ch = k.exprs.app(of_nat, k.mk_nat(BigNat.from_u64(c)))
         r = k.exprs.app(k.exprs.app(cons, ch), r)
-        i -= 1
-    return k.exprs.app(k.mk_const(mk, no_levels), r)
+    return k.exprs.app(k.mk_const(mk), r)
 
 
 # ---------------------------------------------------------------------------
@@ -563,9 +557,7 @@ def str_lit_to_ctor(mut k: Kernel, e: UInt32) raises -> UInt32:
 
 
 def is_constructor_app(k: Kernel, e: UInt32) -> Bool:
-    var f = k.exprs.app_fn(e)
-    var i = const_index(k, f)
-    return i >= 0 and k.env.consts[i].kind == .CTOR
+    return const_of_kind(k, k.exprs.app_fn(e), .CTOR) >= 0
 
 
 def to_ctor_when_k(mut k: Kernel, rec_idx: Int, e: UInt32) raises -> UInt32:
@@ -630,8 +622,8 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, e: UInt32) raises -> UInt
 
 def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var f = k.exprs.app_fn(e)
-    var ri = const_index(k, f)
-    if ri < 0 or k.env.consts[ri].kind != .REC:
+    var ri = const_of_kind(k, f, .REC)
+    if ri < 0:
         return NONE
     if k.lean_438_rules:
         if len(k.env.consts[ri].rule_ctor) == 0:
@@ -640,11 +632,7 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
         if induct < 0 or not k.env.consts[induct].has_large_elim:
             return NONE
     var rec_args = k.exprs.app_args(e)
-    var nparams = k.env.consts[ri].num_params
-    var nmotives = k.env.consts[ri].num_motives
-    var nminors = k.env.consts[ri].num_minors
-    var nindices = k.env.consts[ri].num_indices
-    var major_idx = nparams + nmotives + nminors + nindices
+    var major_idx = k.env.consts[ri].major_idx()
     if major_idx >= len(rec_args):
         return NONE
     var major = rec_args[major_idx]
@@ -665,28 +653,21 @@ def inductive_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var mf = k.exprs.app_fn(major)
     if k.exprs.k(mf) != .CONST:
         return NONE
-    var cname = k.exprs.ga(mf)
-    var rule = -1
-    for i in range(len(k.env.consts[ri].rule_ctor)):
-        if k.env.consts[ri].rule_ctor[i] == cname:
-            rule = i
-            break
+    ref rec = k.env.consts[ri]
+    var rule = rec.rule_for(k.exprs.ga(mf))
     if rule < 0:
         return NONE
     var major_args = k.exprs.app_args(major)
-    var nfields = k.env.consts[ri].rule_nfields[rule]
+    var nfields = rec.rule_nfields[rule]
     if nfields > len(major_args):
         return NONE
-    var ls = k.const_levels(f)
-    var lparams = k.env.consts[ri].lparams.copy()
-    if len(ls) != len(lparams):
+    if k.lls.size(k.exprs.gb(f)) != len(rec.lparams):
         return NONE
-    var rhs = k.instantiate_lparams(k.env.consts[ri].rule_rhs[rule], lparams, ls)
-    rhs = k.exprs.mk_app_range(rhs, rec_args, 0, nparams + nmotives + nminors)
+    var before = rec.first_index_idx()
+    var rhs = k.instantiate_lparams_of(ri, rec.rule_rhs[rule], f)
+    rhs = k.exprs.mk_app_range(rhs, rec_args, 0, before)
     rhs = k.exprs.mk_app_range(rhs, major_args, len(major_args) - nfields, len(major_args))
-    if major_idx + 1 < len(rec_args):
-        rhs = k.exprs.mk_app_range(rhs, rec_args, major_idx + 1, len(rec_args))
-    return rhs
+    return k.exprs.mk_app_range(rhs, rec_args, major_idx + 1, len(rec_args))
 
 
 def quot_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
@@ -695,13 +676,10 @@ def quot_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
         return NONE
     var fname = k.exprs.ga(f)
     var mk_pos: Int
-    var arg_pos: Int
     if fname == k.n_Quot_lift:
         mk_pos = 5
-        arg_pos = 3
     elif fname == k.n_Quot_ind:
         mk_pos = 4
-        arg_pos = 3
     else:
         return NONE
     var args = k.exprs.app_args(e)
@@ -710,11 +688,7 @@ def quot_reduce_rec(mut k: Kernel, e: UInt32) raises -> UInt32:
     var mk = whnf(k, args[mk_pos])
     if not k.is_app_of_arity(mk, k.n_Quot_mk, 3):
         return NONE
-    var r = k.exprs.app(args[arg_pos], k.exprs.gb(mk))
-    var elim_arity = mk_pos + 1
-    if elim_arity < len(args):
-        r = k.exprs.mk_app_range(r, args, elim_arity, len(args))
-    return r
+    return k.exprs.mk_app_range(k.exprs.app(args[3], k.exprs.gb(mk)), args, mk_pos + 1, len(args))
 
 
 def reduce_recursor(mut k: Kernel, e: UInt32) raises -> UInt32:
@@ -734,26 +708,15 @@ def reduce_proj_core(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32) r
     var c = struct_e
     if k.exprs.k(c) == .STR:
         c = whnf(k, str_lit_to_ctor(k, c))
-    var mk = k.exprs.app_fn(c)
-    var ci = const_index(k, mk)
-    if ci < 0 or k.env.consts[ci].kind != .CTOR:
-        return NONE
-    if k.env.consts[ci].induct != sname:
+    var ci = const_of_kind(k, k.exprs.app_fn(c), .CTOR)
+    if ci < 0 or k.env.consts[ci].induct != sname:
         return NONE
     var n = k.env.consts[ci].num_params + idx
-    var nargs = k.exprs.app_nargs(c)
-    if n < nargs:
-        var args = k.exprs.app_args(c)
-        return args[n]
-    return NONE
+    return k.exprs.app_args(c)[n] if n < k.exprs.app_nargs(c) else NONE
 
 
 def reduce_proj(mut k: Kernel, sname: UInt32, idx: Int, struct_e: UInt32, cheap_proj: Bool) raises -> UInt32:
-    var c: UInt32
-    if cheap_proj:
-        c = whnf_core(k, struct_e, cheap_proj)
-    else:
-        c = whnf(k, struct_e)
+    var c = whnf_core(k, struct_e, True) if cheap_proj else whnf(k, struct_e)
     return reduce_proj_core(k, sname, idx, c)
 
 
@@ -849,8 +812,7 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
     var hit = k.unfold_c.get(e)
     if hit != EMPTY32:
         return hit
-    var lparams = k.env.consts[i].lparams.copy()
-    var r = k.instantiate_lparams(k.env.consts[i].value, lparams, k.const_levels(e))
+    var r = k.instantiate_lparams_of(i, k.env.consts[i].value, e)
     k.unfold_c.put(e, r)
     return r
 
@@ -862,9 +824,7 @@ def reduce_cases_on(mut k: Kernel, e: UInt32) raises -> UInt32:
     var i = delta_index(k, e)
     if i < 0 or k.env.consts[i].cases_rec < 0:
         return NONE
-    var arity = k.env.consts[i].cases_arity
-    var n = k.exprs.app_nargs(e)
-    if n < arity:
+    if k.exprs.app_nargs(e) < k.env.consts[i].cases_arity:
         return NONE
     var args = k.exprs.app_args(e)
     var major = whnf(k, args[k.env.consts[i].cases_major])
@@ -875,22 +835,19 @@ def reduce_cases_on(mut k: Kernel, e: UInt32) raises -> UInt32:
     var c = k.exprs.app_fn(major)
     if k.exprs.k(c) != .CONST:
         return NONE
-    ref rec = k.env.consts[k.env.consts[i].cases_rec]
-    for j in range(len(rec.rule_ctor)):
-        if rec.rule_ctor[j] != k.exprs.ga(c):
-            continue
-        var nf = rec.rule_nfields[j]
-        var fields = k.exprs.app_args(major)
-        if len(fields) < nf:
-            return NONE
-        var minor = args[k.env.consts[i].cases_minors[j]]
-        var rest = List[UInt32](capacity=nf + n - arity)
-        for q in range(len(fields) - nf, len(fields)):
-            rest.append(fields[q])
-        for q in range(arity, n):
-            rest.append(args[q])
-        return apply_lambda(k, minor, rest)
-    return NONE
+    ref cases = k.env.consts[i]
+    ref rec = k.env.consts[cases.cases_rec]
+    var rule = rec.rule_for(k.exprs.ga(c))
+    if rule < 0:
+        return NONE
+    var nfields = rec.rule_nfields[rule]
+    var major_args = k.exprs.app_args(major)
+    if nfields > len(major_args):
+        return NONE
+    var rest = List[UInt32](capacity=nfields + len(args) - cases.cases_arity)
+    rest.extend(Span(major_args)[len(major_args) - nfields :])
+    rest.extend(Span(args)[cases.cases_arity :])
+    return apply_lambda(k, args[cases.cases_minors[rule]], rest)
 
 
 def unfold_definition(mut k: Kernel, e: UInt32) raises -> UInt32:
@@ -1205,45 +1162,46 @@ def try_eta_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             return False
         var body = k.exprs.app(s, k.exprs.bvar(0))
         return is_def_eq(k, t, k.exprs.lam(k.exprs.ga(stype), body))
-    if k.lean_438_rules:
-        var f = k.exprs.app_fn(s)
-        var ri = const_index(k, f)
-        if ri >= 0 and k.env.consts[ri].kind == .REC and len(k.env.consts[ri].rule_ctor) != 0:
-            var major_idx = k.env.consts[ri].num_params + k.env.consts[ri].num_motives + k.env.consts[ri].num_minors + k.env.consts[ri].num_indices
-            var nargs = k.exprs.app_nargs(s)
-            if nargs <= major_idx and (k.env.consts[ri].k or is_non_rec_structure(k, k.env.consts[ri].induct)):
-                var stype = whnf(k, infer(k, s, True))
-                var locals = List[UInt32]()
-                for _ in range(major_idx + 1 - nargs):
-                    if k.exprs.k(stype) != .PI:
-                        return False
-                    var x = k.mk_local(k.exprs.ga(stype))
-                    locals.append(x)
-                    stype = whnf(k, k.exprs.instantiate1(k.exprs.gb(stype), x))
-                var reduced = inductive_reduce_rec(k, k.exprs.mk_apps(s, locals))
-                if reduced != NONE:
-                    return is_def_eq(k, t, k.mk_lam_fvars(locals, reduced))
-    return False
+    if not k.lean_438_rules:
+        return False
+    # A recursor that lacks its major premise, and may not need it to reduce.
+    var ri = const_of_kind(k, k.exprs.app_fn(s), .REC)
+    if ri < 0:
+        return False
+    ref rec = k.env.consts[ri]
+    if len(rec.rule_ctor) == 0 or not (rec.k or is_non_rec_structure(k, rec.induct)):
+        return False
+    var missing = rec.major_idx() + 1 - k.exprs.app_nargs(s)
+    if missing <= 0:
+        return False
+    var stype = whnf(k, infer(k, s, True))
+    var locals = List[UInt32](capacity=missing)
+    for _ in range(missing):
+        if k.exprs.k(stype) != .PI:
+            return False
+        var x = k.mk_local(k.exprs.ga(stype))
+        locals.append(x)
+        stype = whnf(k, k.exprs.instantiate1(k.exprs.gb(stype), x))
+    var reduced = inductive_reduce_rec(k, k.exprs.mk_apps(s, locals))
+    return reduced != NONE and is_def_eq(k, t, k.mk_lam_fvars(locals, reduced))
 
 
 def try_eta_struct_core(mut k: Kernel, var t: UInt32, var s: UInt32) raises -> Bool:
-    var f = k.exprs.app_fn(s)
-    var ci = const_index(k, f)
-    if ci < 0 or k.env.consts[ci].kind != .CTOR:
+    var ci = const_of_kind(k, k.exprs.app_fn(s), .CTOR)
+    if ci < 0:
         return False
     var nparams = k.env.consts[ci].num_params
-    var nfields = k.env.consts[ci].num_fields
     var induct = k.env.consts[ci].induct
-    var nargs = k.exprs.app_nargs(s)
-    if nargs > nparams + nfields or (not k.lean_438_rules and nargs != nparams + nfields):
+    var missing = nparams + k.env.consts[ci].num_fields - k.exprs.app_nargs(s)
+    if missing < 0 or (missing > 0 and not k.lean_438_rules):
         return False
-    if nargs < nparams + nfields:
-        if not is_non_rec_structure(k, induct):
-            return False
+    if not is_non_rec_structure(k, induct):
+        return False
+    if missing > 0:
         var stype = infer(k, s, True)
         if not is_def_eq(k, infer(k, t, True), stype):
             return False
-        for _ in range(nargs, nparams + nfields):
+        for _ in range(missing):
             stype = whnf(k, stype)
             if k.exprs.k(stype) != .PI:
                 return False
@@ -1251,8 +1209,6 @@ def try_eta_struct_core(mut k: Kernel, var t: UInt32, var s: UInt32) raises -> B
             stype = k.exprs.instantiate1(k.exprs.gb(stype), x)
             t = k.exprs.app(t, x)
             s = k.exprs.app(s, x)
-    if not is_non_rec_structure(k, induct):
-        return False
     if not is_def_eq(k, infer(k, t, True), infer(k, s, True)):
         return False
     var args = k.exprs.app_args(s)
@@ -1614,16 +1570,15 @@ def _is_unit_like_core(mut k: Kernel, var type: UInt32) raises -> Bool:
         var x = k.mk_local(k.exprs.ga(type))
         type = whnf(k, k.exprs.instantiate1(k.exprs.gb(type), x))
     var I = k.exprs.app_fn(type)
-    var ii = const_index(k, I)
-    if ii < 0 or k.env.consts[ii].kind != .INDUCT or not k.env.consts[ii].has_eta:
+    var ii = const_of_kind(k, I, .INDUCT)
+    if ii < 0 or not k.env.consts[ii].has_eta:
         return False
     var ci = k.env.find(k.env.consts[ii].ctors[0])
     if ci < 0:
         return False
-    var lparams = k.env.consts[ci].lparams.copy()
-    if k.lls.size(k.exprs.gb(I)) != len(lparams):
+    if k.lls.size(k.exprs.gb(I)) != len(k.env.consts[ci].lparams):
         return False  # from the value of an unsafe or partial definition, which is checked last
-    var ctype = k.instantiate_lparams(k.env.consts[ci].type, lparams, k.const_levels(I))
+    var ctype = k.instantiate_lparams_of(ci, k.env.consts[ci].type, I)
     var params = k.exprs.app_args(type)
     if len(params) != k.env.consts[ci].num_params:
         return False
@@ -1644,16 +1599,10 @@ def is_def_eq_unit_like(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     var ttype = whnf(k, infer(k, t, True))
     if k.lean_438_rules:
         return _is_unit_like(k, ttype) and is_def_eq_core(k, ttype, infer(k, s, True))
-    var I = k.exprs.app_fn(ttype)
-    var ind_idx = const_index(k, I)
-    if ind_idx < 0:
+    var i = const_of_kind(k, k.exprs.app_fn(ttype), .INDUCT)
+    if i < 0 or not is_non_rec_structure(k, k.env.consts[i].name):
         return False
-    ref ind = k.env.consts[ind_idx]
-    if ind.kind != .INDUCT:
-        return False
-    if ind.is_rec or len(ind.ctors) != 1 or ind.num_indices != 0:
-        return False
-    var ci = k.env.find(ind.ctors[0])
+    var ci = k.env.find(k.env.consts[i].ctors[0])
     if ci < 0 or k.env.consts[ci].num_fields != 0:
         return False
     return is_def_eq_core(k, ttype, infer(k, s, True))

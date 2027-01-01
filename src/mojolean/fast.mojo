@@ -869,8 +869,8 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
         var i = k.env.find(k.env.consts[rec].induct)
         if i < 0 or not k.env.consts[i].has_large_elim:
             return NONE
-    var before = k.env.consts[rec].num_params + k.env.consts[rec].num_motives + k.env.consts[rec].num_minors
-    var major_idx = before + k.env.consts[rec].num_indices
+    var before = k.env.consts[rec].first_index_idx()
+    var major_idx = k.env.consts[rec].major_idx()
     var nargs = count_args(k, v)
     if major_idx >= nargs:
         return NONE
@@ -891,25 +891,23 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
     if c < 0:
         return NONE
     walked(k, len(k.env.consts[rec].rule_ctor))
-    ref r = k.env.consts[rec]
-    for j in range(len(r.rule_ctor)):
-        if r.rule_ctor[j] != k.env.consts[c].name:
-            continue
-        var nfields = r.rule_nfields[j]
-        var nf = count_args(k, major)
-        if nfields > nf:
-            return NONE
-        var env = root(k, rec, head_levels(k, v))
-        var rhs = eval(k, k.env.consts[rec].rule_rhs[j], env)
-        var base = len(k.vals.stack)
-        for q in range(nargs - 1, major_idx, -1):
-            k.vals.stack.append(k.vals.arg(v, q))
-        for q in range(nf - 1, nf - nfields - 1, -1):
-            k.vals.stack.append(k.vals.arg(major, q))
-        for q in range(before - 1, -1, -1):
-            k.vals.stack.append(k.vals.arg(v, q))
-        return apply_stack(k, rhs, base)
-    return NONE
+    var rule = k.env.consts[rec].rule_for(k.env.consts[c].name)
+    if rule < 0:
+        return NONE
+    var nfields = k.env.consts[rec].rule_nfields[rule]
+    var nf = count_args(k, major)
+    if nfields > nf:
+        return NONE
+    var env = root(k, rec, head_levels(k, v))
+    var rhs = eval(k, k.env.consts[rec].rule_rhs[rule], env)
+    var base = len(k.vals.stack)
+    for q in range(nargs - 1, major_idx, -1):
+        k.vals.stack.append(k.vals.arg(v, q))
+    for q in range(nf - 1, nf - nfields - 1, -1):
+        k.vals.stack.append(k.vals.arg(major, q))
+    for q in range(before - 1, -1, -1):
+        k.vals.stack.append(k.vals.arg(v, q))
+    return apply_stack(k, rhs, base)
 
 
 def reduce_quot(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
@@ -1013,21 +1011,20 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
         return NONE
     walked(k, len(k.env.consts[k.env.consts[i].cases_rec].rule_ctor))
     ref rec = k.env.consts[k.env.consts[i].cases_rec]
-    for j in range(len(rec.rule_ctor)):
-        if rec.rule_ctor[j] != k.env.consts[c].name:
-            continue
-        var nfields = rec.rule_nfields[j]
-        var nf = count_args(k, major)
-        if nf < nfields:
-            return NONE
-        var minor = k.vals.arg(v, k.env.consts[i].cases_minors[j])
-        var base = len(k.vals.stack)
-        for q in range(nargs - 1, arity - 1, -1):
-            k.vals.stack.append(k.vals.arg(v, q))
-        for q in range(nf - 1, nf - nfields - 1, -1):
-            k.vals.stack.append(k.vals.arg(major, q))
-        return apply_stack(k, minor, base)
-    return NONE
+    var rule = rec.rule_for(k.env.consts[c].name)
+    if rule < 0:
+        return NONE
+    var nfields = rec.rule_nfields[rule]
+    var nf = count_args(k, major)
+    if nfields > nf:
+        return NONE
+    var minor = k.vals.arg(v, k.env.consts[i].cases_minors[rule])
+    var base = len(k.vals.stack)
+    for q in range(nargs - 1, arity - 1, -1):
+        k.vals.stack.append(k.vals.arg(v, q))
+    for q in range(nf - 1, nf - nfields - 1, -1):
+        k.vals.stack.append(k.vals.arg(major, q))
+    return apply_stack(k, minor, base)
 
 
 def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
@@ -1410,7 +1407,7 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if not k.env.consts[i].k and not is_non_rec_structure(k, k.env.consts[i].induct):
         return False
     ref rec = k.env.consts[i]
-    var missing = rec.num_params + rec.num_motives + rec.num_minors + rec.num_indices + 1 - count_args(k, s)
+    var missing = rec.major_idx() + 1 - count_args(k, s)
     if missing <= 0:
         return False
     # Compare both applied to the missing arguments, once the recursor is known to reduce.
