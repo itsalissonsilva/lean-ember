@@ -119,16 +119,17 @@ def _tag[Kind: TrivialRegisterPassable](kind: Kind, a: UInt32, b: UInt32) -> UIn
 
 @fieldwise_init
 struct Key(TrivialRegisterPassable):
-    """A term with values for its variables, and its value or type. It takes a cache line."""
+    """A term with values for its variables, and its value, its type or both. It takes a cache line."""
 
     var values: Values  # of the variables that it reads, in order
     var term: UInt32  # its first copy
     var root: UInt32  # of its universe parameters; in `typed`, `ValueStore.epoch`
     var value: UInt32
+    var term_value: UInt32  # in `typed`: the value of the term, EMPTY32 if not computed
 
     @always_inline
     def __init__(out self, values: Values, term: UInt32, root: UInt32):
-        self = Self(values, term, root, EMPTY32)
+        self = Self(values, term, root, EMPTY32, EMPTY32)
 
     @always_inline
     def same(self, other: Self) -> Bool:
@@ -140,7 +141,7 @@ struct Key(TrivialRegisterPassable):
 
     @always_inline
     def with_value(self, value: UInt32) -> Self:
-        return Self(self.values, self.term, self.root, value)
+        return Self(self.values, self.term, self.root, value, EMPTY32)
 
 
 @fieldwise_init
@@ -229,7 +230,7 @@ struct ValueStore(Movable):
     # again gives the same value.
     var evaluated: List[Key]  # terms -> value
     var closed: List[Closed]  # the same for terms without loose variables
-    var typed: List[Key]  # terms that are well typed -> type
+    var typed: List[Key]  # terms that are well typed -> type and value
     var epoch: UInt32  # the root in `typed`: changes with what decides which terms are well typed
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list

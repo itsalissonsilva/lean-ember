@@ -22,7 +22,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 
 | | Work | Lean Ember | lojok | First |
 | --- | --- | ---: | ---: | --- |
-| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half. Find the type and the value of a term with one key. A lambda together with its type |
+| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half. A lambda together with its type |
 | | terms checked | 9.1 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Skip arguments that are proofs or not read. Remember where chains of projections end |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
@@ -52,6 +52,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | **Cheaper steps** | | |
 | Tables and nodes at constant addresses, ids that are offsets, records of 32 bytes, errors that don't pass through each call | −34% and −24%, with others | lists, reached through pointers |
 | Find the first record made from another through it, without a table | −1.8%; nothing for argument lists | was so for environments, until they moved to a stack |
+| The type and the value of a term with one key | one table for both was worse | the type's entry also has the value: −1.4% |
 | Load, hash and compare several values at once | part of −34% with 4; −7% with 16, by AVX-512 | 8, in environments and memos |
 | Profile-guided build: LLVM's `opt` and `llc` on the IR of `mojo build --emit llvm` | −18% | no |
 
@@ -60,8 +61,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 Comparing types before evaluating them; arguments compared from last to first; lazy evaluation of
 arguments; one value for all that were proven equal; checking in the order of dependencies (−6% at
 first; −0.5% of the steps, less than it cost, once copies were shared); one table for types and
-values, and both in one pass over an argument (+0.7 to +0.8%). We gather and hash the key of a term
-twice, so for us this may still pay.
+values, and both in one pass over an argument (+0.7 to +0.8%).
 
 ## Tried in Lean Ember without success
 

@@ -932,6 +932,24 @@ def unit_like_cache(bad):
     return x
 
 
+def same_type_arguments(bad):
+    """`r (f x) : R (f x) (f x)` is no proof of `R (f x) (f y)`, though `f x` and `f y` have the same
+    type: the values of arguments are told apart, not only their types."""
+    x = Export()
+    b, v, prop, A = x.name("x"), x.bvar, x.sort(0), x.const(x.name("A"))
+    f, R, C, r, use = (x.const(x.name(n)) for n in ("f", "R", "C", "r", "use"))
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    x.axiom(x.name("f"), x.pi(b, A, A))
+    x.axiom(x.name("R"), x.pi(b, A, x.pi(b, A, prop)))
+    x.axiom(x.name("C"), prop)
+    x.axiom(x.name("r"), x.pi(b, A, x.app(R, v(0), v(0))))
+    x.axiom(x.name("use"), x.pi(b, A, x.pi(b, A, x.pi(b, x.app(R, v(1), v(0)), C))))
+    left, right = x.app(f, v(1)), x.app(f, v(0 if bad else 1))
+    x.thm(x.name("bad" if bad else "good"), x.pi(b, A, x.pi(b, A, C)),
+          x.lam(b, A, x.lam(b, A, x.app(use, left, right, x.app(r, left)))))
+    return x
+
+
 def missing_level(bad, field):
     """`unsafe def T : Type := S`, where `S.{u}` needs a universe argument, is checked at the end of the
     file, so `g` unfolds it first: to project `x : T`, or to compare two of them if `S` has no field."""
@@ -1990,6 +2008,7 @@ TESTS = {
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
+    "same-type-arguments": lambda bad, prelude: same_type_arguments(bad),
     "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
     "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
     "pi-domains": lambda bad, prelude: pi_domains(bad),
