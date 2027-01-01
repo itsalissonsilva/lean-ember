@@ -86,6 +86,9 @@ class Export:
             self.rows.append({"ie": self.exprs[key], **body})
         return self.exprs[key]
 
+    def _proj(self, name, field, struct):
+        return self._expr(("proj", name, field, struct), {"proj": {"typeName": name, "idx": field, "struct": struct}})
+
     def sort(self, l):
         return self._expr(("sort", l), {"sort": l})
 
@@ -1136,6 +1139,42 @@ def applied_projection_nat_ops(bad, prelude):
     return x
 
 
+def one_field(bad, prelude):
+    """`(make 1 2).1 = 1`, where `make x y := let z := x; (z, y)`. The bad test has 2 there."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
+    prod, v = x.name("Prod"), x.bvar
+    pairs, mk = x.app(x.const(prod, 0, 0), nat, nat), x.app(x.const(x.name("Prod", "mk"), 0, 0), nat, nat)
+    make = define("make", [nat, nat], pairs, x.let(x.name("z"), nat, v(1), x.app(mk, v(0), v(1))))
+    left = x._proj(prod, 0, x.app(make, x.nat(1), x.nat(2)))
+    claim("bad" if bad else "good", left, x.nat(2 if bad else 1))
+    return x
+
+
+def one_field_levels(prelude):
+    """`a : (make.{1} 0).1`, where `make.{u} n := (Sort u, n)` and `a : Sort u`, in a declaration with a
+    parameter `u` of its own."""
+    x, nat, _, _, _ = _cases_env(prelude, ("Prod",))
+    prod, u = x.name("Prod"), x.name("u")
+    sort, above = x.sort(x.lparam(u)), x.lsucc(x.lparam(u))
+    args = x.sort(above), nat
+    x.defn(x.name("make"), x.pi(x.name("n"), nat, x.app(x.const(prod, above, 0), *args)),
+           x.lam(x.name("n"), nat, x.app(x.const(x.name("Prod", "mk"), above, 0), *args, sort, x.bvar(0))), (u,))
+    x.axiom(x.name("a"), sort, (u,))
+    made = x._proj(prod, 0, x.app(x.const(x.name("make"), x.lnum(1)), x.nat(0)))
+    x.defn(x.name("bad"), made, x.const(x.name("a"), x.lparam(u)), (u,))
+    return x
+
+
+def one_field_function(bad, prelude):
+    """`first (fun x => x, 2) (fun _ => 3, 4) 1 = 1`, where `first p q := p.1`. The bad test has 3."""
+    x, nat, define, claim, fun = _cases_env(prelude, ("Prod",))
+    pairs, pair, _ = _pairs(x, nat)
+    first = define("first", [pairs, pairs], x.pi(x.name("x"), nat, nat), x._proj(x.name("Prod"), 0, x.bvar(1)))
+    left = x.app(first, pair(fun(1, x.bvar(0)), x.nat(2)), pair(fun(1, x.nat(3)), x.nat(4)), x.nat(1))
+    claim("bad" if bad else "good", left, x.nat(3 if bad else 1))
+    return x
+
+
 def _axioms(n_types="ABC"):
     """An export with types A, B, ... and an element a, b, ... of each."""
     x = Export()
@@ -1944,6 +1983,9 @@ TESTS = {
     "applied-projection": applied_projection,
     "applied-projection-nat-ops": applied_projection_nat_ops,
     "applied-projection-retry": applied_projection_retry,
+    "field-of-built": one_field,
+    "field-of-built-levels": lambda bad, prelude: one_field_levels(prelude) if bad else None,
+    "field-of-function": one_field_function,
     "nat-op-stuck": nat_op_stuck,
     "taken-branch": taken_branch,
     "untaken-branch": untaken_branch,

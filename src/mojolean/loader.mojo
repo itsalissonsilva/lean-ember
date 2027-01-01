@@ -1170,6 +1170,31 @@ def find_cases_on(k: Kernel, value: UInt32, mut ci: ConstInfo):
     ci.cases_minors = minors^
 
 
+def find_fields(k: Kernel, value: UInt32, mut ci: ConstInfo):
+    """Recognize a definition that builds a structure, perhaps after some `let`s, as instances do, and
+    one that takes a field of a parameter, as projection functions do."""
+    if k.exprs.has_loose(value):  # ill-typed, but its check may still be queued
+        return
+    var body = value
+    var arity = 0
+    while k.exprs.k(body) == .LAM:
+        body = k.exprs.gb(body)
+        arity += 1
+    if k.exprs.k(body) == .PROJ:
+        if k.exprs.k(k.exprs.gc(body)) == .BVAR:
+            ci.field_arity = arity
+        return
+    while k.exprs.k(body) == .LET:
+        body = k.exprs.gc(body)
+    var f = k.exprs.app_fn(body)
+    if k.exprs.k(f) != .CONST:
+        return
+    var c = k.env.find(k.exprs.ga(f))
+    if c >= 0 and k.env.consts[c].kind == .CTOR:
+        if k.exprs.app_nargs(body) == k.env.consts[c].num_params + k.env.consts[c].num_fields:
+            ci.makes_arity = arity
+
+
 def _defer(mut k: Kernel, mut ld: Loader, var ci: ConstInfo, string_prim: Bool = False):
     """Add a declaration to the environment now and queue its check."""
     var safety = ci.safety
@@ -1603,6 +1628,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         ci.unfold_first = discards_argument(k, ci.value)
         ci.match_size = match_size(k, ci.value)
         find_cases_on(k, ci.value, ci)
+        find_fields(k, ci.value, ci)
         _defer(k, ld, ci^, string_prim)
         # It reduces natively for the declarations after it (`Kernel.native_nat_op`); if its
         # own check fails, that failure comes first anyway.

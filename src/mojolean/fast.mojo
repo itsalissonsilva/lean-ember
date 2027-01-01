@@ -45,6 +45,10 @@ comptime MAX_DEPTH = 1000
 # that may be long counts them: exports can make a few steps visit any number.
 comptime WALK = 16
 
+# How many definitions `project` unfolds for each field before it asks for the `whnf` of the structure,
+# which is kept.
+comptime MAX_UNFOLDED = 8
+
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
 
@@ -1044,6 +1048,67 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UIn
     return k.vals.arg(c, n) if n < nargs else NONE
 
 
+def project(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UInt32:
+    """The field of the structure `s`, or NONE: `reduce_proj_core` of its `whnf`. If a definition
+    builds it, the other fields are not evaluated."""
+    var t = s
+    for _ in range(MAX_UNFOLDED):
+        if k.vals.cells.at(t).full != EMPTY32:
+            t = k.vals.cells.at(t).full
+            break
+        charge(k, 1)
+        t = whnf_core(k, t)
+        var i = delta_index(k, t)
+        if i < 0:
+            break
+        var nargs = count_args(k, t)
+        if k.env.consts[i].makes_arity == nargs:
+            return built_field(k, field, t, i)
+        var u = reduce_nat(k, t)
+        if u != NONE:
+            t = u
+            break
+        t = unfold_definition(k, t)
+    else:
+        t = whnf(k, t)
+    k.vals.cells.at(s).full = t
+    return reduce_proj_core(k, field, t)
+
+
+def built_field(mut k: Kernel, field: UInt32, v: UInt32, i: Int) raises Left -> UInt32:
+    """The field of the structure that constant `i` builds, applied in `v` to all its parameters."""
+    var root = root(k, i, head_levels(k, v))
+    var n = k.env.consts[i].makes_arity
+    if not k.vals.envs.has_room(n + NEAR):
+        raise Left("too many variables")
+    walked(k, n)
+    var top = k.vals.envs.top
+    var body = k.env.consts[i].value
+    for j in range(n):
+        k.vals.envs.push(k.vals.arg(v, j))
+        body = k.exprs.gb(body)
+    var lets = 0
+    while k.exprs.k(body) == .LET:
+        lets += 1
+        if lets % WALK == 0:
+            charge(k, 1)
+        var x = eval(k, k.exprs.gb(body), k.vals.envs.top, root)
+        if not k.vals.envs.has_room(NEAR + 1):
+            raise Left("too many variables")
+        k.vals.envs.push(x)
+        body = k.exprs.gc(body)
+    ref ctor = k.env.consts[k.env.find(k.exprs.ga(k.exprs.app_fn(body)))]
+    var r = NONE
+    if ctor.induct == k.vals.struct_name(field) and k.vals.field_index(field) < ctor.num_fields:
+        var after = ctor.num_fields - 1 - k.vals.field_index(field)
+        walked(k, after)
+        for _ in range(after):
+            body = k.exprs.ga(body)
+        r = eval(k, k.exprs.gb(body), k.vals.envs.top, root)
+    k.vals.envs.top = top
+    return r
+
+
 @always_inline
 def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises Left -> UInt32:
     """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
@@ -1063,8 +1128,8 @@ def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
     match k.vals.k(v):
         case .PROJ:
             var s = k.vals.gb(v)
-            s = whnf_core(k, s, True) if cheap else whnf(k, s)
-            var m = reduce_proj_core(k, k.vals.ga(v), s)
+            var field = k.vals.ga(v)
+            var m = reduce_proj_core(k, field, whnf_core(k, s, True)) if cheap else project(k, field, s)
             if m != NONE:
                 r = whnf_core(k, m, cheap)
         case .APP:
@@ -1139,6 +1204,17 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
         var branch = reduce_cases_on(k, v, i)
         if branch != NONE:
             return branch
+    var arity = k.env.consts[i].field_arity
+    if arity >= 0:
+        var nargs = count_args(k, v)
+        if nargs >= arity:
+            walked(k, arity)
+            var body = k.env.consts[i].value
+            for _ in range(arity):
+                body = k.exprs.gb(body)
+            var x = k.vals.arg(v, arity - 1 - Int(k.exprs.ga(k.exprs.gc(body))))
+            var r = k.vals.proj(k.vals.field(k.exprs.ga(body), k.exprs.gb(body)), x)
+            return r if nargs == arity else apply_range(k, r, v, arity, nargs)
     var root = root(k, i, head_levels(k, v))
     var f = eval_closed_term(k, k.env.consts[i].value, root)
     var base = len(k.vals.stack)
