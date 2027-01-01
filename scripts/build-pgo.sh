@@ -40,7 +40,10 @@ compile() {  # compile OUT CC-ARGUMENTS -- OPT-ARGUMENTS
   cc "$work/opt.o" "${link[@]}" -L"$lib" -lKGENCompilerRTShared -lm -Wl,-rpath,"$lib" -o "$out"
 }
 
-compile "$work/train" -Wl,-u,__llvm_profile_runtime "$runtime" -- -pgo-kind=pgo-instr-gen-pipeline
+# The runtime may be made for a newer glibc than cc's, where `strtol` has another name.
+echo 'long strtol(const char *, char **, int);
+long __isoc23_strtol(const char *s, char **end, int base) { return strtol(s, end, base); }' > "$work/strtol.c"
+compile "$work/train" -Wl,-u,__llvm_profile_runtime "$work/strtol.c" "$runtime" -- -pgo-kind=pgo-instr-gen-pipeline
 for file in "$@"; do
   LLVM_PROFILE_FILE="$work/%m.profraw" "$work/train" "$file" > /dev/null
 done
