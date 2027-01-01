@@ -399,6 +399,12 @@ struct ValueStore(Movable):
         for i in range(at + 1, at + 1 + Int(self.args.unsafe_get(at))):
             self.stack.append(self.args.unsafe_get(i))
 
+    @always_inline
+    def push_range(mut self, v: UInt32, start: Int, end: Int):
+        """Put the arguments of `v` from `start` to `end` on the stack, the first one on top."""
+        for i in reversed(range(start, end)):
+            self.stack.append(self.arg(v, i))
+
     def app_stack(mut self, f0: UInt32, base: Int) -> UInt32:
         """`f0`, not a lambda, applied to the arguments on the stack above `base`, removing them."""
         var f = f0
