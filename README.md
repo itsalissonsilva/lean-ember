@@ -107,6 +107,10 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Keep an expression in the hash table next to its newest operand, whose cache line was often just used (full Mathlib in 11% less time with `--jobs 4`). See [the results](docs/RESULTS.md#expression-table).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): full Mathlib takes 160 s with 4 jobs, 306 s with one. See [PARALLEL.md](docs/PARALLEL.md).
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
+- [ ] Fewer instructions on Mathlib, by which the Arena ranks: take the steps that brought [lojok](https://github.com/pmatos/lojok) from 448 G, about what Lean Ember needs now, to 51 G. See [the steps and what each saved](docs/INSTRUCTIONS.md).
+  - [ ] Reading: no table lookup for each expression, and runs of lines in one loop
+  - [ ] Less work: results found by the values that a term reads, longer sessions, fewer arguments compared, one field of an instance, inductive types without generated recursors
+  - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)
 
