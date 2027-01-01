@@ -79,7 +79,7 @@ comptime FAILURE_DELAY_US = get_defined_int["FAILURE_DELAY_US", 0]()
 
 
 @fieldwise_init
-struct Task(Copyable, Movable):
+struct Task(TrivialRegisterPassable):
     """A declaration whose check is deferred until `drain`. It is checked against the constants
     before it (`idx`, its index in the environment) and with the reader's state at its line."""
 
@@ -92,7 +92,7 @@ struct Task(Copyable, Movable):
 
 
 @fieldwise_init
-struct Pending(Copyable, Movable):
+struct Pending(TrivialRegisterPassable):
     """An unsafe or partial definition whose value `finish` checks."""
 
     var idx: Int
@@ -1268,7 +1268,7 @@ def _check_in_process(mut k: Kernel, mut ld: Loader, stop: Int) raises:
         var t0 = perf_counter_ns()
         k.exprs.begin_temps()
         try:
-            check_task(k, ld, ld.tasks[ld.next_task].copy())
+            check_task(k, ld, ld.tasks[ld.next_task])
         except err:
             ld.failed = True
             k.stable_limit = 0
@@ -1304,7 +1304,7 @@ def _worker(mut k: Kernel, mut ld: Loader, sh: SharedRegion, w: Int, n: Int, don
         sh.word(_worker_word(w, CURRENT))[].store(Int64(i))
         k.exprs.begin_temps()
         try:
-            check_task(k, ld, ld.tasks[first + i].copy())
+            check_task(k, ld, ld.tasks[first + i])
         except err:
             comptime if FAILURE_DELAY_US > 0:
                 sleep_us(FAILURE_DELAY_US)
@@ -1415,7 +1415,7 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
         # every declaration before `next_task` is checked
         var rest = List[Task](capacity=len(ld.tasks) - ld.next_task)
         for i in range(ld.next_task, len(ld.tasks)):
-            rest.append(ld.tasks[i].copy())
+            rest.append(ld.tasks[i])
         ld.tasks = rest^
         ld.next_task = 0
     var n = len(ld.tasks)
@@ -1499,14 +1499,14 @@ def _collect(mut k: Kernel, mut ld: Loader) raises:
     # some and before recording them).
     for i in range(min(fail, n)):
         if f.sh.byte(done_at + i)[] != 1:
-            var lost = ld.tasks[ld.next_task + i].copy()
+            var lost = ld.tasks[ld.next_task + i]
             ld.go_to(k, lost.idx, lost.line)
             ld.failed = True
             raise Error("a worker process ended without checking this declaration")
     if fail == NO_FAILURE:
         ld.next_task = ld.launched
         return
-    var t = ld.tasks[ld.next_task + fail].copy()
+    var t = ld.tasks[ld.next_task + fail]
     ld.next_task += fail
     ld.go_to(k, t.idx, t.line)
     ld.failed = True
