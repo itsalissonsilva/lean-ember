@@ -27,8 +27,9 @@ expression each time. In keys its first copy stands for it: the first expression
 only in the numbers of the variables that it reads, in the same order (`copies.mojo`). It also does in
 a closure that reads up to eight variables, all among the newest 31.
 
-A variable that is opened gets as number how many binders are open (`fresh`), and the binders are
-closed when no value with their variables is in use.
+A variable that is opened gets as number how many open binders have a variable of the same type
+(`fresh`), and the binders are closed when no value with their variables is in use. So a term gets the
+same variables, and the same value, under binders of other types.
 
 An application is its head and a list of all its arguments. A chain of applications to one argument
 made a value for each prefix: 44% of the values on the first 138,000 declarations of Mathlib were

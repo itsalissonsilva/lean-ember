@@ -205,13 +205,17 @@ def enter_env(mut k: Kernel, env: UInt32, more: Int) raises Left -> UInt32:
     return root
 
 
-@always_inline
-def fresh(mut k: Kernel, type: UInt32) -> UInt32:
+def fresh(mut k: Kernel, type: UInt32) raises Left -> UInt32:
     """A variable of `type` for a binder that is opened. The caller restores `ValueStore.scopes` once
     no value with the variable is in use. Such a value has only variables of open binders, so this
-    one is not in it."""
-    k.vals.scopes += 1
-    return k.vals.local(UInt32(k.vals.scopes), type)
+    one, which differs from theirs, is not in it. Its level depends only on those of the same type, so
+    equal terms under other binders get the same variables."""
+    walked(k, len(k.vals.scopes))
+    var level: UInt32 = 0
+    for i in range(len(k.vals.scopes)):
+        level += UInt32(Int(k.vals.scopes.unsafe_get(i) == type))
+    k.vals.scopes.append(type)
+    return k.vals.local(level, type)
 
 
 def root(mut k: Kernel, i: Int, levels: UInt32) raises Left -> UInt32:
@@ -561,10 +565,10 @@ def new_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
         case .PI | .LAM_TYPE:
             var d = domain(k, v)
             var u = sort_of(k, d)
-            var scopes = k.vals.scopes
+            var scopes = len(k.vals.scopes)
             var b = open(k, v, fresh(k, d))
             r = k.vals.sort(k.levels.imax_simp(u, sort_of(k, b)))
-            k.vals.scopes = scopes
+            k.vals.scopes.shrink(scopes)
         case .LOCAL | .LAM:
             raise Left("unexpected value")
     k.vals.depth -= 1
@@ -687,7 +691,7 @@ def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
 def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     """`check` for a term that is not known to be well typed in the context."""
     enter(k)
-    var scopes = k.vals.scopes
+    var scopes = len(k.vals.scopes)
     var r: UInt32
     match k.exprs.k(e):
         case .APP:
@@ -733,7 +737,7 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
         case .BVAR | .FVAR:
             raise Left("unexpected expression")
     k.vals.depth -= 1
-    k.vals.scopes = scopes
+    k.vals.scopes.shrink(scopes)
     return r
 
 
@@ -856,13 +860,13 @@ def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
     var d = eval_here(k, k.exprs.ga(e))
     if not is_def_eq(k, domain(k, t), d):
         raise Left("type mismatch")
-    var scopes = k.vals.scopes
+    var scopes = len(k.vals.scopes)
     var x = fresh(k, d)
     var body_type = open(k, t, x)
     k.vals.envs.bind(x)
     check_has_type(k, k.exprs.gb(e), body_type)
     k.vals.envs.unbind()
-    k.vals.scopes = scopes
+    k.vals.scopes.shrink(scopes)
     k.vals.depth -= 1
     remember_type(k, e, key, closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT))
 
@@ -1239,9 +1243,9 @@ def compare(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if hit == 1 or (hit == 0 and not k.vals.eager):
         return hit == 1
     enter(k)
-    var scopes = k.vals.scopes
+    var scopes = len(k.vals.scopes)
     var r = is_def_eq_core(k, t, s)
-    k.vals.scopes = scopes
+    k.vals.scopes.shrink(scopes)
     k.vals.depth -= 1
     k.vals.equal.put(key, UInt32(1) if r else UInt32(0))
     return r
@@ -1314,7 +1318,7 @@ def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises Left -> Boo
     var pending = len(k.vals.pending)
     var depth = k.vals.depth
     var top = k.vals.envs.top
-    var scopes = k.vals.scopes
+    var scopes = len(k.vals.scopes)
     var eager = k.vals.eager
     k.step_limit = min(limit, k.steps + steps)
     var same = False
@@ -1331,7 +1335,7 @@ def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises Left -> Boo
         k.vals.pending.shrink(pending)
         k.vals.depth = depth
         k.vals.envs.top = top
-        k.vals.scopes = scopes
+        k.vals.scopes.shrink(scopes)
         k.vals.eager = eager
     k.step_limit = limit
     if not same:

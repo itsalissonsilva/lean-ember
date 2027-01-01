@@ -237,7 +237,7 @@ struct ValueStore(Movable):
     var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top; also scratch space above a saved `base`
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
-    var scopes: Int  # binders that are open
+    var scopes: List[UInt32]  # of the binders that are open, the types of their variables
     var depth: Int  # of recursion
     var counted: Int  # values and environments already counted as steps
     # the last declaration: what decides which terms are well typed, and the constants it could see
@@ -266,7 +266,7 @@ struct ValueStore(Movable):
         self.wasted = 0
         self.stack = List[UInt32]()
         self.pending = List[UInt32]()
-        self.scopes = 0
+        self.scopes = List[UInt32]()
         self.depth = 0
         self.counted = 0
         self.eager = False
@@ -280,7 +280,7 @@ struct ValueStore(Movable):
         visible. They are all dropped if fewer are, or past a size."""
         self.stack.clear()
         self.pending.clear()
-        self.scopes = 0
+        self.scopes.clear()
         self.envs.empty_stacks()
         self.depth = 0
         self.eager = False
@@ -358,7 +358,7 @@ struct ValueStore(Movable):
 
     def local(mut self, level: UInt32, type: UInt32) -> UInt32:
         """A variable for a binder that is opened. Those in use at a time must differ, so `level` is
-        the number of binders that are open."""
+        the number of open binders with variables of the same type."""
         return self._value(.LOCAL, level, type, 1)
 
     def app(mut self, f: UInt32, x: UInt32) -> UInt32:
