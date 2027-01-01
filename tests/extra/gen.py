@@ -347,6 +347,19 @@ def const_levels(bad):
     return x
 
 
+def level_params_order(bad):
+    """Universe arguments follow the order of the parameters: `B.{0, 1} : Type 1` for `B.{v, u} : Type u`, though
+    `A.{0, 1} : Type 0` for `A.{u, v} : Type u`."""
+    x = Export()
+    a, b, u, v, n = x.name("A"), x.name("B"), x.name("u"), x.name("v"), x.name("bad" if bad else "good")
+    type_u = x.sort(x.lsucc(x.lparam(u)))
+    x.axiom(a, type_u, [u, v])
+    x.axiom(b, type_u, [v, u])
+    x.defn(x.name("a"), x.sort(x.lnum(1)), x.const(a, 0, x.lnum(1)))
+    x.defn(n, x.sort(x.lnum(1 if bad else 2)), x.const(b, 0, x.lnum(1)))
+    return x
+
+
 def applied_levels(bad, prelude=None):
     """So are the constants of applications with equal arguments: `ULift.{0, 1} A` is not
     `ULift.{1, 1} A`, nor, without the prelude, `F.{0} A` `F.{1} A`, where `F.{u} x` is `C.{u} x`."""
@@ -1827,6 +1840,7 @@ def untaken_endless_type(bad, prelude):
 TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
+    "level-params-order": lambda bad, prelude: level_params_order(bad),
     "applied-levels-definition": lambda bad, prelude: applied_levels(bad),
     "applied-levels-inductive": applied_levels,
     "ctor-param-lambda": ctor_param_lambda,

@@ -1,7 +1,7 @@
 """The environment: checked constants, indexed by name id."""
 
 from mojolean.store import NONE
-from mojolean.hashmap import U32Map
+from mojolean.hashmap import EMPTY32, U32Map, U64Map
 
 comptime REMOVED: UInt32 = 0xFFFFFFFE  # marker for removed names (EMPTY32 = absent)
 
@@ -40,6 +40,7 @@ struct ConstInfo(Copyable, Movable):
     var kind: DeclKind
     var name: UInt32
     var lparams: List[UInt32]
+    var params: UInt32  # their number in `Env.param_lists`
     var type: UInt32
     var value: UInt32
     var hint_kind: HintKind
@@ -81,6 +82,7 @@ struct ConstInfo(Copyable, Movable):
         self.kind = kind
         self.name = name
         self.lparams = lparams^
+        self.params = 0
         self.type = type
         self.value = NONE
         self.hint_kind = .OPAQUE
@@ -127,6 +129,8 @@ comptime NO_LIMIT = Int(1) << 62
 struct Env(Movable):
     var consts: List[ConstInfo]
     var by_name: U32Map
+    var param_lists: List[List[UInt32]]  # of universe parameters; empty if only a prefix of others
+    var param_ids: U64Map  # (number of a list, one more name) -> number of the longer list
     var quot_added: Int  # quotient constants added so far, in the order of `QuotKind`
     var quot_init: Bool  # all four are present, so `Quot.lift` and `Quot.ind` reduce
     # Constants at this index or later are invisible: a queued declaration, checked after
@@ -136,6 +140,8 @@ struct Env(Movable):
     def __init__(out self):
         self.consts = List[ConstInfo]()
         self.by_name = U32Map()
+        self.param_lists = [List[UInt32]()]
+        self.param_ids = U64Map()
         self.quot_added = 0
         self.quot_init = False
         self.limit = NO_LIMIT
@@ -153,7 +159,23 @@ struct Env(Movable):
     def add(mut self, var ci: ConstInfo):
         var name = ci.name
         self.by_name.put(name, UInt32(len(self.consts)))
+        ci.params = self._params(ci.lparams)
         self.consts.append(ci^)
+
+    def _params(mut self, names: List[UInt32]) -> UInt32:
+        """The number of a list of universe parameters. Constants with the same list share it."""
+        var id: UInt32 = 0
+        for i in range(len(names)):
+            var key = UInt64(id) << 32 | UInt64(names[i])
+            var next = self.param_ids.get(key)
+            if next == EMPTY32:
+                next = UInt32(len(self.param_lists))
+                self.param_lists.append(List[UInt32]())
+                self.param_ids.put(key, next)
+            id = next
+        if len(self.param_lists[Int(id)]) != len(names):
+            self.param_lists[Int(id)] = names.copy()
+        return id
 
     def size(self) -> Int:
         return len(self.consts)

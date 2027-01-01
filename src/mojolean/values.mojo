@@ -18,8 +18,8 @@ checking.
 
 LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no expression spells.
 
-An environment is a cell (value of bound variable 0, rest), and ends in a root: the constant whose
-universe parameters are instantiated and their values, or ENV_NONE for the declaration's own.
+An environment is a cell (value of bound variable 0, rest), and ends in a root: a list of universe
+parameters and their values, or ENV_NONE for the declaration's own.
 """
 
 from std.sys import get_defined_int, is_defined, size_of
@@ -219,7 +219,7 @@ struct Interner[T: Interned](Movable):
 struct ValueStore(Movable):
     var cells: Interner[Value]
     var envs: Interner[Env]
-    var roots: List[UInt64]  # constant and universe arguments
+    var roots: List[UInt64]  # universe parameters (`Env.param_lists`) and arguments
     var root_of: U64Scratch  # their environments
     var args: List[UInt32]  # of applications: how many, then the last one first
     var fields: List[UInt64]  # projections: structure name and field index
@@ -484,12 +484,12 @@ struct ValueStore(Movable):
         self.envs.at(env).child = id
         return id
 
-    def root(mut self, index: UInt32, levels: UInt32) -> UInt32:
-        """The empty environment for the terms of constant `index` with universe arguments
-        `levels`."""
+    def root(mut self, params: UInt32, levels: UInt32) -> UInt32:
+        """The empty environment for terms with the universe parameters `params` given the
+        arguments `levels`. Constants with the same parameters share it, and so its memos."""
         if levels == 0 and self.envs.size() > 0:
             return ENV_NONE
-        var key = pair(index, levels)
+        var key = pair(params, levels)
         var env = self.root_of.get(key)
         if env == EMPTY32:
             env = UInt32(self.envs.size())
@@ -498,8 +498,8 @@ struct ValueStore(Movable):
             self.root_of.put(key, env)
         return env
 
-    def root_index(self, root: UInt32) -> Int:
-        return Int(self.roots[Int(self.envs.at(root).a)] >> 32)
+    def root_params(self, root: UInt32) -> UInt32:
+        return (self.roots[Int(self.envs.at(root).a)] >> 32).cast[DType.uint32]()
 
     def root_levels(self, root: UInt32) -> UInt32:
         return self.roots[Int(self.envs.at(root).a)].cast[DType.uint32]()
