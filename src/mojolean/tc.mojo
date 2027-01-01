@@ -7,28 +7,8 @@ by side.
 """
 
 from mojolean.store import NONE, ExprKind
-from mojolean.env import HintKind
-from mojolean.kernel import (
-    Kernel,
-    SOFT_LIMIT,
-    D_SAME,
-    D_QUICK,
-    D_BOOL_TRUE,
-    D_QUICK_WHNF_CORE,
-    D_PROOF_IRREL,
-    D_LAZY_DELTA_TRUE,
-    D_LAZY_DELTA_FALSE,
-    D_CONST,
-    D_FVAR,
-    D_PROJ,
-    D_RETRY_WHNF_CORE,
-    D_APP,
-    D_ETA,
-    D_ETA_STRUCT,
-    D_STRING_LIT,
-    D_UNIT_LIKE,
-    D_NOT_EQUAL,
-)
+from mojolean.env import ConstInfo
+from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.pp import pp
 from mojolean.hashmap import EMPTY32
 from mojolean.bignat import (
@@ -48,14 +28,46 @@ from mojolean.bignat import (
     nat_cmp,
 )
 
-comptime LFALSE: Int = 0
-comptime LTRUE: Int = 1
-comptime LUNDEF: Int = 2
 
-comptime RS_CONTINUE: Int = 0
-comptime RS_UNKNOWN: Int = 1
-comptime RS_TRUE: Int = 2
-comptime RS_FALSE: Int = 3
+enum LBool(Equatable, TrivialRegisterPassable):
+    """The answer of a comparison that may leave the question open."""
+
+    case FALSE
+    case TRUE
+    case UNDEF
+
+    @staticmethod
+    @always_inline
+    def of(b: Bool) -> Self:
+        return Self.TRUE if b else Self.FALSE
+
+
+enum ReductionStatus(Equatable, TrivialRegisterPassable):
+    """What a step of lazy delta reduction did."""
+
+    case CONTINUE  # reduced a side, or both
+    case UNKNOWN  # nothing: neither side unfolds
+    case TRUE  # found that they are equal
+    case FALSE  # or that they are not
+
+    @staticmethod
+    @always_inline
+    def of(answer: LBool) -> Self:
+        """After comparing what was reduced."""
+        if answer == .UNDEF:
+            return Self.CONTINUE
+        return Self.TRUE if answer == .TRUE else Self.FALSE
+
+    @always_inline
+    def answer(self) -> LBool:
+        match self:
+            case .TRUE:
+                return .TRUE
+            case .FALSE:
+                return .FALSE
+            case .CONTINUE | .UNKNOWN:
+                return .UNDEF
+
 
 comptime WHNF_FUEL: Int = 1 << 30
 comptime LAZY_DELTA_FUEL: Int = 1 << 30
@@ -74,10 +86,6 @@ def reject(msg: String) raises:
 
 def decline(msg: String) raises:
     raise Error("DECLINE: " + msg)
-
-
-def _lb(b: Bool) -> Int:
-    return LTRUE if b else LFALSE
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +307,7 @@ def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
 def check_arg_type(mut k: Kernel, a: UInt32, dtype: UInt32, atype: UInt32) raises:
     if dtype == atype:
         k.count_defeq()
-        k.settled(D_SAME)
+        k.settled["same"]()
         return
     var ok: Bool
     if k.is_app_of_arity(a, k.n_eagerReduce, 2):
@@ -1136,20 +1144,20 @@ def is_def_eq_binding(mut k: Kernel, t0: UInt32, s0: UInt32, bkind: ExprKind) ra
     return is_def_eq(k, k.exprs.instantiate_rev(t, subst), k.exprs.instantiate_rev(s, subst))
 
 
-def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     if eqv_is_equiv(k, t, s):
-        return LTRUE
+        return .TRUE
     var tk = k.exprs.k(t)
     var sk = k.exprs.k(s)
     if tk == .LAM and sk == .LAM:
-        return _lb(is_def_eq_binding(k, t, s, .LAM))
+        return LBool.of(is_def_eq_binding(k, t, s, .LAM))
     if tk == .PI and sk == .PI:
-        return _lb(is_def_eq_binding(k, t, s, .PI))
+        return LBool.of(is_def_eq_binding(k, t, s, .PI))
     if tk == .SORT and sk == .SORT:
-        return _lb(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))
+        return LBool.of(levels_equiv(k, k.exprs.ga(t), k.exprs.ga(s)))
     if (tk == .NAT and sk == .NAT) or (tk == .STR and sk == .STR):
-        return _lb(t == s)
-    return LUNDEF
+        return LBool.of(t == s)
+    return .UNDEF
 
 
 def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
@@ -1275,11 +1283,11 @@ def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     return True
 
 
-def is_def_eq_proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def is_def_eq_proof_irrel(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     var ttype = infer(k, t, True)
     if not is_prop(k, ttype):
-        return LUNDEF
-    return _lb(is_def_eq(k, ttype, infer(k, s, True)))
+        return .UNDEF
+    return LBool.of(is_def_eq(k, ttype, infer(k, s, True)))
 
 
 # what failed for a pair in `failure`: comparing the arguments, or also the branches taken, which
@@ -1302,30 +1310,17 @@ def try_unfold_proj_app(mut k: Kernel, e: UInt32) raises -> UInt32:
     return r if r != e else NONE
 
 
-def hint_lt(hk1: HintKind, h1: UInt32, hk2: HintKind, h2: UInt32) -> Bool:
+def hint_lt(a: ConstInfo, b: ConstInfo) -> Bool:
     """ReducibilityHints.lt' (lean4#2750)."""
-    if hk2 == .OPAQUE:
+    if b.hint_kind == .OPAQUE or a.hint_kind == .ABBREV:
         return False
-    if hk1 == .ABBREV:
-        return False
-    if hk1 == .OPAQUE:
+    if a.hint_kind == .OPAQUE or b.hint_kind == .ABBREV:
         return True
-    if hk2 == .ABBREV:
-        return True
-    return h1 < h2
+    return a.hint_height < b.hint_height
 
 
 def _delta(mut k: Kernel, e: UInt32) raises -> UInt32:
     return whnf_core(k, unfold_definition(k, e), True)
-
-
-def _cont(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
-    var r = quick_is_def_eq(k, tn, sn)
-    if r == LUNDEF:
-        return (RS_CONTINUE, tn, sn)
-    if r == LTRUE:
-        return (RS_TRUE, tn, sn)
-    return (RS_FALSE, tn, sn)
 
 
 def has_argument(k: Kernel, var app: UInt32, target: UInt32) -> Bool:
@@ -1424,60 +1419,60 @@ def may_take(k: Kernel, app: UInt32, target: UInt32) -> Bool:
     return False
 
 
-def lazy_delta_reduction_step(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
+def lazy_delta_reduction_step(mut k: Kernel, mut tn: UInt32, mut sn: UInt32) raises -> ReductionStatus:
+    """Unfold `tn` or `sn`, or both, and compare them quickly."""
     var dt = delta_index(k, tn)
     var ds = delta_index(k, sn)
     if dt < 0 and ds < 0:
-        return (RS_UNKNOWN, tn, sn)
-    if dt >= 0 and ds < 0:
-        var sn2 = try_unfold_proj_app(k, sn)
-        if sn2 != NONE:
-            return _cont(k, tn, sn2)
-        return _cont(k, _delta(k, tn), sn)
-    if dt < 0 and ds >= 0:
-        var tn2 = try_unfold_proj_app(k, tn)
-        if tn2 != NONE:
-            return _cont(k, tn2, sn)
-        return _cont(k, tn, _delta(k, sn))
-    var htk = k.env.consts[dt].hint_kind
-    var ht = k.env.consts[dt].hint_height
-    var hsk = k.env.consts[ds].hint_kind
-    var hs = k.env.consts[ds].hint_height
-    if may_take(k, tn, sn) and attempt[A_BRANCH, branch_is](k, tn, sn):
-        return (RS_TRUE, tn, sn)
-    if may_take(k, sn, tn) and attempt[A_BRANCH, branch_is](k, sn, tn):
-        return (RS_TRUE, tn, sn)
-    # Reducing an enclosing application can expose the other side unchanged,
-    # for example when the selected branch of a conditional is the target.
-    if hint_lt(htk, ht, hsk, hs):
-        if has_argument(k, tn, sn):
-            return _cont(k, _delta(k, tn), sn)
-        return _cont(k, tn, _delta(k, sn))
-    if hint_lt(hsk, hs, htk, ht):
-        if has_argument(k, sn, tn):
-            return _cont(k, tn, _delta(k, sn))
-        return _cont(k, _delta(k, tn), sn)
-    var failed = k.failure.get(_failure_key(tn, sn))
-    if (
-        k.exprs.k(tn) == .APP
-        and k.exprs.k(sn) == .APP
-        and dt == ds
-        and htk == .REGULAR
-        # A constant function may discard a costly argument. The hint only
-        # changes the order of reduction. Both unfolded results must agree.
-        and not k.env.consts[dt].unfold_first
-        and failed != F_ALL
-    ):
-        # Calls whose matches are decided may agree without comparing the arguments they discard.
-        if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
-            return (RS_TRUE, tn, sn)
-        var lt = k.const_levels(k.exprs.app_fn(tn))
-        var ls = k.const_levels(k.exprs.app_fn(sn))
-        if failed != F_ARGS and levels_equiv_list(k, lt, ls):
-            if is_def_eq_args(k, tn, sn):
-                return (RS_TRUE, tn, sn)
-        k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
-    return _cont(k, _delta(k, tn), _delta(k, sn))
+        return .UNKNOWN
+    var unfold_t = dt >= 0
+    var unfold_s = ds >= 0
+    if ds < 0:
+        var e = try_unfold_proj_app(k, sn)
+        if e != NONE:
+            sn = e
+            unfold_t = False
+    elif dt < 0:
+        var e = try_unfold_proj_app(k, tn)
+        if e != NONE:
+            tn = e
+            unfold_s = False
+    else:
+        if may_take(k, tn, sn) and attempt[A_BRANCH, branch_is](k, tn, sn):
+            return .TRUE
+        if may_take(k, sn, tn) and attempt[A_BRANCH, branch_is](k, sn, tn):
+            return .TRUE
+        ref ct = k.env.consts[dt]
+        ref cs = k.env.consts[ds]
+        # Reducing an enclosing application can expose the other side unchanged,
+        # for example when the selected branch of a conditional is the target.
+        if hint_lt(ct, cs):
+            unfold_t = has_argument(k, tn, sn)
+            unfold_s = not unfold_t
+        elif hint_lt(cs, ct):
+            unfold_s = has_argument(k, sn, tn)
+            unfold_t = not unfold_s
+        # Not for a constant function (`unfold_first`), which may discard a costly argument. That
+        # only changes the order of reduction: both unfolded results must agree.
+        elif (
+            dt == ds and k.exprs.k(tn) == .APP and k.exprs.k(sn) == .APP
+            and ct.hint_kind == .REGULAR and not ct.unfold_first
+        ):
+            var failed = k.failure.get(_failure_key(tn, sn))
+            if failed != F_ALL:
+                # Calls whose matches are decided may agree without comparing the arguments they discard.
+                if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
+                    return .TRUE
+                var lt = k.const_levels(k.exprs.app_fn(tn))
+                var ls = k.const_levels(k.exprs.app_fn(sn))
+                if failed != F_ARGS and levels_equiv_list(k, lt, ls) and is_def_eq_args(k, tn, sn):
+                    return .TRUE
+                k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
+    if unfold_t:
+        tn = _delta(k, tn)
+    if unfold_s:
+        sn = _delta(k, sn)
+    return ReductionStatus.of(quick_is_def_eq(k, tn, sn))
 
 
 def is_nat_zero(k: Kernel, t: UInt32) -> Bool:
@@ -1497,18 +1492,18 @@ def nat_succ_of(mut k: Kernel, t: UInt32) raises -> UInt32:
     return NONE
 
 
-def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     if not k.nat_validated:
-        return LUNDEF
+        return .UNDEF
     if is_nat_zero(k, t) and is_nat_zero(k, s):
-        return LTRUE
+        return .TRUE
     var tp = nat_succ_of(k, t)
     if tp == NONE:
-        return LUNDEF
+        return .UNDEF
     var sp = nat_succ_of(k, s)
     if sp == NONE:
-        return LUNDEF
-    return _lb(is_def_eq_core(k, tp, sp))
+        return .UNDEF
+    return LBool.of(is_def_eq_core(k, tp, sp))
 
 
 def _is_native_nat_op_app(k: Kernel, e: UInt32) -> Bool:
@@ -1540,9 +1535,8 @@ def agree_unevaluated(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Bool:
             tn = other
 
 
-def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tuple[Int, UInt32, UInt32]:
-    var tn = tn0
-    var sn = sn0
+def lazy_delta_reduction(mut k: Kernel, mut tn: UInt32, mut sn: UInt32) raises -> LBool:
+    """Unfold `tn` and `sn` until they are known to be equal or not, or nothing unfolds."""
     var fuel = LAZY_DELTA_FUEL
     var tried = False
     while True:
@@ -1550,64 +1544,57 @@ def lazy_delta_reduction(mut k: Kernel, tn0: UInt32, sn0: UInt32) raises -> Tupl
             decline("lazy delta reduction fuel exhausted")
         fuel -= 1
         var r = is_def_eq_offset(k, tn, sn)
-        if r != LUNDEF:
-            return (RS_TRUE if r == LTRUE else RS_FALSE, tn, sn)
+        if r != .UNDEF:
+            return r
         var closed = not k.exprs.has_fvar(tn) and not k.exprs.has_fvar(sn)
         if closed and not tried and (_is_native_nat_op_app(k, tn) or _is_native_nat_op_app(k, sn)):
             tried = True
             if attempt[A_NAT_OP, agree_unevaluated](k, tn, sn):
-                return (RS_TRUE, tn, sn)
+                return .TRUE
         if closed or k.eager_reduce:
-            var tn2 = reduce_nat(k, tn)
-            if tn2 != NONE:
-                return (RS_TRUE if is_def_eq_core(k, tn2, sn) else RS_FALSE, tn2, sn)
-            var sn2 = reduce_nat(k, sn)
-            if sn2 != NONE:
-                return (RS_TRUE if is_def_eq_core(k, tn, sn2) else RS_FALSE, tn, sn2)
+            var e = reduce_nat(k, tn)
+            if e != NONE:
+                return LBool.of(is_def_eq_core(k, e, sn))
+            e = reduce_nat(k, sn)
+            if e != NONE:
+                return LBool.of(is_def_eq_core(k, tn, e))
         var step = lazy_delta_reduction_step(k, tn, sn)
-        if step[0] != RS_CONTINUE:
-            return step
-        tn = step[1]
-        sn = step[2]
+        if step != .CONTINUE:
+            return step.answer()
 
 
 def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, sname: UInt32, idx: Int) raises -> Bool:
     var tn = t0
     var sn = s0
     var fuel = LAZY_DELTA_FUEL
-    while True:
+    var step = ReductionStatus.CONTINUE
+    while step == .CONTINUE:
         if fuel == 0:
             decline("lazy delta reduction fuel exhausted")
         fuel -= 1
-        var step = lazy_delta_reduction_step(k, tn, sn)
-        if step[0] == RS_CONTINUE:
-            tn = step[1]
-            sn = step[2]
-            continue
-        if step[0] == RS_TRUE:
-            return True
-        tn = step[1]
-        sn = step[2]
-        var tf = reduce_proj_core(k, sname, idx, tn)
-        if tf != NONE:
-            var sf = reduce_proj_core(k, sname, idx, sn)
-            if sf != NONE:
-                return is_def_eq_core(k, tf, sf)
-        return is_def_eq_core(k, tn, sn)
+        step = lazy_delta_reduction_step(k, tn, sn)
+    if step == .TRUE:
+        return True
+    var tf = reduce_proj_core(k, sname, idx, tn)
+    if tf != NONE:
+        var sf = reduce_proj_core(k, sname, idx, sn)
+        if sf != NONE:
+            return is_def_eq_core(k, tf, sf)
+    return is_def_eq_core(k, tn, sn)
 
 
-def try_string_lit_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def try_string_lit_expansion_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     if k.exprs.k(t) != .STR or k.exprs.k(s) != .APP:
-        return LUNDEF
+        return .UNDEF
     var mk = string_ctor_name(k)
     if mk == NONE or not k.is_const_of(k.exprs.ga(s), mk):
-        return LUNDEF
-    return _lb(is_def_eq_core(k, str_lit_to_ctor(k, t), s))
+        return .UNDEF
+    return LBool.of(is_def_eq_core(k, str_lit_to_ctor(k, t), s))
 
 
-def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> Int:
+def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     var r = try_string_lit_expansion_core(k, t, s)
-    if r != LUNDEF:
+    if r != .UNDEF:
         return r
     return try_string_lit_expansion_core(k, s, t)
 
@@ -1703,34 +1690,35 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     k.count_defeq()
     k.tick()
     var q = quick_is_def_eq(k, t, s)
-    if q != LUNDEF:
+    if q != .UNDEF:
         # Direct callers of is_def_eq_core still reach here with t == s.
-        k.settled(D_SAME if t == s else D_QUICK)
-        return q == LTRUE
+        if t == s:
+            k.settled["same"]()
+        else:
+            k.settled["quick"]()
+        return q == .TRUE
     if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
         if whnf(k, t) == k.e_bool_true:
-            k.settled(D_BOOL_TRUE)
+            k.settled["bool_true"]()
             return True
     var tn = whnf_core(k, t, True)
     var sn = whnf_core(k, s, True)
     if tn != t or sn != s:
         var q2 = quick_is_def_eq(k, tn, sn)
-        if q2 != LUNDEF:
-            k.settled(D_QUICK_WHNF_CORE)
-            return q2 == LTRUE
+        if q2 != .UNDEF:
+            k.settled["quick_whnf_core"]()
+            return q2 == .TRUE
     var pi = is_def_eq_proof_irrel(k, tn, sn)
-    if pi != LUNDEF:
-        k.settled(D_PROOF_IRREL)
-        return pi == LTRUE
+    if pi != .UNDEF:
+        k.settled["proof_irrel"]()
+        return pi == .TRUE
     var ld = lazy_delta_reduction(k, tn, sn)
-    if ld[0] == RS_TRUE:
-        k.settled(D_LAZY_DELTA_TRUE)
-        return True
-    if ld[0] == RS_FALSE:
-        k.settled(D_LAZY_DELTA_FALSE)
-        return False
-    tn = ld[1]
-    sn = ld[2]
+    if ld != .UNDEF:
+        if ld == .TRUE:
+            k.settled["lazy_delta_true"]()
+        else:
+            k.settled["lazy_delta_false"]()
+        return ld == .TRUE
     var tk = k.exprs.k(tn)
     var sk = k.exprs.k(sn)
     if tk == .CONST and sk == .CONST:
@@ -1738,42 +1726,42 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             var lt = k.const_levels(tn)
             var ls = k.const_levels(sn)
             if levels_equiv_list(k, lt, ls):
-                k.settled(D_CONST)
+                k.settled["const"]()
                 return True
     elif tk == .FVAR and sk == .FVAR:
         if tn == sn:
-            k.settled(D_FVAR)
+            k.settled["fvar"]()
             return True
     elif tk == .PROJ and sk == .PROJ:
         if k.exprs.ga(tn) == k.exprs.ga(sn) and k.exprs.gb(tn) == k.exprs.gb(sn):
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), k.exprs.ga(tn), Int(k.exprs.gb(tn))):
-                k.settled(D_PROJ)
+                k.settled["proj"]()
                 return True
     if tk == .APP and sk == .APP and _same_projection(k, tn, sn) and attempt[A_PROJ, agree_unprojected](k, tn, sn):
-        k.settled(D_PROJ)
+        k.settled["proj"]()
         return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:
-        k.settled(D_RETRY_WHNF_CORE)
+        k.settled["retry_whnf_core"]()
         return is_def_eq_core(k, tnn, snn)
     if is_def_eq_app(k, tn, sn):
-        k.settled(D_APP)
+        k.settled["app"]()
         return True
     if try_eta_expansion_core(k, tn, sn) or try_eta_expansion_core(k, sn, tn):
-        k.settled(D_ETA)
+        k.settled["eta"]()
         return True
     if try_eta_struct_core(k, tn, sn) or try_eta_struct_core(k, sn, tn):
-        k.settled(D_ETA_STRUCT)
+        k.settled["eta_struct"]()
         return True
     var sl = try_string_lit_expansion(k, tn, sn)
-    if sl != LUNDEF:
-        k.settled(D_STRING_LIT)
-        return sl == LTRUE
+    if sl != .UNDEF:
+        k.settled["string_lit"]()
+        return sl == .TRUE
     if is_def_eq_unit_like(k, tn, sn):
-        k.settled(D_UNIT_LIKE)
+        k.settled["unit_like"]()
         return True
-    k.settled(D_NOT_EQUAL)
+    k.settled["not_equal"]()
     return False
 
 
@@ -1783,7 +1771,7 @@ def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     # nothing to record.
     if t == s:
         k.count_defeq()
-        k.settled(D_SAME)
+        k.settled["same"]()
         return True
     var r = is_def_eq_core(k, t, s)
     if r:

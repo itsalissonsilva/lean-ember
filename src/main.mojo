@@ -9,7 +9,7 @@ Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 from std.os.path import getsize
 from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
-from mojolean.kernel import Kernel, D_COUNT, DEFEQ_BRANCHES
+from mojolean.kernel import Kernel, DEFEQ_BRANCHES
 from mojolean.store import NONE
 from mojolean.stats import STATS
 from mojolean.fast import Engine
@@ -213,7 +213,7 @@ def main():
                 "rollbacks", ld.rollbacks, "fast", k.n_fast, "fast_left", k.n_fast_left,
             )
             var settled = String("stats: defeq settled by")
-            comptime for b in range(D_COUNT):
+            comptime for b in range(len(DEFEQ_BRANCHES)):
                 comptime name = DEFEQ_BRANCHES[b]
                 settled.write(" ", name, " ", k.defeq_by[b])
             print(settled)
