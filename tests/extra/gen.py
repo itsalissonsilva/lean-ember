@@ -7,7 +7,8 @@ Each bad test targets a kernel rule that no Arena bad test exercised (see
 tests/mutation/expected.json), and has a good twin that differs only in the point under test
 (prop-structure-eta needs a different major premise in its twin, and proj-no-projections a type
 in another universe; see there), so a rejection of
-the bad test can only come from that rule. Bad tests with the same twin share its file. Tests that need Nat, Eq or And
+the bad test can only come from that rule. Bad tests with the same twin share its file; the
+variable-* and variables-* tests have none. Tests that need Nat, Eq or And
 take the dependency closure of those declarations from the Arena's init-prelude export.
 
 The tests of the Bool, Char.ofNat and String.ofList primitives follow Lean4Lean, which checks
@@ -1344,6 +1345,50 @@ def unread_in_other_closure(bad):
     return x
 
 
+def variables_in_lambda():
+    """`(fun x y : A => h y (m x)) a a`, where `m : ∀ x, P x` and `h : ∀ x, P x → A`: `x` is not `y`."""
+    x = Export()
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    A, P, a, m, h = (x.const(x.name(c)) for c in "APamh")
+    for name, t in (("A", type_), ("a", A), ("P", x.pi(b, A, type_)), ("m", x.pi(b, A, x.app(P, v(0)))),
+                    ("h", x.pi(b, A, x.pi(b, x.app(P, v(0)), A)))):
+        x.axiom(x.name(name), t)
+    x.defn(x.name("bad"), A, x.app(x.lam(b, A, x.lam(b, A, x.app(h, v(0), x.app(m, v(1))))), a, a))
+    return x
+
+
+def variables_in_eta():
+    """`f : A → A → A` is not `fun x y => f y x`."""
+    x = Export()
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    A, Q, q, f = (x.const(x.name(c)) for c in "AQqf")
+    fun = x.pi(b, A, x.pi(b, A, A))
+    for name, t in (("A", type_), ("Q", x.pi(b, fun, type_)), ("q", x.pi(b, fun, x.app(Q, v(0)))), ("f", fun)):
+        x.axiom(x.name(name), t)
+    x.defn(x.name("bad"), x.app(Q, x.lam(b, A, x.lam(b, A, x.app(f, v(0), v(1))))), x.app(q, f))
+    return x
+
+
+def variable_among_others(read):
+    """`r ((fun x => t) a) : E ((fun x => t) a) ((fun x => t) b)`, where `r : ∀ x, E x x`, and `t` reads
+    `x` and the variables `read` among `c₀ … c₈`, bound before `a` and `b`."""
+    x = Export()
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    A, E, r, g = (x.const(x.name(c)) for c in "AErg")
+    for name, t in (("A", type_), ("E", x.pi(b, A, x.pi(b, A, type_))), ("r", x.pi(b, A, x.app(E, v(0), v(0)))),
+                    ("g", x.pi(b, A, x.pi(b, A, A)))):
+        x.axiom(x.name(name), t)
+    t = v(0)
+    for c in read:
+        t = x.app(g, t, v(11 - c))
+    first, second = (x.app(x.lam(b, A, t), v(i)) for i in (1, 0))
+    type_, value = x.app(E, first, second), x.app(r, first)
+    for _ in range(11):
+        type_, value = x.pi(b, A, type_), x.lam(b, A, value)
+    x.defn(x.name("bad"), type_, value)
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1898,6 +1943,10 @@ TESTS = {
     "session-level-params": lambda bad, prelude: session_level_params(bad),
     "session-unsafe": lambda bad, prelude: session_unsafe(bad),
     "session-unsafe-level-params": lambda bad, prelude: session_unsafe(bad, params=True),
+    "variables-in-lambda": lambda bad, prelude: variables_in_lambda() if bad else None,
+    "variables-in-eta": lambda bad, prelude: variables_in_eta() if bad else None,
+    "variable-and-far-one": lambda bad, prelude: variable_among_others([0]) if bad else None,
+    "variable-among-many": lambda bad, prelude: variable_among_others(range(9)) if bad else None,
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
     "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),

@@ -196,3 +196,41 @@ comptime U32Scratch = ScratchMap[DType.uint32]
 """UInt32 -> UInt32, cleared in O(1)."""
 comptime U64Scratch = ScratchMap[DType.uint64]
 """UInt64 -> UInt32, cleared in O(1)."""
+
+
+# ---------------------------------------------------------------------------
+# tables of ids: a slot has 32 bits of the hash of a record, its tag, and its id in another list
+# ---------------------------------------------------------------------------
+
+comptime EMPTY_SLOT: UInt64 = 0xFFFFFFFFFFFFFFFF
+"""No record has id EMPTY32, so no slot with one is this."""
+
+
+@always_inline
+def slot_of(tag: UInt32, id: UInt32) -> UInt64:
+    return UInt64(tag) << 32 | UInt64(id)
+
+
+@always_inline
+def slot_tag(s: UInt64) -> UInt32:
+    return (s >> 32).cast[DType.uint32]()
+
+
+@always_inline
+def slot_id(s: UInt64) -> UInt32:
+    return s.cast[DType.uint32]()
+
+
+@no_inline
+def grown(old: List[UInt64]) -> List[UInt64]:
+    """A table twice as large with the same slots, each in the first free place from its tag on."""
+    var slots = filled(len(old) * 2, EMPTY_SLOT)
+    var mask = len(slots) - 1
+    for j in range(len(old)):
+        var s = old.unsafe_get(j)
+        if s != EMPTY_SLOT:
+            var i = Int(slot_tag(s)) & mask
+            while slots.unsafe_get(i) != EMPTY_SLOT:
+                i = (i + 1) & mask
+            slots.unsafe_set(i, s)
+    return slots^

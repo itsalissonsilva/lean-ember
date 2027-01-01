@@ -12,16 +12,18 @@ true, since later declarations see more constants, never fewer. The exception is
 well typed: that also depends on the declaration's universe parameters and on whether it is
 safe, so only closed terms without universe parameters, checked in a safe declaration, are
 remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
-values (2 million, 0.7 GB on `init`), where eight arguments count as one. Each `--jobs` worker has its own.
+values (2 million), where eight arguments count as one. Each `--jobs` worker has its own.
 
-A memo about a term in an environment leaves out the first variables of the environment that the
-term does not read (`memo_key`). Before, over half of the applications evaluated on `std` gave a
-value that was already there.
+The values of the variables in scope are on a stack (`environments.mojo`), the newest one first, so
+that eight are read at once. A closure keeps an environment: a copy of the values that its term
+reads, found by these values, so equal closures are one value.
 
-A closure forgets the variables that its term does not read (`trim`), except those after the first
-31 if it reads one of them. The variables that a comparison creates are numbered after those in its
-two sides, so unread ones raised those numbers and the same comparison was repeated with new ones,
-exponentially often in the Arena test `fueled-chain`.
+A memo about a term has as key the term, its constant's universe arguments and the values of the
+variables that the term reads (`key_of`), in order. If they are more than eight, or one is not among
+the newest 31, their environment stands for them. An entry takes one cache line.
+
+A variable that is opened gets as number how many binders are open (`fresh`), and the binders are
+closed when no value with their variables is in use.
 
 An application is its head and a list of all its arguments. A chain of applications to one argument
 made a value for each prefix: 44% of the values on the first 138,000 declarations of Mathlib were

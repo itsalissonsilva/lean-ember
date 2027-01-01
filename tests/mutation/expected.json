@@ -297,6 +297,6 @@
  },
  "fast-loose-variables": {
   "status": "survived",
-  "why": "a loose variable has the value of whatever is past its environment"
+  "why": "a loose variable of a constant has the value of whatever is past the stack"
  }
 }
