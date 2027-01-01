@@ -27,25 +27,7 @@ from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, EMPTY32
 # (`same` is also counted by the identical-handle shortcut in `is_def_eq`).
 # Counts are per call: `retry_whnf_core` forwards to a nested call, which is
 # counted again, and lazy delta's nested calls are counted too.
-comptime D_SAME: Int = 0
-comptime D_QUICK: Int = 1
-comptime D_BOOL_TRUE: Int = 2
-comptime D_QUICK_WHNF_CORE: Int = 3
-comptime D_PROOF_IRREL: Int = 4
-comptime D_LAZY_DELTA_TRUE: Int = 5
-comptime D_LAZY_DELTA_FALSE: Int = 6
-comptime D_CONST: Int = 7
-comptime D_FVAR: Int = 8
-comptime D_PROJ: Int = 9
-comptime D_RETRY_WHNF_CORE: Int = 10
-comptime D_APP: Int = 11
-comptime D_ETA: Int = 12
-comptime D_ETA_STRUCT: Int = 13
-comptime D_STRING_LIT: Int = 14
-comptime D_UNIT_LIKE: Int = 15
-comptime D_NOT_EQUAL: Int = 16
-comptime D_COUNT: Int = 17
-comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
+comptime DEFEQ_BRANCHES: Array[StaticString, 17] = [
     "same",
     "quick",
     "bool_true",
@@ -66,7 +48,15 @@ comptime DEFEQ_BRANCHES: Array[StaticString, D_COUNT] = [
 ]
 
 
-comptime N_COUNTERS = 8 + D_COUNT
+def _branch_index(name: StaticString) -> Int:
+    comptime for i in range(len(DEFEQ_BRANCHES)):
+        comptime branch = DEFEQ_BRANCHES[i]
+        if branch == name:
+            return i
+    return -1
+
+
+comptime N_COUNTERS = 8 + len(DEFEQ_BRANCHES)
 """The number of work counters in `Kernel.counters`."""
 
 
@@ -127,7 +117,7 @@ struct Kernel(Movable):
     var n_infer: Int
     var n_fast: Int  # declarations the fast engine accepted (fast.mojo)
     var n_fast_left: Int  # and those it left to the checker
-    var defeq_by: Array[Int, D_COUNT]
+    var defeq_by: Array[Int, len(DEFEQ_BRANCHES)]
 
     # well-known names
     var n_Nat: UInt32
@@ -218,7 +208,7 @@ struct Kernel(Movable):
         self.n_infer = 0
         self.n_fast = 0
         self.n_fast_left = 0
-        self.defeq_by = Array[Int, D_COUNT](fill=0)
+        self.defeq_by = Array[Int, len(DEFEQ_BRANCHES)](fill=0)
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
@@ -338,10 +328,12 @@ struct Kernel(Movable):
                 self.n_fast_left += 1
 
     @always_inline
-    def settled(mut self, branch: Int):
+    def settled[branch: StaticString](mut self):
         """Count the `is_def_eq`/`is_def_eq_core` branch that answered a call."""
+        comptime i = _branch_index(branch)
+        comptime assert i >= 0, "not in DEFEQ_BRANCHES"
         comptime if STATS:
-            self.defeq_by[branch] += 1
+            self.defeq_by[i] += 1
 
     def counters(self) -> List[Int]:
         """The work counters (`N_COUNTERS` of them), which a worker process hands to its parent."""
@@ -354,7 +346,7 @@ struct Kernel(Movable):
         c.append(self.exprs.n_intern)
         c.append(self.n_fast)
         c.append(self.n_fast_left)
-        for i in range(D_COUNT):
+        for i in range(len(self.defeq_by)):
             c.append(self.defeq_by[i])
         return c^
 
@@ -368,7 +360,7 @@ struct Kernel(Movable):
         self.exprs.n_intern += c[5] - base[5]
         self.n_fast += c[6] - base[6]
         self.n_fast_left += c[7] - base[7]
-        for i in range(D_COUNT):
+        for i in range(len(self.defeq_by)):
             self.defeq_by[i] += c[8 + i] - base[8 + i]
 
     # ------------------------------------------------------------------

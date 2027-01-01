@@ -17,8 +17,7 @@ from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import ENV_NONE, FAST_WHY, Evaluated, Left, pair
 from mojolean.tc import (
-    ATTEMPT_STEPS,
-    LFALSE, LTRUE, LUNDEF, RS_CONTINUE, RS_UNKNOWN, RS_TRUE, RS_FALSE,
+    ATTEMPT_STEPS, LBool, ReductionStatus,
     hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
 )
 
@@ -1150,18 +1149,18 @@ def compare(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     return r
 
 
-def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
+def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> LBool:
     if t == s:
-        return LTRUE
+        return .TRUE
     var tk = k.vals.k(t)
     var sk = k.vals.k(s)
     if (tk == .LAM and sk == .LAM) or (k.vals.is_pi(t) and k.vals.is_pi(s)):
-        return LTRUE if is_def_eq_binding(k, t, s) else LFALSE
+        return LBool.of(is_def_eq_binding(k, t, s))
     if tk == .SORT and sk == .SORT:
-        return LTRUE if level_equiv(k, k.vals.ga(t), k.vals.ga(s)) else LFALSE
+        return LBool.of(level_equiv(k, k.vals.ga(t), k.vals.ga(s)))
     if (tk == .NAT and sk == .NAT) or (tk == .STR and sk == .STR):
-        return LFALSE
-    return LUNDEF
+        return .FALSE
+    return .UNDEF
 
 
 def is_def_eq_binding(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
@@ -1185,25 +1184,25 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     return True
 
 
-def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
+def compare_args(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> LBool:
     """Compare two applications of one constant by their arguments, before reducing them: for a
-    definition, in a limited number of steps. LFALSE only for inductive types: they do not reduce, are
+    definition, in a limited number of steps. `FALSE` only for inductive types: they do not reduce, are
     not proofs, and no eta rule applies to them."""
     if k.vals.k(t) != .APP or k.vals.k(s) != .APP:
-        return LUNDEF
+        return .UNDEF
     var f = head(k, t)
     var g = head(k, s)
     if k.vals.k(f) != .CONST or k.vals.k(g) != .CONST or k.vals.ga(f) != k.vals.ga(g):
-        return LUNDEF
+        return .UNDEF
     ref c = k.env.consts[Int(k.vals.ga(f))]
     if c.kind == .INDUCT:
         var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and is_def_eq_args(k, t, s)
-        return LTRUE if same else LFALSE
+        return LBool.of(same)
     if c.kind != .DEFN or c.unfold_first:  # theorems are proofs
-        return LUNDEF
+        return .UNDEF
     var steps = ARGS_STEPS if c.hint_kind == .REGULAR else ABBREV_ARGS_STEPS
     var same = levels_equiv(k, k.vals.gb(f), k.vals.gb(g)) and try_args(k, t, s, steps)
-    return LTRUE if same else LUNDEF
+    return .TRUE if same else .UNDEF
 
 
 def try_args(mut k: Kernel, t: UInt32, s: UInt32, steps: Int) raises Left -> Bool:
@@ -1284,12 +1283,12 @@ def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises Left -> Bool:
     return False
 
 
-def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> Int:
+def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> ReductionStatus:
     """`lazy_delta_reduction_step`: unfold `t` or `s`, or both, and compare them quickly."""
     var i = delta_index(k, t)
     var j = delta_index(k, s)
     if i < 0 and j < 0:
-        return RS_UNKNOWN
+        return .UNKNOWN
     charge(k, 1)
     var unfold_t = i >= 0
     var unfold_s = j >= 0
@@ -1306,26 +1305,23 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> 
     else:
         ref c = k.env.consts[i]
         ref d = k.env.consts[j]
-        if hint_lt(c.hint_kind, c.hint_height, d.hint_kind, d.hint_height):
+        if hint_lt(c, d):
             unfold_t = has_argument(k, t, s)
             unfold_s = not unfold_t
-        elif hint_lt(d.hint_kind, d.hint_height, c.hint_kind, c.hint_height):
+        elif hint_lt(d, c):
             unfold_s = has_argument(k, s, t)
             unfold_t = not unfold_s
         elif i == j and k.vals.k(t) == .APP and k.vals.k(s) == .APP and c.hint_kind == .REGULAR and not c.unfold_first:
             var key = unordered(t, s)
             if k.vals.failure.get(key) != DIFFERENT:
                 if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
-                    return RS_TRUE
+                    return .TRUE
                 k.vals.failure.put(key, DIFFERENT)
     if unfold_t:
         t = delta(k, t)
     if unfold_s:
         s = delta(k, s)
-    var q = quick_is_def_eq(k, t, s)
-    if q == LUNDEF:
-        return RS_CONTINUE
-    return RS_TRUE if q == LTRUE else RS_FALSE
+    return ReductionStatus.of(quick_is_def_eq(k, t, s))
 
 
 def nat_succ_of(mut k: Kernel, v: UInt32) raises Left -> UInt32:
@@ -1341,45 +1337,45 @@ def is_nat_zero(k: Kernel, v: UInt32) -> Bool:
     return is_name(k, v, k.n_Nat_zero) or (k.vals.k(v) == .NAT and k.nat_is_zero(k.vals.ga(v)))
 
 
-def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Int:
+def is_def_eq_offset(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> LBool:
     if not k.nat_validated:
-        return LUNDEF
+        return .UNDEF
     if is_nat_zero(k, t) and is_nat_zero(k, s):
-        return LTRUE
+        return .TRUE
     var tp = nat_succ_of(k, t)
     if tp == NONE:
-        return LUNDEF
+        return .UNDEF
     var sp = nat_succ_of(k, s)
     if sp == NONE:
-        return LUNDEF
-    return LTRUE if is_def_eq(k, tp, sp) else LFALSE
+        return .UNDEF
+    return LBool.of(is_def_eq(k, tp, sp))
 
 
-def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> Int:
+def lazy_delta_reduction(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> LBool:
     while True:
         var r = is_def_eq_offset(k, t, s)
-        if r != LUNDEF:
-            return RS_TRUE if r == LTRUE else RS_FALSE
+        if r != .UNDEF:
+            return r
         if k.vals.eager or (k.vals.dep(t) == 0 and k.vals.dep(s) == 0):
             var u = reduce_nat(k, t)
             if u != NONE:
-                return RS_TRUE if is_def_eq(k, u, s) else RS_FALSE
+                return LBool.of(is_def_eq(k, u, s))
             u = reduce_nat(k, s)
             if u != NONE:
-                return RS_TRUE if is_def_eq(k, t, u) else RS_FALSE
+                return LBool.of(is_def_eq(k, t, u))
         var step = lazy_delta_step(k, t, s)
-        if step != RS_CONTINUE:
-            return step
+        if step != .CONTINUE:
+            return step.answer()
 
 
 def lazy_delta_proj_reduction(mut k: Kernel, t0: UInt32, s0: UInt32, field: UInt32) raises Left -> Bool:
     """Whether `field` of `t0` and of `s0` are equal."""
     var t = t0
     var s = s0
-    var step = RS_CONTINUE
-    while step == RS_CONTINUE:
+    var step = ReductionStatus.CONTINUE
+    while step == .CONTINUE:
         step = lazy_delta_step(k, t, s)
-    if step == RS_TRUE:
+    if step == .TRUE:
         return True
     var tf = reduce_proj_core(k, field, t)
     if tf != NONE:
@@ -1519,24 +1515,24 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises Left -> Bool:
 def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     """The rules of `is_def_eq_core` in the same order, after `compare_args`."""
     var q = quick_is_def_eq(k, t0, s0)
-    if q == LUNDEF:
+    if q == .UNDEF:
         q = compare_args(k, t0, s0)
-    if q != LUNDEF:
-        return q == LTRUE
+    if q != .UNDEF:
+        return q == .TRUE
     if (k.vals.dep(t0) == 0 or k.vals.eager) and is_name(k, s0, k.n_Bool_true) and whnf(k, t0) == s0:
         return True
     var t = whnf_core(k, t0, True)
     var s = whnf_core(k, s0, True)
     if t != t0 or s != s0:
         q = quick_is_def_eq(k, t, s)
-        if q != LUNDEF:
-            return q == LTRUE
+        if q != .UNDEF:
+            return q == .TRUE
     var type = value_type(k, t)
     if is_prop(k, type):
         return is_def_eq(k, type, value_type(k, s))
     var r = lazy_delta_reduction(k, t, s)
-    if r == RS_TRUE or r == RS_FALSE:
-        return r == RS_TRUE
+    if r != .UNDEF:
+        return r == .TRUE
     var tk = k.vals.k(t)
     var sk = k.vals.k(s)
     if tk == .CONST and sk == .CONST and k.vals.ga(t) == k.vals.ga(s):

@@ -4,7 +4,7 @@ from mojolean.env import ConstInfo, DeclKind
 from mojolean.loader import discards_argument
 from mojolean.hashmap import EMPTY32
 from mojolean.kernel import Kernel, CLOSED_SLOTS
-from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step, RS_TRUE
+from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step
 
 
 def expect_bad_arg(mut k: Kernel, e: UInt32) raises:
@@ -241,9 +241,13 @@ def unfolding() raises:
     k.env.add(target_def^)
     var target = k.mk_const(target_name, List[UInt32]())
     var call = k.exprs.app(k.mk_const(id_name, List[UInt32]()), target)
-    if lazy_delta_reduction_step(k, call, target)[0] != RS_TRUE:
+    var t = call
+    var u = target
+    if lazy_delta_reduction_step(k, t, u) != .TRUE:
         raise Error("expected the enclosing application to unfold first")
-    if lazy_delta_reduction_step(k, target, call)[0] != RS_TRUE:
+    t = target
+    u = call
+    if lazy_delta_reduction_step(k, t, u) != .TRUE:
         raise Error("unfolding order depends on argument order")
 
 
