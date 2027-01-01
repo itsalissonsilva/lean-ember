@@ -31,7 +31,7 @@ declarations before it. The first failure rejects the file.
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
 | `values.mojo` | Interned values and environments of the fast engine |
 | `fast.mojo` | The fast engine: the rules of `tc.mojo` on values. It accepts a declaration or leaves it to `tc.mojo` (`--engine`) |
-| `stats.mojo` | `STATS`: whether the work counters are compiled in (`-D STATS`) |
+| `stats.mojo` | `Work`: the work counters, compiled in only with `-D STATS` |
 | `inductive.mojo` | Inductive declarations (positivity, universe checks, large elimination, K-targets, recursor derivation), nested-inductive elimination and restoration, the quotient package |
 | `json.mojo` | Per-record JSON parser |
 | `primitives.mojo` | Shape checks of the `Bool`, `Char.ofNat` and `String.ofList` primitives |

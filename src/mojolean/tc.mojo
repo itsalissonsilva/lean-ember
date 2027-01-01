@@ -308,8 +308,8 @@ def check_arg(mut k: Kernel, a: UInt32, dtype: UInt32) raises:
 
 def check_arg_type(mut k: Kernel, a: UInt32, dtype: UInt32, atype: UInt32) raises:
     if dtype == atype:
-        k.count_defeq()
-        k.settled["same"]()
+        k.work.count["defeq"]()
+        k.work.settled["same"]()
         return
     var ok: Bool
     if k.is_app_of_arity(a, k.n_eagerReduce, 2):
@@ -437,11 +437,11 @@ def infer_proj(mut k: Kernel, e: UInt32, stype: UInt32) raises -> UInt32:
 
 
 def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
-    k.count_infer()
+    k.work.count["infer"]()
     if k.exprs.has_loose(e):
         reject("type checker does not support loose bound variables")
     if infer_only:
-        var hit = k.infer_i.get(e)
+        var hit = k.caches.infer_i.get(e)
         if hit != EMPTY32:
             return hit
     else:
@@ -486,9 +486,9 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         case .BVAR:
             reject("unexpected expression")
     if infer_only:
-        k.infer_i.put(e, r)
+        k.caches.infer_i.put(e, r)
     else:
-        k.infer_c.put(e, r)
+        k.caches.infer_c.put(e, r)
         k.remember_type(e, r)
     return r
 
@@ -742,7 +742,7 @@ def apply_lambda(mut k: Kernel, f: UInt32, args: List[UInt32]) raises -> UInt32:
 
 
 def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt32:
-    k.count_whnf_core()
+    k.work.count["whnf_core"]()
     k.tick()
     var kind = k.exprs.k(e)
     match kind:
@@ -755,7 +755,7 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
             return e
         case .APP | .LET | .PROJ:
             pass
-    var hit = k.whnf_core_c.get(e)
+    var hit = k.caches.whnf_core_c.get(e)
     if hit != EMPTY32:
         return hit
     var r: UInt32
@@ -784,7 +784,7 @@ def whnf_core(mut k: Kernel, e: UInt32, cheap_proj: Bool = False) raises -> UInt
         else:
             r = e
     if not cheap_proj:
-        k.whnf_core_c.put(e, r)
+        k.caches.whnf_core_c.put(e, r)
     return r
 
 
@@ -809,11 +809,11 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
     var nl = k.lls.size(k.exprs.gb(e))
     if nl == 0:
         return k.env.consts[i].value
-    var hit = k.unfold_c.get(e)
+    var hit = k.caches.unfold_c.get(e)
     if hit != EMPTY32:
         return hit
     var r = k.instantiate_lparams_of(i, k.env.consts[i].value, e)
-    k.unfold_c.put(e, r)
+    k.caches.unfold_c.put(e, r)
     return r
 
 
@@ -1002,7 +1002,7 @@ def reduce_nat(mut k: Kernel, e: UInt32) raises -> UInt32:
 
 
 def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
-    k.count_whnf()
+    k.work.count["whnf"]()
     match k.exprs.k(e):
         case .BVAR | .SORT | .PI | .NAT | .STR:
             return e
@@ -1011,7 +1011,7 @@ def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
                 return e
         case .CONST | .APP | .LAM | .LET | .PROJ:
             pass
-    var hit = k.whnf_c.get(e)
+    var hit = k.caches.whnf_c.get(e)
     if hit != EMPTY32:
         return hit
     var t = e
@@ -1029,7 +1029,7 @@ def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
         if u == NONE:
             break
         t = u
-    k.whnf_c.put(e, t)
+    k.caches.whnf_c.put(e, t)
     return t
 
 
@@ -1041,17 +1041,17 @@ def whnf(mut k: Kernel, e: UInt32) raises -> UInt32:
 def _eqv_find(mut k: Kernel, x: UInt32) -> UInt32:
     var r = x
     while True:
-        var p = k.eqv.get(r)
+        var p = k.caches.eqv.get(r)
         if p == EMPTY32 or p == r:
             break
         r = p
     # path compression
     var c = x
     while c != r:
-        var p = k.eqv.get(c)
+        var p = k.caches.eqv.get(c)
         if p == EMPTY32:
             break
-        k.eqv.put(c, r)
+        k.caches.eqv.put(c, r)
         c = p
     return r
 
@@ -1066,7 +1066,7 @@ def eqv_add(mut k: Kernel, t: UInt32, s: UInt32):
     var rt = _eqv_find(k, t)
     var rs = _eqv_find(k, s)
     if rt != rs:
-        k.eqv.put(rt, rs)
+        k.caches.eqv.put(rt, rs)
 
 
 def is_def_eq_binding(mut k: Kernel, t0: UInt32, s0: UInt32, bkind: ExprKind) raises -> Bool:
@@ -1408,7 +1408,7 @@ def lazy_delta_reduction_step(mut k: Kernel, mut tn: UInt32, mut sn: UInt32) rai
             dt == ds and k.exprs.k(tn) == .APP and k.exprs.k(sn) == .APP
             and ct.hint_kind == .REGULAR and not ct.unfold_first
         ):
-            var failed = k.failure.get(_failure_key(tn, sn))
+            var failed = k.caches.failure.get(_failure_key(tn, sn))
             if failed != F_ALL:
                 # Calls whose matches are decided may agree without comparing the arguments they discard.
                 if may_be_decided(k, tn) and attempt[A_BRANCH, take_same_branch](k, tn, sn):
@@ -1417,7 +1417,7 @@ def lazy_delta_reduction_step(mut k: Kernel, mut tn: UInt32, mut sn: UInt32) rai
                 var ls = k.const_levels(k.exprs.app_fn(sn))
                 if failed != F_ARGS and levels_equiv_list(k, lt, ls) and is_def_eq_args(k, tn, sn):
                     return .TRUE
-                k.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
+                k.caches.failure.put(_failure_key(tn, sn), F_ARGS if k.attempting else F_ALL)
     if unfold_t:
         tn = _delta(k, tn)
     if unfold_s:
@@ -1552,11 +1552,11 @@ def try_string_lit_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBoo
 def _is_unit_like(mut k: Kernel, type: UInt32) raises -> Bool:
     """Whether all values of `type` are equal. Remembered per declaration: nested structures ask
     about the same field type once for each path that leads to it."""
-    var hit = k.unit_like_c.get(type)
+    var hit = k.caches.unit_like_c.get(type)
     if hit != EMPTY32:
         return hit == 1
     var r = _is_unit_like_core(k, type)
-    k.unit_like_c.put(type, UInt32(1) if r else UInt32(0))
+    k.caches.unit_like_c.put(type, UInt32(1) if r else UInt32(0))
     return r
 
 
@@ -1630,37 +1630,37 @@ def agree_unprojected(mut k: Kernel, tn: UInt32, sn: UInt32) raises -> Bool:
 
 
 def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
-    k.count_defeq()
+    k.work.count["defeq"]()
     k.tick()
     var q = quick_is_def_eq(k, t, s)
     if q != .UNDEF:
         # Direct callers of is_def_eq_core still reach here with t == s.
         if t == s:
-            k.settled["same"]()
+            k.work.settled["same"]()
         else:
-            k.settled["quick"]()
+            k.work.settled["quick"]()
         return q == .TRUE
     if (not k.exprs.has_fvar(t) or k.eager_reduce) and s == k.e_bool_true:
         if whnf(k, t) == k.e_bool_true:
-            k.settled["bool_true"]()
+            k.work.settled["bool_true"]()
             return True
     var tn = whnf_core(k, t, True)
     var sn = whnf_core(k, s, True)
     if tn != t or sn != s:
         var q2 = quick_is_def_eq(k, tn, sn)
         if q2 != .UNDEF:
-            k.settled["quick_whnf_core"]()
+            k.work.settled["quick_whnf_core"]()
             return q2 == .TRUE
     var pi = is_def_eq_proof_irrel(k, tn, sn)
     if pi != .UNDEF:
-        k.settled["proof_irrel"]()
+        k.work.settled["proof_irrel"]()
         return pi == .TRUE
     var ld = lazy_delta_reduction(k, tn, sn)
     if ld != .UNDEF:
         if ld == .TRUE:
-            k.settled["lazy_delta_true"]()
+            k.work.settled["lazy_delta_true"]()
         else:
-            k.settled["lazy_delta_false"]()
+            k.work.settled["lazy_delta_false"]()
         return ld == .TRUE
     var tk = k.exprs.k(tn)
     var sk = k.exprs.k(sn)
@@ -1669,42 +1669,42 @@ def is_def_eq_core(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
             var lt = k.const_levels(tn)
             var ls = k.const_levels(sn)
             if levels_equiv_list(k, lt, ls):
-                k.settled["const"]()
+                k.work.settled["const"]()
                 return True
     elif tk == .FVAR and sk == .FVAR:
         if tn == sn:
-            k.settled["fvar"]()
+            k.work.settled["fvar"]()
             return True
     elif tk == .PROJ and sk == .PROJ:
         if k.exprs.ga(tn) == k.exprs.ga(sn) and k.exprs.gb(tn) == k.exprs.gb(sn):
             if lazy_delta_proj_reduction(k, k.exprs.gc(tn), k.exprs.gc(sn), k.exprs.ga(tn), Int(k.exprs.gb(tn))):
-                k.settled["proj"]()
+                k.work.settled["proj"]()
                 return True
     if tk == .APP and sk == .APP and _same_projection(k, tn, sn) and attempt[A_PROJ, agree_unprojected](k, tn, sn):
-        k.settled["proj"]()
+        k.work.settled["proj"]()
         return True
     var tnn = whnf_core(k, tn)
     var snn = whnf_core(k, sn)
     if tnn != tn or snn != sn:
-        k.settled["retry_whnf_core"]()
+        k.work.settled["retry_whnf_core"]()
         return is_def_eq_core(k, tnn, snn)
     if is_def_eq_app(k, tn, sn):
-        k.settled["app"]()
+        k.work.settled["app"]()
         return True
     if try_eta_expansion_core(k, tn, sn) or try_eta_expansion_core(k, sn, tn):
-        k.settled["eta"]()
+        k.work.settled["eta"]()
         return True
     if try_eta_struct_core(k, tn, sn) or try_eta_struct_core(k, sn, tn):
-        k.settled["eta_struct"]()
+        k.work.settled["eta_struct"]()
         return True
     var sl = try_string_lit_expansion(k, tn, sn)
     if sl != .UNDEF:
-        k.settled["string_lit"]()
+        k.work.settled["string_lit"]()
         return sl == .TRUE
     if is_def_eq_unit_like(k, tn, sn):
-        k.settled["unit_like"]()
+        k.work.settled["unit_like"]()
         return True
-    k.settled["not_equal"]()
+    k.work.settled["not_equal"]()
     return False
 
 
@@ -1713,8 +1713,8 @@ def is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
     # export). Answer those before the quick check and the union-find update, which has
     # nothing to record.
     if t == s:
-        k.count_defeq()
-        k.settled["same"]()
+        k.work.count["defeq"]()
+        k.work.settled["same"]()
         return True
     var r = is_def_eq_core(k, t, s)
     if r:
