@@ -10,7 +10,7 @@ from std.os import abort
 from std.sys import get_defined_int, size_of
 from mojolean.pages import WordTable, filled, push
 from mojolean.stats import STATS
-from mojolean.hashmap import U32Map, U64Map, U64Scratch, EMPTY32
+from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Map, U64Map, U64Scratch, slot_id, slot_of, slot_tag
 
 comptime NONE: UInt32 = 0xFFFFFFFF
 
@@ -708,6 +708,8 @@ enum ExprKind(Equatable, TrivialRegisterPassable):
 
 
 comptime KIND_MASK: UInt32 = 15
+comptime MANY: UInt32 = 1 << 31
+"""The bit of `ExprStore.reads` for all variables from 31 on. If it is not set, the mask is exact."""
 comptime F_FVAR: UInt32 = 16
 comptime F_LPARAM: UInt32 = 32
 comptime ONE_LOOSE: UInt32 = 64
@@ -770,21 +772,12 @@ def _under_binder(info: UInt32) -> UInt32:
 @always_inline
 def _reads_under_binder(reads: UInt32) -> UInt32:
     """What the body of a binder adds to the binder's `reads`. The last bit stays."""
-    return (reads >> 1) | (reads & (1 << 31))
+    return (reads >> 1) | (reads & MANY)
 
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
 """Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
 are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 slots to 88%."""
-
-comptime SLOT_EMPTY: UInt64 = 0xFFFFFFFFFFFFFFFF
-"""An empty slot of the expression table (no node has id NONE, so no slot holds this)."""
-
-
-@always_inline
-def _slot(tag: UInt32, id: UInt32) -> UInt64:
-    return (UInt64(tag) << 32) | UInt64(id)
-
 
 comptime LINE = 8
 """Slots in a cache line."""
@@ -807,26 +800,16 @@ def _probe[
         for i in range(LINE):
             var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
             var s = slots.unsafe_get(h)
-            if s == SLOT_EMPTY:
+            if s == EMPTY_SLOT:
                 return (NONE, h)
-            if _slot_tag(s) == tag:
-                var id = _slot_id(s)
+            if slot_tag(s) == tag:
+                var id = slot_id(s)
                 comptime if frozen:
                     if Int(id) >= limit:
                         continue
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
         line = (line + Int((tag >> 7) | 1)) & line_mask
-
-
-@always_inline
-def _slot_tag(s: UInt64) -> UInt32:
-    return (s >> 32).cast[DType.uint32]()
-
-
-@always_inline
-def _slot_id(s: UInt64) -> UInt32:
-    return s.cast[DType.uint32]()
 
 
 # The loader validates expression references and each node follows its children.
@@ -860,7 +843,7 @@ struct ExprStore(Movable):
     def __init__(out self):
         self.nodes = List[Node]()
         self.n_intern = 0
-        self.slots = WordTable(1 << 16, SLOT_EMPTY)
+        self.slots = WordTable(1 << 16, EMPTY_SLOT)
         self.mask = (1 << 16) - 1
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
@@ -870,7 +853,7 @@ struct ExprStore(Movable):
         self.positions = U64Scratch()
         self.shared = False
         self.frozen = 0
-        self.fslots = WordTable(0, SLOT_EMPTY)
+        self.fslots = WordTable(0, EMPTY_SLOT)
         self.fmask = 0
 
     def share(mut self):
@@ -888,7 +871,7 @@ struct ExprStore(Movable):
         self.fslots = self.slots^
         self.fmask = self.mask
         self.shared = False
-        self.slots = WordTable(1 << 16, SLOT_EMPTY)
+        self.slots = WordTable(1 << 16, EMPTY_SLOT)
         self.mask = (1 << 16) - 1
         self.memo = U64Scratch()
         self.lift_memo = U64Scratch()
@@ -931,13 +914,13 @@ struct ExprStore(Movable):
 
     def _resize(mut self, cap: Int):
         var old = self.slots^
-        self.slots = WordTable(cap, SLOT_EMPTY, self.shared)
+        self.slots = WordTable(cap, EMPTY_SLOT, self.shared)
         self.mask = cap - 1
         # Temporaries come last (see `_probe`).
         var limit = self.size() if self.temp_start < 0 else self.temp_start
         for j in range(len(old)):
             var s = old.unsafe_get(j)
-            if s != SLOT_EMPTY and Int(_slot_id(s)) < limit:
+            if s != EMPTY_SLOT and Int(slot_id(s)) < limit:
                 _ = self._place(s)
         for j in range(len(self.temp_slots)):
             self.temp_slots[j] = UInt32(self._place(old.unsafe_get(Int(self.temp_slots[j]))))
@@ -945,8 +928,8 @@ struct ExprStore(Movable):
     @always_inline
     def _place(mut self, slot: UInt64) -> Int:
         """Put a node that is not in the table where `_probe` looks for it."""
-        ref node = self.nodes.unsafe_get(Int(_slot_id(slot)))
-        var h = _probe(self.slots, self.mask, self.nodes, _slot_tag(slot), node)[1]
+        ref node = self.nodes.unsafe_get(Int(slot_id(slot)))
+        var h = _probe(self.slots, self.mask, self.nodes, slot_tag(slot), node)[1]
         self.slots.unsafe_set(h, slot)
         return h
 
@@ -972,7 +955,7 @@ struct ExprStore(Movable):
         debug_assert(n >= 0 and n + len(self.temp_slots) == self.size())
         self.temp_start = -1
         for i in range(len(self.temp_slots)):
-            self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), SLOT_EMPTY)
+            self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), EMPTY_SLOT)
         self.temp_slots.shrink(0)
         self.nodes.shrink(n)
 
@@ -990,7 +973,7 @@ struct ExprStore(Movable):
                 return frozen
         var id = UInt32(len(self.nodes))
         push(self.nodes, node)
-        self.slots.unsafe_set(h, _slot(tag, id))
+        self.slots.unsafe_set(h, slot_of(tag, id))
         if self.temp_start >= 0:
             self.temp_slots.append(UInt32(h))
         if (len(self.nodes) - self.frozen) * 2 > self.mask + 1:
