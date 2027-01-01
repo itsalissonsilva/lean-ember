@@ -22,12 +22,10 @@ also keeps values for longer and checks in the order of names, which is part of 
 
 | | Work | Lean Ember | lojok | First |
 | --- | --- | ---: | ---: | --- |
-| 1 | Comparing: definitions unfolded | 4.4, or 3.0 without repeats | 1.3 | Keep unfoldings, and where chains of projections end: 61% unfold a projection function |
-| | steps of lazy delta | 2.6 | 1.2 | In half of them only one side can unfold: take its normal form |
-| | pairs compared | 5.2 | 2.2 | Skip arguments that are proofs or not read |
-| | tests for proofs | 1.9 | | 1.2 compute a type, and 89% say no: ask the type of the constant first |
-| 2 | Checking: terms | 9.1 | 5.6 | Find the type and the value of a term with one key. A lambda together with its type |
-| 3 | Constant addresses | | | With others, lojok's largest savings, but the largest change too |
+| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half. Find the type and the value of a term with one key. A lambda together with its type |
+| | terms checked | 9.1 | 5.6 | |
+| 2 | Comparing: pairs | 5.2 | 2.2 | Skip arguments that are proofs or not read. Remember where chains of projections end |
+| 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
 | 4 | Inductive types, longer sessions, reading | | | |
 
 A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
@@ -43,12 +41,12 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | **Less work** | | |
 | Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values, or the id of their environment; shared between copies |
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
-| Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | first tries: −3%, with a memo of unfoldings, and −1% |
+| Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | the first: −1.3% |
 | Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | −3.2%, with functions that take a field applied directly; ends are not remembered |
 | Infer a prefix shared by several applications once | part of −9%, with two steps that we have | only for long applications |
 | Compare exported recursors with the constructors, not with generated ones | −2.5% | generates them, in `inductive.mojo` |
 | Check declarations in the order of their names | −2.4% | order of the file, as a stream |
-| Keep the unfolding of each value; take the normal form of a side if the other cannot unfold, but next to a number; compare with up to four forms that the other side unfolded through | comparing with earlier forms, part of 1,534 → 866 G; the normal form, −7% on `init` | tried in part: see below |
+| Keep the unfolding of each value; take the normal form of a side if the other cannot unfold, but next to a number; compare with up to four forms that the other side unfolded through | comparing with earlier forms, part of 1,534 → 866 G; the normal form, −7% on `init` | the first two: −0.8% and −0.2% |
 | Follow a lambda and its type together | −1% on a slice of Mathlib | a value for each binder |
 | Turn definitions unfolded often into rules with compiled results | −1.6%, then −1.6% | no |
 | **Cheaper steps** | | |
@@ -68,15 +66,18 @@ twice, so for us this may still pay.
 ## Tried in Lean Ember without success
 
 Before trying one of these again, say what has changed since. Results are in instructions on the same
-part of Mathlib unless noted, with the date in 2026. It took about 150 G on 12-27, 83 to 73 G on 12-31
-and takes 61 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
+part of Mathlib unless noted, with the date (2026 if no year). It took about 150 G on 12-27, 83 to 73 G on 12-31
+and takes 56 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
 has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 
 | Tried | Result | Again? |
 | --- | --- | --- |
-| Tell from types what is no proof, and keep unfoldings (12-27) | −3% | yes: 1 above |
-| Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | yes: 1 above |
-| The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | yes, for all that cannot unfold |
+| Tell from types what is no proof, and keep unfoldings (12-27) | −3% | done: −2.1% |
+| Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | yes: 2 above |
+| The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | done: −0.2%; −1% on `init`. If the other side is a type, a function or a constructor application, but not of Nat or Bool: one step may settle those |
+| Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | yes, for the memory too; it allows one checker per process, and needs a free address |
+| The same with the stack of values, and with the environments (2027-01-01) | 0.9% and 2% worse than without them | no |
+| The same ranges reserved at any address (2027-01-01) | +3.8% | no |
 | Compare several binders at once, without closures between them (12-31) | −0.5% | no |
 | Share results between copies of a term, with linked environments (12-27) | the same, 70% more memory | done since, with values on a stack and variables named by type: −17% |
 | Keep checked types when the universe parameters change (12-27) | −2.8%; unsound without checking the parameters | no |

@@ -84,10 +84,12 @@ trait Interned(TrivialRegisterPassable):
 @fieldwise_init
 struct Value(Interned):
     var kind: ValueKind
+    var open: UInt8  # 1 if there is a variable in it, else 0
     var a: UInt32
     var b: UInt32
-    var open: UInt32  # 1 if there is a variable in it, else 0
-    # memos, EMPTY32 if not computed: `whnf_core`, the same with `cheap`, `whnf` and `value_type`
+    # memos, EMPTY32 if not computed: `unfold_definition`, `whnf_core`, the same with `cheap`, `whnf`
+    # and `value_type`
+    var unfolded: UInt32
     var core: UInt32
     var core_cheap: UInt32
     var full: UInt32
@@ -334,7 +336,7 @@ struct ValueStore(Movable):
 
     @always_inline
     def open(self, v: UInt32) -> UInt32:
-        return self.cells.at(v).open
+        return UInt32(self.cells.at(v).open)
 
     @always_inline
     def is_pi(self, v: UInt32) -> Bool:
@@ -342,7 +344,7 @@ struct ValueStore(Movable):
 
     @always_inline
     def _value(mut self, kind: ValueKind, a: UInt32, b: UInt32, open: UInt32) -> UInt32:
-        return self.cells.intern(Value(kind, a, b, open, EMPTY32, EMPTY32, EMPTY32, EMPTY32))
+        return self.cells.intern(Value(kind, UInt8(open), a, b, EMPTY32, EMPTY32, EMPTY32, EMPTY32, EMPTY32))
 
     def sort(mut self, level: UInt32) -> UInt32:
         return self._value(.SORT, level, 0, 0)
@@ -424,7 +426,7 @@ struct ValueStore(Movable):
             open |= self.open(x)
             self.args.unsafe_set(Int(at) + 1 + i, x)
         self.stack.shrink(base)
-        return self.cells._add(Value(.APP, f, at, open, EMPTY32, EMPTY32, EMPTY32, EMPTY32), tag, slot)
+        return self.cells._add(Value(.APP, UInt8(open), f, at, EMPTY32, EMPTY32, EMPTY32, EMPTY32, EMPTY32), tag, slot)
 
     @always_inline
     def _is_app(self, v: UInt32, f: UInt32, base: Int, n: Int) -> Bool:

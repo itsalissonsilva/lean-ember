@@ -36,6 +36,12 @@ enum Safety(Equatable, TrivialRegisterPassable):
     case PARTIAL
 
 
+enum ProofKind(Equatable, TrivialRegisterPassable):
+    case NOT_KNOWN
+    case NEVER
+    case MAYBE
+
+
 struct ConstInfo(Copyable, Movable):
     var kind: DeclKind
     var name: UInt32
@@ -57,6 +63,7 @@ struct ConstInfo(Copyable, Movable):
     # their number of parameters, or -1
     var makes_arity: Int
     var field_arity: Int
+    var proofs: ProofKind  # whether its applications may be proofs
     var safety: Safety
     # inductive types
     var num_params: Int
@@ -99,6 +106,7 @@ struct ConstInfo(Copyable, Movable):
         self.cases_minors = List[Int]()
         self.makes_arity = -1
         self.field_arity = -1
+        self.proofs = .NOT_KNOWN
         self.safety = .SAFE
         self.num_params = 0
         self.num_indices = 0

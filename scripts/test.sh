@@ -200,6 +200,7 @@ checked_part() {
   mojo run -D ASSERT=all -I src tests/unit/test_scratchmap.mojo
   python3 tests/unit/test_streaming.py build/mojolean-checked
   python3 tests/unit/test_engine_steps.py build/mojolean-checked "$PIN/suite/good/bugs/nat-shift-huge.ndjson"
+  python3 tests/unit/test_fast_left.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   nat_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   rm -f build/arena-results-checked.json
   python3 tests/run_arena.py --checker build/mojolean-checked --tests "$PIN/suite" --jobs "$JOBS" \
