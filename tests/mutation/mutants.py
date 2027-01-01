@@ -169,7 +169,7 @@ MUTANTS = [
     # -- inference --
     dict(id="lambda-domain-unchecked", file="tc.mojo",
          why="lambda binder domains are not checked to be types",
-         old="            _ = ensure_sort(k, infer(k, d, infer_only), d)",
+         old="            _ = ensure_sort(k, infer(k, d, infer_only))",
          new="            pass"),
     dict(id="pi-impredicative-everywhere", file="tc.mojo",
          why="a pi type lives in its body's universe (imax with the domains dropped)",

@@ -78,7 +78,7 @@ struct RecSpec(Copyable, Movable):
 
 def check_name(k: Kernel, n: UInt32) raises:
     if k.env.contains(n):
-        reject("already declared: " + k.name_str(n))
+        reject(t"already declared: {k.name_str(n)}")
 
 
 def check_dup_lparams(k: Kernel, lparams: List[UInt32]) raises:
@@ -383,7 +383,7 @@ def _check_inductive_types(
                 nidx += 1
         if i != nparams:
             reject("number of parameters mismatch in inductive datatype declaration")
-        var s = ensure_sort(k, cur, cur)
+        var s = ensure_sort(k, cur)
         var lvl = sort_level(k, s)
         if d == 0:
             ind.result_level = lvl
@@ -953,7 +953,7 @@ def _open_params(mut k: Kernel, e: UInt32, n: Int, binder_kind: ExprKind, mut As
     for _ in range(n):
         if k.exprs.k(cur) != binder_kind:
             var expected = "forall" if binder_kind == .PI else "lambda"
-            reject("invalid inductive parameter binder, expected " + String(expected))
+            reject(t"invalid inductive parameter binder, expected {expected}")
         var a = k.mk_local(k.exprs.ga(cur))
         As.append(a)
         cur = k.exprs.instantiate1(k.exprs.gb(cur), a)
@@ -1220,7 +1220,7 @@ def _compare_rec(mut k: Kernel, ours: ConstInfo, recs: List[RecSpec]) raises:
         if recs[i].name == ours.name:
             found = i
     if found < 0:
-        reject("recursor missing from the export: " + k.name_str(ours.name))
+        reject(t"recursor missing from the export: {k.name_str(ours.name)}")
     if len(recs[found].lparams) != len(ours.lparams):
         reject("recursor universe parameters disagree")
     for i in range(len(ours.lparams)):

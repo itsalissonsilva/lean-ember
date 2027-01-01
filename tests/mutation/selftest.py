@@ -88,8 +88,11 @@ def call_end(src: str, start: int) -> int:
 
 
 def first_string(text: str) -> str:
-    m = re.search(r'"((?:[^"\\]|\\.)*)"', text)
-    return m.group(1) if m else ""
+    """The first string literal in `text`, up to the first value if it is a t-string."""
+    m = re.search(r'(t?)"((?:[^"\\]|\\.)*)"', text)
+    if not m:
+        return ""
+    return m.group(2).partition("{")[0] if m.group(1) else m.group(2)
 
 
 def slug(text: str) -> str:

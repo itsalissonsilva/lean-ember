@@ -80,12 +80,14 @@ comptime A_BRANCH: Int = 1
 comptime A_PROJ: Int = 2
 
 
-def reject(msg: String) raises:
-    raise Error("REJECT: " + msg)
+@no_inline
+def reject(msg: Some[Writable]) raises -> Never:
+    raise Error("REJECT: ", msg)
 
 
-def decline(msg: String) raises:
-    raise Error("DECLINE: " + msg)
+@no_inline
+def decline(msg: Some[Writable]) raises -> Never:
+    raise Error("DECLINE: ", msg)
 
 
 # ---------------------------------------------------------------------------
@@ -139,32 +141,30 @@ def is_non_rec_structure(k: Kernel, name: UInt32) -> Bool:
 # ---------------------------------------------------------------------------
 
 
-def ensure_sort(mut k: Kernel, e: UInt32, s: UInt32) raises -> UInt32:
+def ensure_sort(mut k: Kernel, e: UInt32) raises -> UInt32:
     if k.exprs.k(e) == .SORT:
         return e
     var r = whnf(k, e)
-    if k.exprs.k(r) == .SORT:
-        return r
-    reject("type expected")
+    if k.exprs.k(r) != .SORT:
+        reject("type expected")
     return r
 
 
-def ensure_pi(mut k: Kernel, e: UInt32, s: UInt32) raises -> UInt32:
+def ensure_pi(mut k: Kernel, e: UInt32) raises -> UInt32:
     if k.exprs.k(e) == .PI:
         return e
     var r = whnf(k, e)
-    if k.exprs.k(r) == .PI:
-        return r
-    reject("function expected")
+    if k.exprs.k(r) != .PI:
+        reject("function expected")
     return r
 
 
 def ensure_type(mut k: Kernel, e: UInt32) raises -> UInt32:
-    return ensure_sort(k, infer(k, e, True), e)
+    return ensure_sort(k, infer(k, e, True))
 
 
 def get_sort_level(mut k: Kernel, e: UInt32) raises -> UInt32:
-    var s = ensure_sort(k, infer(k, e, True), e)
+    var s = ensure_sort(k, infer(k, e, True))
     return sort_level(k, s)
 
 
@@ -181,16 +181,16 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var name = k.exprs.ga(e)
     var idx = k.env.find(name)
     if idx < 0:
-        reject("unknown constant '" + k.name_str(name) + "'")
+        reject(t"unknown constant '{k.name_str(name)}'")
     var ll = k.exprs.gb(e)
     var nl = k.lls.size(ll)
     if len(k.env.consts[idx].lparams) != nl:
-        reject("incorrect number of universe levels for '" + k.name_str(name) + "'")
+        reject(t"incorrect number of universe levels for '{k.name_str(name)}'")
     if not infer_only:
         if k.env.consts[idx].safety == .UNSAFE and k.safety != .UNSAFE:
-            reject("invalid declaration, it uses unsafe declaration '" + k.name_str(name) + "'")
+            reject(t"invalid declaration, it uses unsafe declaration '{k.name_str(name)}'")
         if k.env.consts[idx].kind == .DEFN and k.env.consts[idx].safety == .PARTIAL and k.safety == .SAFE:
-            reject("invalid declaration, safe declaration must not contain partial declaration '" + k.name_str(name) + "'")
+            reject(t"invalid declaration, safe declaration must not contain partial declaration '{k.name_str(name)}'")
         for i in range(nl):
             if not k.level_params_ok(k.lls.at(ll, i)):
                 reject("invalid reference to undefined universe level parameter")
@@ -212,7 +212,7 @@ def infer_lambda_in(mut k: Kernel, e: UInt32, mut fvars: List[UInt32], infer_onl
     while k.exprs.k(cur) == .LAM:
         var d = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
         if not infer_only:
-            _ = ensure_sort(k, infer(k, d, infer_only), d)
+            _ = ensure_sort(k, infer(k, d, infer_only))
         fvars.append(k.mk_local(d))
         cur = k.exprs.gb(cur)
     var r = NONE
@@ -266,12 +266,12 @@ def infer_pi(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
     var cur = e
     while k.exprs.k(cur) == .PI:
         var d = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
-        var t1 = ensure_sort(k, infer(k, d, infer_only), d)
+        var t1 = ensure_sort(k, infer(k, d, infer_only))
         us.append(sort_level(k, t1))
         fvars.append(k.mk_local(d))
         cur = k.exprs.gb(cur)
     var body = k.exprs.instantiate_rev(cur, fvars)
-    var s = ensure_sort(k, infer(k, body, infer_only), body)
+    var s = ensure_sort(k, infer(k, body, infer_only))
     var lvl = sort_level(k, s)
     var i = len(us) - 1
     while i >= 0:
@@ -291,7 +291,7 @@ def infer_app(mut k: Kernel, e: UInt32) raises -> UInt32:
         else:
             var inst = k.exprs.instantiate_rev_span(ftype, Span(args)[j:i])
             charge_instantiation(k, ftype)
-            ftype = ensure_pi(k, inst, e)
+            ftype = ensure_pi(k, inst)
             ftype = k.exprs.gb(ftype)
             j = i
     var type = k.exprs.instantiate_rev_span(ftype, Span(args)[j:])
@@ -319,12 +319,8 @@ def check_arg_type(mut k: Kernel, a: UInt32, dtype: UInt32, atype: UInt32) raise
         ok = is_def_eq(k, dtype, atype)
     if not ok:
         reject(
-            "application type mismatch: argument "
-            + pp(k, a, 300)
-            + " has type "
-            + pp(k, atype, 400)
-            + " but is expected to have type "
-            + pp(k, dtype, 400)
+            t"application type mismatch: argument {pp(k, a, 300)} has type {pp(k, atype, 400)}"
+            t" but is expected to have type {pp(k, dtype, 400)}"
         )
 
 
@@ -354,7 +350,7 @@ def check_app(mut k: Kernel, e: UInt32) raises -> UInt32:
     for i in range(start, width):
         if k.exprs.k(t) != .PI:
             t = k.exprs.instantiate_rev_span(t, Span(args)[base:i])
-            t = ensure_pi(k, t, e)
+            t = ensure_pi(k, t)
             base = i
         var domain = k.exprs.instantiate_rev_span(k.exprs.ga(t), Span(args)[base:i])
         check_arg(k, args[i], domain)
@@ -369,7 +365,7 @@ def infer_let(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         var t = k.exprs.instantiate_rev(k.exprs.ga(cur), fvars)
         var v = k.exprs.instantiate_rev(k.exprs.gb(cur), fvars)
         if not infer_only:
-            _ = ensure_sort(k, infer(k, t, infer_only), t)
+            _ = ensure_sort(k, infer(k, t, infer_only))
             var vt = infer(k, v, infer_only)
             if not is_def_eq(k, vt, t):
                 reject("let value type mismatch")
@@ -452,9 +448,8 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         var hit = k.checked_type(e)
         if hit != EMPTY32:
             return hit
-    var kind = k.exprs.k(e)
-    var r: UInt32
-    match kind:
+    var r = e  # every case sets it; the mutant without the `reject` of `.BVAR` needs a value
+    match k.exprs.k(e):
         case .FVAR:
             r = k.fvar_type(e)
         case .SORT:
@@ -490,7 +485,6 @@ def infer(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
             r = infer_proj(k, e, st)
         case .BVAR:
             reject("unexpected expression")
-            r = e
     if infer_only:
         k.infer_i.put(e, r)
     else:

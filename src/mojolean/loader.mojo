@@ -752,7 +752,7 @@ def _read_body(mut k: Kernel, mut ld: Loader, j: Json, body: Int) raises:
             if ver.startswith("3.2."):
                 k.lean_438_rules = True
             elif not ver.startswith("3.0.") and not ver.startswith("3.1."):
-                decline("unsupported export format version " + ver)
+                decline(t"unsupported export format version {ver}")
         return
     ld.decls += 1
     ld.decl_line = ld.line_no
@@ -1040,7 +1040,7 @@ def check_header_names(
     """The checks of a declaration's name and universe parameters, which the reader runs before
     adding it to the environment, so a duplicate never enters it."""
     if is_nat_type_name(k, name) or (not definition and is_nat_bin_op(k, name)):
-        reject("invalid declaration for Nat primitive " + k.name_str(name))
+        reject(t"invalid declaration for Nat primitive {k.name_str(name)}")
     check_reserved_name(k, name, definition)
     check_name(k, name)
     check_dup_lparams(k, lparams)
@@ -1053,13 +1053,13 @@ def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety
     if safety == .SAFE:
         k.stable_limit = k.exprs.temp_mark()
     var s = infer(k, type, False)
-    _ = ensure_sort(k, s, type)
+    _ = ensure_sort(k, s)
 
 
 def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
     var vt = infer(k, value, False)
     if not is_def_eq(k, vt, type):
-        reject("declaration type mismatch: value has type " + pp(k, vt, 400) + " but is declared as " + pp(k, type, 400))
+        reject(t"declaration type mismatch: value has type {pp(k, vt, 400)} but is declared as {pp(k, type, 400)}")
 
 
 def discards_argument(k: Kernel, value: UInt32) -> Bool:
@@ -1225,7 +1225,7 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
             check_value(k, type, value)
         if t.string_prim:
             if not has_value:
-                reject("invalid definition for primitive " + k.name_str(name))
+                reject(t"invalid definition for primitive {k.name_str(name)}")
             check_string_primitive(k, k.env.consts[t.idx].copy())
     except err:
         if accepted:
@@ -1632,7 +1632,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         elif ks == "ind":
             kind = .IND
         else:
-            reject("unknown quotient kind: " + ks)
+            reject(t"unknown quotient kind: {ks}")
         add_quot(k, name, lps^, type, kind)
         return
     if j._key_is(v, "inductive"):
