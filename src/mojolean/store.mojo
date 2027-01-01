@@ -762,14 +762,11 @@ struct Node(TrivialRegisterPassable):
 
     @always_inline
     def tag(self) -> UInt32:
-        """The low 32 bits of the node's hash, which its slot keeps."""
-        var h = UInt64(self.info & KIND_MASK) * 0x9E3779B97F4A7C15
-        h ^= UInt64(self.a) * 0xC2B2AE3D27D4EB4F
-        h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9
-        h ^= UInt64(self.b) * 0x165667B19E3779F9
-        h = (h ^ (h >> 31)) * 0x94D049BB133111EB
-        h ^= UInt64(self.c) * 0x27D4EB2F165667C5
-        return (h ^ (h >> 32)).cast[DType.uint32]()
+        """32 bits of the node's hash, which its slot keeps."""
+        var h = (UInt64(self.a) << 32 | UInt64(self.b)) * 0x9E3779B97F4A7C15
+        h ^= (UInt64(self.c) << 32 | UInt64(self.info & KIND_MASK)) * 0xC2B2AE3D27D4EB4F
+        h = (h ^ (h >> 32)) * 0xBF58476D1CE4E5B9
+        return (h >> 32).cast[DType.uint32]()
 
     @always_inline
     def home(self, tag: UInt32) -> UInt32:
@@ -823,14 +820,16 @@ comptime LINE = 8
 @always_inline
 def _probe[
     frozen: Bool = False
-](slots: WordTable, lines: Int, nodes: List[Node], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
+](slots: WordTable, mask: Int, nodes: List[Node], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
     was full, in the next one with room, at steps that its tag fixes. They are long, since a full
     line has full lines around it, and odd, so they visit every line. Only the newest nodes are
     ever removed, so a line that was full when a node passed it still is.
 
     With `frozen`, look only for the nodes below `limit`: another process may be adding later ones."""
-    var line = Int(node.home(tag)) & (lines - 1)
+    var line_mask = mask >> 3
+    comptime assert LINE == 1 << 3
+    var line = Int(node.home(tag)) & line_mask
     while True:
         for i in range(LINE):
             var h = line * LINE + ((Int(tag) + i) & (LINE - 1))
@@ -844,7 +843,7 @@ def _probe[
                         continue
                 if nodes.unsafe_get(Int(id)).same(node):
                     return (id, h)
-        line = (line + Int((tag >> 7) | 1)) & (lines - 1)
+        line = (line + Int((tag >> 7) | 1)) & line_mask
 
 
 @always_inline
@@ -982,7 +981,7 @@ struct ExprStore(Movable):
     def _place(mut self, slot: UInt64) -> Int:
         """Put a node that is not in the table where `_probe` looks for it."""
         ref node = self.nodes.unsafe_get(Int(_slot_id(slot)))
-        var h = _probe(self.slots, (self.mask + 1) // LINE, self.nodes, _slot_tag(slot), node)[1]
+        var h = _probe(self.slots, self.mask, self.nodes, _slot_tag(slot), node)[1]
         self.slots.unsafe_set(h, slot)
         return h
 
@@ -1016,12 +1015,12 @@ struct ExprStore(Movable):
         comptime if STATS:
             self.n_intern += 1
         var tag = node.tag()
-        var found = _probe(self.slots, (self.mask + 1) // LINE, self.nodes, tag, node)
+        var found = _probe(self.slots, self.mask, self.nodes, tag, node)
         if found[0] != NONE:
             return found[0]
         var h = found[1]
         if self.frozen > 0:
-            var frozen = _probe[frozen=True](self.fslots, (self.fmask + 1) // LINE, self.nodes, tag, node, self.frozen)[0]
+            var frozen = _probe[frozen=True](self.fslots, self.fmask, self.nodes, tag, node, self.frozen)[0]
             if frozen != NONE:
                 return frozen
         var id = UInt32(len(self.nodes))
