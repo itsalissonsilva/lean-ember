@@ -306,7 +306,11 @@ def eval_new(mut k: Kernel, e: UInt32, env: UInt32, key: UInt64) raises Left -> 
                 f = k.exprs.ga(f)
             walked(k, len(k.vals.stack) - base)
             var fv = eval(k, f, env)
-            r = apply_stack(k, fv, base)
+            var kind = k.vals.k(fv)
+            if kind == .LAM or kind == .APP:
+                r = apply_stack(k, fv, base)
+            else:  # as `apply_stack`, without a call in the usual case
+                r = k.vals.app_stack(fv, base)
         case .LET:
             var v = eval(k, k.exprs.gb(e), env)
             r = eval(k, k.exprs.gc(e), k.vals.push(env, v))
@@ -412,16 +416,23 @@ def count_args(mut k: Kernel, v: UInt32) raises Left -> Int:
 # ---------------------------------------------------------------------------
 
 
+@always_inline
 def value_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """The type of the well-typed value `v`."""
+    ref row = k.vals.cells.at(v)
+    if row.kind == .LOCAL:
+        return row.b
+    if row.type != EMPTY32:
+        return row.type
+    return new_type(k, v)
+
+
+@no_inline
+def new_type(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`value_type` for a value whose type is not known."""
     var kind = k.vals.k(v)
-    if kind == .LOCAL:
-        return k.vals.gb(v)
     if kind == .LAM:
         return k.vals.closure(.LAM_TYPE, k.vals.ga(v), k.vals.gb(v))
-    var hit = k.vals.cells.at(v).type
-    if hit != EMPTY32:
-        return hit
     enter(k)
     var r: UInt32
     match kind:
@@ -692,32 +703,46 @@ def check_arg(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
     k.vals.eager = saved
 
 
-def check_has_type(mut k: Kernel, e: UInt32, env0: UInt32, type: UInt32) raises Left:
-    """Check that `e` is well typed and has type `type`. A lambda is checked with the variable and
-    the type that comparing its type with `type` would use, so its body is typed once."""
+@always_inline
+def check_has_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
+    """Check that `e` is well typed and has type `type`."""
     var kind = k.exprs.k(e)
-    var env = scope(k, e, env0)
-    if kind == .LAM and checked_type(k, e, env) == EMPTY32:
-        var t = type if k.vals.is_pi(type) else whnf(k, type)
-        if k.vals.is_pi(t):
-            enter(k)
-            _ = check_sort(k, k.exprs.ga(e), env)
-            var d = eval(k, k.exprs.ga(e), env)
-            if not is_def_eq(k, domain(k, t), d):
-                raise Left("type mismatch")
-            var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
-            check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
-            k.vals.depth -= 1
-            remember_type(k, e, env, k.vals.closure(.LAM_TYPE, e, trim(k, e, env)))
-            return
-    elif kind == .LET:
+    if kind == .LAM or kind == .LET:
+        check_body(k, e, scope(k, e, env), type)
+    else:
+        check_type(k, e, scope(k, e, env), type)
+
+
+@always_inline
+def check_type(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
+    """`check_has_type` by comparing `type` with the type of `e`, in its `scope`."""
+    if not is_def_eq(k, type, check(k, e, env)):
+        raise Left("type mismatch")
+
+
+@no_inline
+def check_body(mut k: Kernel, e: UInt32, env: UInt32, type: UInt32) raises Left:
+    """`check_has_type` for a lambda or `let`, in its `scope`. A lambda is checked with the variable
+    and the type that comparing its type with `type` would use, so its body is typed once."""
+    if k.exprs.k(e) == .LET:
         enter(k)
         check_has_type(k, k.exprs.gc(e), check_let(k, e, env), type)
         k.vals.depth -= 1
         return
-    var t = check(k, e, env)
-    if not is_def_eq(k, type, t):
+    if checked_type(k, e, env) != EMPTY32:
+        return check_type(k, e, env, type)
+    var t = type if k.vals.is_pi(type) else whnf(k, type)
+    if not k.vals.is_pi(t):
+        return check_type(k, e, env, type)
+    enter(k)
+    _ = check_sort(k, k.exprs.ga(e), env)
+    var d = eval(k, k.exprs.ga(e), env)
+    if not is_def_eq(k, domain(k, t), d):
         raise Left("type mismatch")
+    var x = k.vals.local(max(k.vals.env_depth(env), k.vals.dep(t)), d)
+    check_has_type(k, k.exprs.gb(e), k.vals.push(env, x), open(k, t, x))
+    k.vals.depth -= 1
+    remember_type(k, e, env, k.vals.closure(.LAM_TYPE, e, trim(k, e, env)))
 
 
 # ---------------------------------------------------------------------------
@@ -901,18 +926,23 @@ def reduce_proj_core(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UIn
     return k.vals.arg(c, n) if n < nargs else NONE
 
 
+@always_inline
 def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises Left -> UInt32:
     """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
     projection is reduced in the same way, not by `whnf`."""
-    var kind = k.vals.k(v)
-    if kind != .APP and kind != .PROJ:
+    ref row = k.vals.cells.at(v)
+    if row.kind != .APP and row.kind != .PROJ:
         return v
-    var hit = k.vals.cells.at(v).core_cheap if cheap else k.vals.cells.at(v).core
-    if hit != EMPTY32:
-        return hit
+    var hit = row.core_cheap if cheap else row.core
+    return hit if hit != EMPTY32 else new_core(k, v, cheap)
+
+
+@no_inline
+def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
+    """`whnf_core` for an application or projection whose result is not known."""
     enter(k)
     var r = v
-    match kind:
+    match k.vals.k(v):
         case .PROJ:
             var s = k.vals.gb(v)
             s = whnf_core(k, s, True) if cheap else whnf(k, s)
@@ -1044,15 +1074,19 @@ def reduce_nat(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return constant(k, k.exprs.ga(r), k.exprs.gb(r))
 
 
+@always_inline
 def whnf(mut k: Kernel, v: UInt32) raises Left -> UInt32:
-    match k.vals.k(v):
+    ref row = k.vals.cells.at(v)
+    match row.kind:
         case .SORT | .NAT | .STR | .LOCAL | .LAM | .PI | .LAM_TYPE:
             return v
         case .CONST | .APP | .PROJ:
-            pass
-    var hit = k.vals.cells.at(v).full
-    if hit != EMPTY32:
-        return hit
+            return row.full if row.full != EMPTY32 else new_whnf(k, v)
+
+
+@no_inline
+def new_whnf(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`whnf` for a value whose result is not known."""
     enter(k)
     var t = v
     while True:
