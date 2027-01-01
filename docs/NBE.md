@@ -22,6 +22,11 @@ A memo about a term has as key the term, its constant's universe arguments and t
 variables that the term reads (`key_of`), in order. If they are more than eight, or one is not among
 the newest 31, their environment stands for them. An entry takes one cache line.
 
+Bound variables are numbered from the inside, so a term that occurs under different binders is another
+expression each time. In keys its first copy stands for it: the first expression that differs from it
+only in the numbers of the variables that it reads, in the same order (`copies.mojo`). It also does in
+a closure that reads up to eight variables, all among the newest 31.
+
 A variable that is opened gets as number how many binders are open (`fresh`), and the binders are
 closed when no value with their variables is in use.
 

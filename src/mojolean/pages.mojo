@@ -103,6 +103,11 @@ struct WordTable(Movable, Sized):
         return self._at(i)[]
 
     @always_inline
+    def line(self, at: Int) -> SIMD[DType.uint32, 16]:
+        """The 8 words from `at` on, in halves: first the low one."""
+        return self._at(at).unsafe_bitcast[UInt32]().unsafe_load[width=16]()
+
+    @always_inline
     def unsafe_set(mut self, i: Int, value: UInt64):
         self._at(i)[] = value
 

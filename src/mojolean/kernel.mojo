@@ -20,6 +20,7 @@ from mojolean.store import (
 )
 from mojolean.env import Env, Safety, NO_LIMIT
 from mojolean.bignat import BigNat
+from mojolean.copies import Copies
 from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, EMPTY32
 
@@ -103,6 +104,7 @@ struct Kernel(Movable):
     var closed_types: List[UInt64]
     var stable_limit: Int
     var vals: ValueStore  # of the fast engine
+    var copies: Copies  # for the fast engine
     var work: Work
 
     # well-known names
@@ -180,6 +182,7 @@ struct Kernel(Movable):
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
         self.stable_limit = 0
         self.vals = ValueStore()
+        self.copies = Copies()
         self.work = Work()
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
@@ -311,6 +314,7 @@ struct Kernel(Movable):
         self.exprs.freeze()
         self.caches = Caches()
         self.vals = ValueStore()
+        self.copies.freeze()
 
     def reset(mut self, var lparams: List[UInt32], safety: Safety):
         self.lparams = lparams^

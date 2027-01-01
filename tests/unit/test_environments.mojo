@@ -1,7 +1,7 @@
 """Randomized test of the fast engine's environments against lists of values."""
 
 from mojolean.environments import (
-    NEAR, NO_VALUE, OWN_ROOT, SETS, SPACE, UNREAD, Environments, Values, hash_by_products, only, pack, take_one_by_one,
+    NEAR, NO_VALUE, OWN_ROOT, SETS, SPACE, UNREAD, Environments, Values, hash_by_products, only, pack, spread, take_one_by_one,
 )
 from mojolean.hashmap import EMPTY32
 from mojolean.store import MANY
@@ -51,6 +51,9 @@ def check_blocks() raises:
             if read:
                 some.append(values[i])
         check_block(pack(block, UInt32(mask)), some, 0, NO_VALUE)
+        var back = spread(pack(block, UInt32(mask)), UInt32(mask))
+        for i in range(NEAR):
+            assert_equal(back[i], only(block, UInt32(mask))[i])
 
 
 def check_stacks() raises:
@@ -81,6 +84,30 @@ def check_stacks() raises:
     assert_equal(e.value(e.context), values[1])
     assert_true(e.has_room(1000))
     assert_false(e.has_room(SPACE))
+
+
+def check_moved() raises:
+    """Values of some variables given to as many others."""
+    var e = Environments()
+    for i in range(40):
+        e.push(UInt32(100 + i))
+    for _ in range(5000):
+        var mask = random_set(NEAR)
+        var there = random_set(NEAR)
+        while pop_count(there) > pop_count(mask):
+            there &= there - 1
+        while pop_count(mask) > pop_count(there):
+            mask &= mask - 1
+        var n = e.put_moved(e.top, mask, there)
+        assert_equal(n * NEAR >= 32 - Int(count_zeros(there)), True)
+        var to = e.scratch(n)
+        var left = mask
+        for i in range(n * NEAR):
+            var expected = UNREAD
+            if (there >> UInt32(i)) & 1 == 1:
+                expected = e.value(e.top + 31 - Int(count_zeros(left & (~left + 1))))
+                left &= left - 1
+            assert_equal(to.unsafe_offset(i)[], expected)
 
 
 def check_closures() raises:
@@ -175,6 +202,7 @@ def main() raises:
     seed(5)
     check_blocks()
     check_stacks()
+    check_moved()
     check_closures()
     check_roots()
     check_hash()
