@@ -382,8 +382,7 @@ def apply_range(mut k: Kernel, f: UInt32, v: UInt32, start: Int, end: Int) raise
     """Apply `f` to the arguments of `v` from `start` to `end`."""
     var base = len(k.vals.stack)
     walked(k, end - start)
-    for i in range(end - 1, start - 1, -1):
-        k.vals.stack.append(k.vals.arg(v, i))
+    k.vals.push_range(v, start, end)
     return apply_stack(k, f, base)
 
 
@@ -413,6 +412,12 @@ def head_const(mut k: Kernel, v: UInt32) raises Left -> Int:
     """The index in the environment of the constant at the head of `v`, or -1."""
     var f = head(k, v)
     return Int(k.vals.ga(f)) if k.vals.k(f) == .CONST else -1
+
+
+def first_ctor(mut k: Kernel, i: Int, type: UInt32) raises Left -> UInt32:
+    """The first constructor of the inductive type `i`, with the universe arguments of `type`."""
+    var levels = head_levels(k, type)
+    return constant(k, k.env.consts[i].ctors[0], levels)
 
 
 @always_inline
@@ -534,8 +539,7 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises Lef
     var nparams = k.env.consts[i].num_params
     if nargs != nparams + k.env.consts[i].num_indices:
         raise Left("invalid projection: wrong number of arguments")
-    var levels = head_levels(k, type)
-    var c = constant(k, k.env.consts[i].ctors[0], levels)
+    var c = first_ctor(k, i, type)
     var r = value_type(k, c)
     walked(k, nparams + idx)
     for j in range(nparams):
@@ -831,8 +835,7 @@ def to_ctor_when_k(mut k: Kernel, rec: Int, v: UInt32) raises Left -> UInt32:
     var nparams = k.env.consts[rec].num_params
     if nparams > nargs:
         return v
-    var levels = head_levels(k, type)
-    var c = constant(k, k.env.consts[i].ctors[0], levels)
+    var c = first_ctor(k, i, type)
     c = apply_range(k, c, type, 0, nparams)
     return c if is_def_eq(k, type, value_type(k, c)) else v
 
@@ -846,8 +849,7 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises Left ->
         return v
     if not k.lean_438_rules and not k.levels.is_not_zero(sort_of(k, type)):
         return v
-    var levels = head_levels(k, type)
-    var r = constant(k, k.env.consts[i].ctors[0], levels)
+    var r = first_ctor(k, i, type)
     ref ctor = k.env.consts[Int(k.vals.ga(r))]
     var nparams = ctor.num_params
     var nfields = ctor.num_fields
@@ -856,8 +858,7 @@ def to_ctor_when_struct(mut k: Kernel, induct: UInt32, v: UInt32) raises Left ->
     var base = len(k.vals.stack)
     for j in range(nfields - 1, -1, -1):
         k.vals.stack.append(k.vals.proj(k.vals.field(induct, UInt32(j)), v))
-    for j in range(min(nparams, nargs) - 1, -1, -1):
-        k.vals.stack.append(k.vals.arg(type, j))
+    k.vals.push_range(type, 0, min(nparams, nargs))
     return apply_stack(k, r, base)
 
 
@@ -901,12 +902,9 @@ def reduce_rec(mut k: Kernel, v: UInt32, rec: Int) raises Left -> UInt32:
     var env = root(k, rec, head_levels(k, v))
     var rhs = eval(k, k.env.consts[rec].rule_rhs[rule], env)
     var base = len(k.vals.stack)
-    for q in range(nargs - 1, major_idx, -1):
-        k.vals.stack.append(k.vals.arg(v, q))
-    for q in range(nf - 1, nf - nfields - 1, -1):
-        k.vals.stack.append(k.vals.arg(major, q))
-    for q in range(before - 1, -1, -1):
-        k.vals.stack.append(k.vals.arg(v, q))
+    k.vals.push_range(v, major_idx + 1, nargs)
+    k.vals.push_range(major, nf - nfields, nf)
+    k.vals.push_range(v, 0, before)
     return apply_stack(k, rhs, base)
 
 
@@ -1020,10 +1018,8 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
         return NONE
     var minor = k.vals.arg(v, k.env.consts[i].cases_minors[rule])
     var base = len(k.vals.stack)
-    for q in range(nargs - 1, arity - 1, -1):
-        k.vals.stack.append(k.vals.arg(v, q))
-    for q in range(nf - 1, nf - nfields - 1, -1):
-        k.vals.stack.append(k.vals.arg(major, q))
+    k.vals.push_range(v, arity, nargs)
+    k.vals.push_range(major, nf - nfields, nf)
     return apply_stack(k, minor, base)
 
 
@@ -1388,6 +1384,23 @@ def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     return is_def_eq(k, head(k, t), head(k, s)) and is_def_eq_args(k, t, s)
 
 
+def apply_to_missing(mut k: Kernel, mut t: UInt32, mut s: UInt32, type0: UInt32, missing: Int) raises Left -> Bool:
+    """Apply `t` and `s`, of type `type0`, to `missing` new variables. False if they take fewer."""
+    var type = type0
+    var level = max(k.vals.dep(t), k.vals.dep(s))
+    walked(k, missing)
+    for _ in range(missing):
+        type = whnf(k, type)
+        if not k.vals.is_pi(type):
+            return False
+        var x = k.vals.local(level, domain(k, type))
+        level += 1
+        t = apply(k, t, x)
+        s = apply(k, s, x)
+        type = open(k, type, x)
+    return True
+
+
 def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
     if k.vals.k(t) == .LAM and k.vals.k(s) != .LAM:
         var type = whnf(k, value_type(k, s))
@@ -1416,17 +1429,8 @@ def try_eta_expansion(mut k: Kernel, t: UInt32, s: UInt32) raises Left -> Bool:
         return False
     var ta = t
     var sa = s
-    var level = max(k.vals.dep(t), k.vals.dep(s))
-    walked(k, missing)
-    for _ in range(missing):
-        type = whnf(k, type)
-        if not k.vals.is_pi(type):
-            return False
-        var x = k.vals.local(level, domain(k, type))
-        level += 1
-        ta = apply(k, ta, x)
-        sa = apply(k, sa, x)
-        type = open(k, type, x)
+    if not apply_to_missing(k, ta, sa, type, missing):
+        return False
     var reduced = reduce_rec(k, sa, i)
     return reduced != NONE and is_def_eq(k, ta, reduced)
 
@@ -1444,17 +1448,8 @@ def try_eta_struct(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     var type = value_type(k, s)
     if not is_def_eq(k, value_type(k, t), type):
         return False
-    var level = max(k.vals.dep(t), k.vals.dep(s))
-    walked(k, missing)
-    for _ in range(missing):
-        type = whnf(k, type)
-        if not k.vals.is_pi(type):
-            return False
-        var x = k.vals.local(level, domain(k, type))
-        level += 1
-        t = apply(k, t, x)
-        s = apply(k, s, x)
-        type = open(k, type, x)
+    if not apply_to_missing(k, t, s, type, missing):
+        return False
     var nargs = count_args(k, s)
     for j in range(nparams, nargs):
         var field = k.vals.field(k.env.consts[i].induct, UInt32(j - nparams))
@@ -1487,8 +1482,7 @@ def is_unit_like_core(mut k: Kernel, type0: UInt32) raises Left -> Bool:
     var i = head_const(k, type)
     if i < 0 or k.env.consts[i].kind != .INDUCT or not is_non_rec_structure(k, k.env.consts[i].name):
         return False
-    var levels = head_levels(k, type)
-    var c = constant(k, k.env.consts[i].ctors[0], levels)
+    var c = first_ctor(k, i, type)
     ref ctor = k.env.consts[Int(k.vals.ga(c))]
     if not k.lean_438_rules:
         return ctor.num_fields == 0
