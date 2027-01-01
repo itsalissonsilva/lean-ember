@@ -1,0 +1,28 @@
+name: PGO
+on: {push: {branches: [pgo-run]}}
+permissions: {contents: read}
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+      - name: As the Arena builds it
+        run: |
+          cp -r .github/pgo /tmp/shell
+          cat > /tmp/build.sh <<'X'
+          set -eu
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -q --disable-pip-version-check mojo==1.3.0
+          export PATH=/usr/bin:$PWD/.venv/bin:$PATH
+          for t in opt llc llvm-profdata clang rustc cc; do echo "$t: $(command -v $t)"; done
+          opt --version | head -3; rustc -vV | tail -1; clang --version | head -1 || true
+          mkdir -p build; mojo build -I src src/main.mojo -o build/plain
+          time scripts/build-pgo.sh
+          for b in plain mojolean; do
+            for i in 1 2 3; do ./build/$b tests/extra/good/applied-projection-nat-ops.ndjson; done
+            python3 tests/run_arena.py --checker build/$b --tests tests/extra --jobs 4 --timeout 300 | tail -1
+          done
+          X
+          nix develop path:/tmp/shell -c bash /tmp/build.sh
