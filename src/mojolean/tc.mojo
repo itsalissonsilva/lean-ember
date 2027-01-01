@@ -201,7 +201,7 @@ def infer_constant(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
         for i in range(nl):
             if not k.level_params_ok(k.lls.at(ll, i)):
                 reject("invalid reference to undefined universe level parameter")
-    return k.instantiate_lparams_of(idx, k.env.consts[idx].type, e)
+    return k.instantiate_lparams_of(idx, k.exprs.in_table(k.env.consts[idx].type), e)
 
 
 def infer_lambda(mut k: Kernel, e: UInt32, infer_only: Bool) raises -> UInt32:
@@ -808,11 +808,11 @@ def unfold_definition_core(mut k: Kernel, e: UInt32) -> UInt32:
         return NONE
     var nl = k.lls.size(k.exprs.gb(e))
     if nl == 0:
-        return k.env.consts[i].value
+        return k.exprs.in_table(k.env.consts[i].value)
     var hit = k.caches.unfold_c.get(e)
     if hit != EMPTY32:
         return hit
-    var r = k.instantiate_lparams_of(i, k.env.consts[i].value, e)
+    var r = k.instantiate_lparams_of(i, k.exprs.in_table(k.env.consts[i].value), e)
     k.caches.unfold_c.put(e, r)
     return r
 

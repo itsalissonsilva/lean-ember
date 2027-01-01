@@ -9,7 +9,7 @@ declarations before it. The first failure rejects the file.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Algorithmic foundation | Port of [Lean4Lean](https://github.com/digama0/lean4lean) (the reference kernel in readable Lean) | Correctness first: it is the closest readable statement of what the official kernel accepts, and every function name maps 1:1, so the port can be audited side by side. The NbE of faster checkers is a separate engine that can only accept ([NBE.md](NBE.md)). |
-| Term representation | Hash-consed nodes of 16 bytes, 32-bit ids | Structural equality is id equality; caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
+| Term representation | Hash-consed nodes of 16 bytes, 32-bit ids | Structural equality is id equality, but for what the reader adds without the table (`ExprStore.in_table`); caches are integer-keyed; terms are compact. Binder names and binder info are dropped (they do not affect the kernel). |
 | Binding | Locally nameless (de Bruijn bound variables, free variables for opened binders) | Same as the reference kernel, so the port stays faithful. |
 | Caches | Flat open-addressing `UInt32`/`UInt64` maps (`hashmap.mojo`) | Mojo's general `Dict` was the main constant-factor cost; replacing it halved the run time. |
 | Big numbers | Own `BigNat` (base 2^32, Karatsuba, a number-theoretic transform from 80,000 bits, Knuth algorithm D), differentially tested against Python | Mojo has no standard bignum; GMP via FFI is a possible later swap. |
@@ -182,10 +182,12 @@ followed by what it means:
 ```
 
 `usual_records` in `loader.mojo` decodes applications and binders written as leanexport writes
-them, and `fast_record` the other name, level and expression records. Each one is interned in
+them, and `fast_record` the other name, level and expression records. Each one goes to
 the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
 `ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
-appears. The `forallE` node keeps only the binder's type and body. It drops the binder name
+appears. Only the applications and binders that the reader adds skip the table, since an export has
+each once; the base engine and the inductive types look them up when they need them
+(`ExprStore.in_table`). The `forallE` node keeps only the binder's type and body. It drops the binder name
 (`p`) and binder info, since they do not affect the kernel.
 
 The `def` record goes through `process_line` to `read_decl`. `check_header_names` checks

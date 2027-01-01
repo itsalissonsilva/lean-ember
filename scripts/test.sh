@@ -166,6 +166,9 @@ release_part() {
   echo "== extra tests"
   generated_tests "$PIN/suite/good/init-prelude.ndjson"
   extra_tests build/mojolean build/arena-extra.json
+
+  echo "== the same exports with repeated expressions"
+  python3 tests/unit/test_repeated.py build/mojolean "$PIN/suite" tests/extra
 }
 
 build_checked() {

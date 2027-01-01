@@ -6,7 +6,6 @@ Exit status follows the Lean Kernel Arena: 0 accepted, 1 rejected, 2 declined,
 3 internal error.
 """
 
-from std.os.path import getsize
 from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 from mojolean.kernel import Kernel
@@ -20,20 +19,6 @@ from mojolean.procs import WORKERS_SUPPORTED, raise_stack_limit
 
 comptime INPUT_BUFFER_SIZE = 1 << 20
 comptime MAX_JOBS = 256
-# Init, Std and the first part of Mathlib have an expression every 55 to 58 bytes. Counting on fewer
-# keeps the table from being larger than they need.
-comptime BYTES_PER_NODE = 64
-# This gives a table of 1 GB, enough for Mathlib. It is wasted if a large file has few expressions
-# or fails early.
-comptime MAX_EXPECTED = 1 << 26
-
-
-def file_size(path: String) -> Int:
-    """The bytes in `path`: 0 for a pipe, or if the name is gone since the file was opened."""
-    try:
-        return getsize(path)
-    except:
-        return 0
 
 
 def run(mut k: Kernel, mut ld: Loader, path: String) raises:
@@ -43,7 +28,6 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
         var file = open(path, "r")
         if ld.jobs > 1:
             k.exprs.share()
-        k.exprs.expect(min(file_size(path) // BYTES_PER_NODE, MAX_EXPECTED))
         var j = Json(List[UInt8](length=INPUT_BUFFER_SIZE, fill=0))
         var pending = 0
         while True:

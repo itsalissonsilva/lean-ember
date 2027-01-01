@@ -1,7 +1,7 @@
 """Reading a lean4export NDJSON stream and checking its declarations in order.
 
-Names, levels and expressions are interned as they are read; the export's indices are
-mapped to internal ids. Each declaration is added to the environment when its line is read;
+Names, levels and expressions are stored as they are read, and the export's indices mapped to their
+ids; equal ones have one id, but for some expressions (`ExprStore.add_app`). Each declaration is added to the environment when its line is read;
 definitions, theorems, opaques and axioms are queued and checked in file order (in this
 process or in worker processes), each against the declarations before it.
 """
@@ -11,7 +11,7 @@ from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
 from mojolean.pages import push
-from mojolean.store import NONE, MAX_BVAR
+from mojolean.store import NONE, MAX_BVAR, ExprKind
 from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIMIT
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
@@ -384,7 +384,7 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
         # The references are checked as in the general decoder, sparse and undefined ones too
         if _app_record(p, at, x, y, idx):
             ld.line_no += 1
-            var e = k.exprs.app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression"))
+            var e = k.exprs.add_app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression"))
             ld.expr_map.set(idx, e, "expression")
             start = at
             continue
@@ -393,7 +393,7 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
             ld.line_no += 1
             var t = ld.expr_map.get(x, "expression")
             var b = ld.expr_map.get(y, "expression")
-            ld.expr_map.set(idx, k.exprs.lam(t, b) if is_lam else k.exprs.pi(t, b), "expression")
+            ld.expr_map.set(idx, k.exprs.add_binder(ExprKind.LAM if is_lam else ExprKind.PI, t, b), "expression")
             start = at
             continue
         at = start
@@ -1206,6 +1206,9 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
             k.work.count["fast_left"]()
         if accepted and ld.engine == .FAST:
             return
+    type = k.exprs.in_table(type)
+    if has_value:
+        value = k.exprs.in_table(value)
     try:
         check_header_type(k, lps, type, t.safety)
         if kind == .THM and not is_prop(k, type):
@@ -1215,7 +1218,9 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
         if t.string_prim:
             if not has_value:
                 reject(t"invalid definition for primitive {k.name_str(name)}")
-            check_string_primitive(k, k.env.consts[t.idx].copy())
+            var ci = k.env.consts[t.idx].copy()
+            ci.type = type
+            check_string_primitive(k, ci)
     except err:
         if accepted:
             raise Error(String(ENGINES_DISAGREE, err))
@@ -1576,7 +1581,7 @@ def read_decl(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     ld.current = name
     var ci = ConstInfo(kind, name, _names(ld, j, j.get(v, "levelParams")), _expr(ld, j, v, "type"))
     if kind == .QUOT:
-        add_quot(k, name, ci.lparams.copy(), ci.type, _quot_kind(j, v))
+        add_quot(k, name, ci.lparams.copy(), k.exprs.in_table(ci.type), _quot_kind(j, v))
         return
     if kind != .AXIOM:
         ci.value = _expr(ld, j, v, "value")
@@ -1627,7 +1632,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
     var ctor_nfields = List[Int]()
     for c in ctors_j:
         ctor_name.append(_name(ld, j, j.get(c, "name")))
-        ctor_type.append(_expr(ld, j, c, "type"))
+        ctor_type.append(k.exprs.in_table(_expr(ld, j, c, "type")))
         ctor_induct.append(_name(ld, j, j.get(c, "induct")))
         ctor_cidx.append(j.int_at(c, "cidx"))
         ctor_nparams.append(j.int_at(c, "numParams"))
@@ -1636,7 +1641,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
             reject("constructor universe parameters disagree with the inductive type")
     var types = List[IndSpec]()
     for t in types_j:
-        var spec = IndSpec(_name(ld, j, j.get(t, "name")), _expr(ld, j, t, "type"))
+        var spec = IndSpec(_name(ld, j, j.get(t, "name")), k.exprs.in_table(_expr(ld, j, t, "type")))
         ld.current = spec.name
         spec.num_params = j.int_at(t, "numParams")
         spec.num_indices = j.int_at(t, "numIndices")
@@ -1671,7 +1676,8 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         reject("exported constructor does not belong to the inductive block")
     var recs = List[RecSpec]()
     for r in recs_j:
-        var spec = RecSpec(_name(ld, j, j.get(r, "name")), _names(ld, j, j.get(r, "levelParams")), _expr(ld, j, r, "type"))
+        var type = k.exprs.in_table(_expr(ld, j, r, "type"))
+        var spec = RecSpec(_name(ld, j, j.get(r, "name")), _names(ld, j, j.get(r, "levelParams")), type)
         spec.num_params = j.int_at(r, "numParams")
         spec.num_indices = j.int_at(r, "numIndices")
         spec.num_motives = j.int_at(r, "numMotives")
@@ -1680,7 +1686,7 @@ def read_inductive(mut k: Kernel, mut ld: Loader, j: Json, v: Int) raises:
         for rule in j.elems(j.get(r, "rules")):
             spec.rule_ctor.append(_name(ld, j, j.get(rule, "ctor")))
             spec.rule_nfields.append(j.int_at(rule, "nfields"))
-            spec.rule_rhs.append(_expr(ld, j, rule, "rhs"))
+            spec.rule_rhs.append(k.exprs.in_table(_expr(ld, j, rule, "rhs")))
         recs.append(spec^)
     var num_nested = types[0].num_nested
     if len(recs) != len(types) + num_nested:
@@ -1717,4 +1723,5 @@ def finish(mut k: Kernel, mut ld: Loader) raises:
         var idx = ld.pending[i].idx
         ld.go_to(k, idx, ld.pending[i].line)
         k.reset(k.env.consts[idx].lparams.copy(), ld.pending[i].safety)
-        check_value(k, k.env.consts[idx].type, k.env.consts[idx].value)
+        var type = k.exprs.in_table(k.env.consts[idx].type)
+        check_value(k, type, k.exprs.in_table(k.env.consts[idx].value))

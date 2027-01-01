@@ -38,21 +38,23 @@ def check_nat_inductives(
     return declares_nat
 
 
-def _matches(expected: ConstInfo, actual: ConstInfo, lean_438_rules: Bool) -> Bool:
+def _matches(mut k: Kernel, expected: ConstInfo, actual: ConstInfo) -> Bool:
     if expected.kind != actual.kind or expected.safety != actual.safety:
         return False
     # Recursors are derived from the matched inductive block, not imported.
-    if expected.kind != .REC and (expected.type != actual.type or expected.lparams != actual.lparams):
+    if expected.kind != .REC and (
+        expected.type != k.exprs.in_table(actual.type) or expected.lparams != actual.lparams
+    ):
         return False
     match expected.kind:
         case .DEFN:
-            return expected.value == actual.value
+            return expected.value == k.exprs.in_table(actual.value)
         case .INDUCT:
             return (
                 expected.num_params == actual.num_params
                 and expected.all == actual.all and expected.ctors == actual.ctors
                 and (
-                    not lean_438_rules or (
+                    not k.lean_438_rules or (
                         expected.is_impredicative == actual.is_impredicative
                         and expected.has_large_elim == actual.has_large_elim
                         and expected.has_projections == actual.has_projections
@@ -77,7 +79,7 @@ struct NatReference(Movable):
         self.requires = Dict[UInt32, List[UInt32]]()
         self.lean_438_rules = False
 
-    def matches(self, k: Kernel, ci: ConstInfo) -> Bool:
+    def matches(self, mut k: Kernel, ci: ConstInfo) -> Bool:
         """Whether `ci` and every declaration it requires are the reference ones, so that the
         native reducer computes what the definition does. A primitive that differs from every
         reference (an unsupported Lean release, or a modified definition) is not reduced natively:
@@ -85,7 +87,7 @@ struct NatReference(Movable):
         var expected = self.env.find(ci.name)
         if not k.nat_validated or self.lean_438_rules != k.lean_438_rules or expected < 0:
             return False
-        if not _matches(self.env.consts[expected], ci, self.lean_438_rules):
+        if not _matches(k, self.env.consts[expected], ci):
             return False
         var deps = self.requires.get(ci.name)
         if not deps:
@@ -93,12 +95,12 @@ struct NatReference(Movable):
         for name in deps.value():
             var reference = self.env.find(name)
             var actual = k.env.find(name)
-            if reference < 0 or actual < 0 or not _matches(self.env.consts[reference], k.env.consts[actual], self.lean_438_rules):
+            if reference < 0 or actual < 0 or not _matches(k, self.env.consts[reference], k.env.consts[actual].copy()):
                 return False
         return True
 
 
-def matches_any(references: List[NatReference], k: Kernel, ci: ConstInfo) -> Bool:
+def matches_any(references: List[NatReference], mut k: Kernel, ci: ConstInfo) -> Bool:
     """Whether `ci` and its dependencies match the reference of one supported Lean release."""
     for i in range(len(references)):
         if references[i].matches(k, ci):

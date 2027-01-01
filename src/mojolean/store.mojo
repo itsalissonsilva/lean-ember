@@ -1,7 +1,8 @@
 """Term storage: interned names, hash-consed universe levels and expressions.
 
 Every name, level, level list and expression is identified by a dense UInt32 id.
-Levels and expressions are hash-consed, so structural equality is id equality.
+Levels and expressions are hash-consed, so structural equality is id equality, but for the
+expressions that the reader adds (`ExprStore.add_app`): see `ExprStore.in_table`.
 An expression is a `Node` of 16 bytes: its kind and operands, and what is known of its variables.
 """
 
@@ -10,7 +11,7 @@ from std.os import abort
 from std.sys import get_defined_int, size_of
 from mojolean.pages import WordTable, filled, push
 from mojolean.stats import STATS
-from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Map, U64Map, U64Scratch, slot_id, slot_of, slot_tag
+from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Map, U64Map, U32Scratch, U64Scratch, slot_id, slot_of, slot_tag
 
 comptime NONE: UInt32 = 0xFFFFFFFF
 
@@ -777,7 +778,7 @@ def _reads_under_binder(reads: UInt32) -> UInt32:
 
 comptime LARGE_TABLE = get_defined_int["LARGE_TABLE", 1 << 25]()
 """Slots (256 MB) from which the expression table grows when 15/16 full, not half full. Its probes
-are longer, but doubling it adds 512 MB or more to the peak. Mathlib fills 2^27 slots to 88%."""
+are longer, but doubling it adds 512 MB or more to the peak."""
 
 comptime LINE = 8
 """Slots in a cache line."""
@@ -823,6 +824,7 @@ struct ExprStore(Movable):
     # probe skips other nodes, and growing need not hash again. See `_probe`.
     var slots: WordTable
     var mask: Int
+    var used: Int  # slots that hold a node
     var temp_start: Int
     var temp_slots: List[UInt32]
     # `reads` of the `let`s and projections with loose variables. `rollback` leaves its entries, so
@@ -831,6 +833,7 @@ struct ExprStore(Movable):
     var memo: U64Scratch  # of the traversal in progress (`_rewrite`)
     var lift_memo: U64Scratch  # the same for `lift`, which another traversal may call
     var positions: U64Scratch  # the free variables that `abstract` binds -> their bound variables
+    var table_ids: U32Scratch  # what `in_table` found since the temporaries began
     var n_intern: Int
     # Whether forked processes share the table (`share`).
     var shared: Bool
@@ -845,12 +848,14 @@ struct ExprStore(Movable):
         self.n_intern = 0
         self.slots = WordTable(1 << 16, EMPTY_SLOT)
         self.mask = (1 << 16) - 1
+        self.used = 0
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
         self.other_reads = U32Map()
         self.memo = U64Scratch()
         self.lift_memo = U64Scratch()
         self.positions = U64Scratch()
+        self.table_ids = U32Scratch()
         self.shared = False
         self.frozen = 0
         self.fslots = WordTable(0, EMPTY_SLOT)
@@ -873,9 +878,11 @@ struct ExprStore(Movable):
         self.shared = False
         self.slots = WordTable(1 << 16, EMPTY_SLOT)
         self.mask = (1 << 16) - 1
+        self.used = 0
         self.memo = U64Scratch()
         self.lift_memo = U64Scratch()
         self.positions = U64Scratch()
+        self.table_ids = U32Scratch()
 
     def size(self) -> Int:
         return len(self.nodes)
@@ -896,20 +903,11 @@ struct ExprStore(Movable):
     def gc(self, e: UInt32) -> UInt32:
         return self.at(e).c
 
-    def expect(mut self, count: Int):
-        """Make the table as large as it would get with `count` nodes. Growing it takes 1 to 2% of
-        the instructions of a run."""
-        var cap = self.mask + 1
-        while count * 2 > cap and (cap < LARGE_TABLE or count * 16 > cap * 15):
-            cap *= 2
-        if cap > self.mask + 1:
-            self._resize(cap)
-
     @no_inline
     def _grow_if_full(mut self):
         """Grow the table, over half full, unless it is large and has room."""
         var cap = self.mask + 1
-        if cap < LARGE_TABLE or (len(self.nodes) - self.frozen) * 16 > cap * 15:
+        if cap < LARGE_TABLE or self.used * 16 > cap * 15:
             self._resize((self.mask + 1) * 2)
 
     def _resize(mut self, cap: Int):
@@ -937,6 +935,7 @@ struct ExprStore(Movable):
         """Start one non-nested group of temporary expressions."""
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
+        self.table_ids.clear()
 
     @always_inline
     def temp_mark(self) -> Int:
@@ -956,8 +955,10 @@ struct ExprStore(Movable):
         self.temp_start = -1
         for i in range(len(self.temp_slots)):
             self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), EMPTY_SLOT)
+        self.used -= len(self.temp_slots)
         self.temp_slots.shrink(0)
         self.nodes.shrink(n)
+        self.table_ids.clear()
 
     def intern(mut self, node: Node) -> UInt32:
         comptime if STATS:
@@ -976,9 +977,55 @@ struct ExprStore(Movable):
         self.slots.unsafe_set(h, slot_of(tag, id))
         if self.temp_start >= 0:
             self.temp_slots.append(UInt32(h))
-        if (len(self.nodes) - self.frozen) * 2 > self.mask + 1:
+        self.used += 1
+        if self.used * 2 > self.mask + 1:
             self._grow_if_full()
         return id
+
+    @always_inline
+    def add_app(mut self, f: UInt32, x: UInt32) -> UInt32:
+        """An application for the reader, which adds most expressions without a look at the table: an
+        export has each one once. If not, or if the kernel had made it, it gets a second id."""
+        var info = _join(self.info(f), self.info(x))
+        push(self.nodes, Node(ExprKind.APP.bits() | info, f, x, self.reads(f) | self.reads(x)))
+        return UInt32(len(self.nodes) - 1)
+
+    @always_inline
+    def add_binder(mut self, k: ExprKind, t: UInt32, body: UInt32) -> UInt32:
+        """The same for a function or a function type."""
+        var info = _join(self.info(t), _under_binder(self.info(body)))
+        push(self.nodes, Node(k.bits() | info, t, body, self.reads(t) | _reads_under_binder(self.reads(body))))
+        return UInt32(len(self.nodes) - 1)
+
+    def in_table(mut self, e: UInt32) -> UInt32:
+        """The copy of `e`, which the reader added, that the constructors below return. The base
+        engine and the inductive types use only these, since they compare expressions by id. The
+        fast engine does not need them: for it, different ids mean nothing."""
+        var kind = self.k(e)
+        match kind:
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                return e
+            case .APP | .LAM | .PI | .LET | .PROJ:
+                pass
+        var hit = self.table_ids.get(e)
+        if hit != EMPTY32:
+            return hit
+        var r: UInt32
+        match kind:
+            case .APP:
+                var f = self.in_table(self.ga(e))
+                r = self.app(f, self.in_table(self.gb(e)))
+            case .LET:
+                var t = self.in_table(self.ga(e))
+                var v = self.in_table(self.gb(e))
+                r = self.let_(t, v, self.in_table(self.gc(e)))
+            case .PROJ:
+                r = self.proj(self.ga(e), self.gb(e), self.in_table(self.gc(e)))
+            case _:
+                var t = self.in_table(self.ga(e))
+                r = self._binder(kind, t, self.in_table(self.gb(e)))
+        self.table_ids.put(e, r)
+        return r
 
     # -- constructors --
 
