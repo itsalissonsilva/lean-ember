@@ -114,7 +114,8 @@ Performance changes are measured against the previous build on the same exports.
   - [ ] Fewer terms evaluated and cheaper checking: a lambda followed together with its type
   - [ ] Fewer comparisons: chains of projections followed once, no arguments that are proofs or not read
   - [ ] Inductive types without generated recursors, and longer sessions
-  - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
+  - [x] A build with a profile of the checker's own runs, by `scripts/build-pgo.sh`
+  - [ ] Cheaper steps: constant addresses, and several values at once
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts
 
 #### P2. GPU experiments (isolated, only after the CPU checker is complete)

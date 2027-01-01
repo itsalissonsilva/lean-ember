@@ -2,8 +2,8 @@
 # Build and test locally, or reproduce the CI checks against the pinned Arena suite.
 #   scripts/test.sh [Arena runner options]
 #   scripts/test.sh --ci [--part PART] [--jobs N] [--timeout SECONDS]
-# The CI workflow runs each PART (release, checked, base, both, workers) on its own machine, then `compare`
-# on their results. Without --part, all of them run here.
+# The CI workflow runs each PART (release, checked, base, both, workers, pgo) on its own machine, then
+# `compare` on their results. Without --part, all but pgo, which needs LLVM, run here.
 #   scripts/test.sh --ci --part mutants [--shard I/N] [--jobs N]
 # The mutation workflow runs the mutation selftest, one shard per machine.
 set -euo pipefail
@@ -99,6 +99,7 @@ run_ci() {
   case "$PART" in
     all) pinned_suite; release_part; build_checked; checked_part; engine_part base; engine_part both; workers_part; compare_part ;;
     release) pinned_suite; release_part ;;
+    pgo) pinned_suite; pgo_part ;;
     checked) pinned_suite; build_checked; checked_part ;;
     workers) pinned_suite; build_checked; workers_part ;;
     base|both) pinned_suite; build_checked; engine_part "$PART" ;;
@@ -169,6 +170,20 @@ release_part() {
 
   echo "== the same exports with repeated expressions"
   python3 tests/unit/test_repeated.py build/mojolean "$PIN/suite" tests/extra
+}
+
+pgo_part() {
+  echo "== build with a profile: Arena suite, ratchet and extra tests"
+  bash scripts/build-pgo.sh
+  python3 tests/unit/test_streaming.py build/mojolean
+  python3 tests/unit/test_streaming.py build/mojolean --jobs 4
+  python3 tests/unit/test_stack.py build/mojolean
+  nat_tests build/mojolean "$PIN/suite/good/init-prelude.ndjson"
+  rm -f build/arena-results-pgo.json
+  python3 tests/run_arena.py --tests "$PIN/suite" --jobs "$JOBS" --timeout "$TIMEOUT" \
+    --json build/arena-results-pgo.json || true
+  python3 tests/check_ratchet.py build/arena-results-pgo.json --suite "$PIN/suite"
+  extra_tests build/mojolean build/arena-extra-pgo.json
 }
 
 build_checked() {

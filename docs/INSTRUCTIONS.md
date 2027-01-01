@@ -28,7 +28,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
 | 4 | Inductive types, longer sessions, reading | | | |
 
-A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
+[A build with a profile](DEVELOPMENT.md#build-with-a-profile) is ready; the Arena has to call it.
 
 ## Steps
 
@@ -54,7 +54,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Find the first record made from another through it, without a table | −1.8%; nothing for argument lists | was so for environments, until they moved to a stack |
 | The type and the value of a term with one key | one table for both was worse | the type's entry also has the value: −1.4% |
 | Load, hash and compare several values at once | part of −34% with 4; −7% with 16, by AVX-512 | 8, in environments and memos |
-| Profile-guided build: LLVM's `opt` and `llc` on the IR of `mojo build --emit llvm` | −18% | no |
+| Profile-guided build: LLVM's `opt` and `llc` on the IR of `mojo build --emit llvm` | −18% | `scripts/build-pgo.sh`: −11% |
 
 ## Dropped by lojok
 
