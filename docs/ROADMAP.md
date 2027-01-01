@@ -49,7 +49,8 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
 - [ ] Fewer instructions on Mathlib, by which the Arena ranks: take the steps that brought [lojok](https://github.com/pmatos/lojok) from 448 G, about what Lean Ember needs now, to 51 G, with a profile-guided build and AVX-512. See [the steps and what each saved](INSTRUCTIONS.md).
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts
-  - [ ] Less work: results found by the values that a term reads, longer sessions, fewer arguments compared, one field of an instance, inductive types without generated recursors
+  - [x] Results found by the values that a term reads, and shared between its copies
+  - [ ] Less work: longer sessions, fewer arguments compared, one field of an instance, inductive types without generated recursors
   - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
 
 ## P2. GPU experiments (isolated, only after the CPU checker is complete)
