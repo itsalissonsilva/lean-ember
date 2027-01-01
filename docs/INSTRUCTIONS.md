@@ -43,7 +43,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
 | Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | the first: −1.3% |
 | Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | −3.2%, with functions that take a field applied directly; ends are not remembered |
-| Infer a prefix shared by several applications once | part of −9%, with two steps that we have | only for long applications |
+| Infer a prefix shared by several applications once | part of −9%, with two steps that we have | −0.4%, and −1.5% on `init`: those with two arguments or more |
 | Compare exported recursors with the constructors, not with generated ones | −2.5% | generates them, in `inductive.mojo` |
 | Check declarations in the order of their names | −2.4% | order of the file, as a stream |
 | Keep the unfolding of each value; take the normal form of a side if the other cannot unfold, but next to a number; compare with up to four forms that the other side unfolded through | comparing with earlier forms, part of 1,534 → 866 G; the normal form, −7% on `init` | the first two: −0.8% and −0.2% |

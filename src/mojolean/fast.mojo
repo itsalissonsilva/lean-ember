@@ -885,6 +885,9 @@ def check_app(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     var f = e
     var t = EMPTY32
     while k.exprs.k(f) == .APP and t == EMPTY32:
+        # `g a b` in both `g a b c` and `g a b d` is checked once
+        if k.exprs.applied_twice(f) and k.exprs.k(k.exprs.ga(f)) == .APP and f != e:
+            break
         k.vals.pending.append(k.exprs.gb(f))
         f = k.exprs.ga(f)
         # the type of a prefix is rarely known; but a term with all those of a long one must not

@@ -3,6 +3,7 @@
 
     python3 tests/unit/test_fast_left.py CHECKER_WITH_STATS INIT_PRELUDE
 """
+import json
 import re
 import subprocess
 import sys
@@ -72,16 +73,33 @@ def proofs(prelude):
     return x
 
 
+def shared_prefix(prelude):
+    """`g x y` is applied twice, and checked once as an argument."""
+    x, nat, define, _, _ = gen._cases_env(prelude)
+    b, v = x.name("x"), x.bvar
+    x.axiom(x.name("g"), x.pi(b, nat, x.pi(b, nat, x.pi(b, nat, nat))))
+    x.axiom(x.name("h"), x.pi(b, x.pi(b, nat, nat), x.pi(b, nat, x.pi(b, nat, nat))))
+    prefix = x.app(x.const(x.name("g")), v(1), v(0))
+    define("f", [nat, nat], nat, x.app(x.const(x.name("h")), prefix, x.app(prefix, v(1)), x.app(prefix, v(0))))
+    return x
+
+
+def usual(data):
+    """The export with its records written as `lean4export` does, which the reader matches whole."""
+    return b"".join(json.dumps(json.loads(l), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+                    + b"\n" for l in data.splitlines())
+
+
 def main(checker, prelude):
     with TemporaryDirectory() as tmp:
-        for make in (one_step, proofs):
+        for make in (one_step, proofs, shared_prefix):
             path = Path(tmp) / "test.ndjson"
-            path.write_bytes(make(Path(prelude)).data())
+            path.write_bytes(usual(make(Path(prelude)).data()))
             r = subprocess.run([checker, "--stats", path], capture_output=True, text=True, timeout=60)
             left = re.search(r" fast_left (\d+)", r.stdout + r.stderr)
             if r.returncode != 0 or left is None or left[1] != "0":
                 sys.exit(f"{make.__name__}: exit {r.returncode}, {left and left[0]}\n{r.stdout}{r.stderr}")
-    print("The fast engine accepts what it must: 2 cases passed")
+    print("The fast engine accepts what it must: 3 cases passed")
 
 
 if __name__ == "__main__":

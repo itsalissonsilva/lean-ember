@@ -713,19 +713,22 @@ comptime MANY: UInt32 = 1 << 31
 """The bit of `ExprStore.reads` for all variables from 31 on. If it is not set, the mask is exact."""
 comptime F_FVAR: UInt32 = 16
 comptime F_LPARAM: UInt32 = 32
-comptime ONE_LOOSE: UInt32 = 64
+comptime F_APPLIED: UInt32 = 64
+comptime F_APPLIED_TWICE: UInt32 = 128
+comptime ONE_LOOSE: UInt32 = 256
 comptime MAX_BVAR = (1 << 20) - 2
 """The largest index of a bound variable in an export, as in Lean (`src/kernel/expr.cpp`)."""
-comptime MAX_NODE_BVAR = (1 << 26) - 2
+comptime MAX_NODE_BVAR = (1 << 24) - 2
 """The largest that a `Node` can hold: instantiating moves variables under binders."""
 
 
 @fieldwise_init
 struct Node(TrivialRegisterPassable):
     """An expression in 16 bytes. `info` has its kind in the low 4 bits, then F_FVAR and F_LPARAM if
-    it has free variables or universe parameters, and in the other 26 bits one more than the
-    largest index of its loose bound variables, 0 if it has none. `c` is the body of a `let`, the
-    structure of a projection, and else `ExprStore.reads`. The kind and operands decide the rest."""
+    it has free variables or universe parameters, F_APPLIED and F_APPLIED_TWICE (see `applied_twice`),
+    and in the other 24 bits one more than the largest index of its loose bound variables, 0 if it
+    has none. `c` is the body of a `let`, the structure of a projection, and else `ExprStore.reads`.
+    The kind and operands decide the rest, but for F_APPLIED and F_APPLIED_TWICE."""
 
     var info: UInt32
     var a: UInt32
@@ -734,7 +737,7 @@ struct Node(TrivialRegisterPassable):
 
     @always_inline
     def same(self, other: Self) -> Bool:
-        return ((self.info ^ other.info) | (self.a ^ other.a) | (self.b ^ other.b) | (self.c ^ other.c)) == 0
+        return (((self.info ^ other.info) & KIND_MASK) | (self.a ^ other.a) | (self.b ^ other.b) | (self.c ^ other.c)) == 0
 
     @always_inline
     def tag(self) -> UInt32:
@@ -992,7 +995,10 @@ struct ExprStore(Movable):
     def add_app(mut self, f: UInt32, x: UInt32) -> UInt32:
         """An application for the reader, which adds most expressions without a look at the table: an
         export has each one once. If not, or if the kernel had made it, it gets a second id."""
-        var info = _join(self.info(f), self.info(x))
+        var fi = self.info(f)
+        var info = _join(fi, self.info(x))
+        if not self.shared:  # a write to an old node would copy a page that other processes share
+            self.nodes.unsafe_get(Int(f)).info = fi | F_APPLIED | (fi & F_APPLIED) << 1
         push(self.nodes, Node(ExprKind.APP.bits() | info, f, x, self.reads(f) | self.reads(x)))
         return UInt32(len(self.nodes) - 1)
 
@@ -1178,7 +1184,7 @@ struct ExprStore(Movable):
         return self.intern(Node(ExprKind.STR.bits(), pool_id, 0, 0))
 
     def proj(mut self, sname: UInt32, idx: UInt32, e: UInt32) -> UInt32:
-        var r = self.intern(Node(ExprKind.PROJ.bits() | (self.info(e) & ~KIND_MASK), sname, idx, e))
+        var r = self.intern(Node(ExprKind.PROJ.bits() | _join(self.info(e), 0), sname, idx, e))
         if self.has_loose(e):
             self.other_reads.put(r, self.reads(e))
         return r
@@ -1205,6 +1211,11 @@ struct ExprStore(Movable):
     @always_inline
     def has_loose(self, e: UInt32) -> Bool:
         return self.info(e) >= ONE_LOOSE
+
+    @always_inline
+    def applied_twice(self, e: UInt32) -> Bool:
+        """Whether `add_app` has added two applications of `e`. It doesn't tell with worker processes."""
+        return (self.info(e) & F_APPLIED_TWICE) != 0
 
     def app_fn(self, e: UInt32) -> UInt32:
         var r = e
