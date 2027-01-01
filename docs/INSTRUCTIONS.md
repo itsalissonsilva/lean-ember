@@ -7,9 +7,9 @@ for Mathlib. Lean Ember `fa1f93c` needs 923 G. `ab4f4f4` needs 52% less on the f
 declarations of Mathlib.
 
 [lojok](https://github.com/pmatos/lojok) (MIT), also in Mojo and with the same design as
-[our fast engine](NBE.md), was there on 2026-11-28, at 448 G. Since 2026-12-25 it counts 51 G, with a
-profile-guided build, AVX-512 and one thread: 58 G without AVX-512, and 64 G in the Arena, with 8
-threads. Its [log](https://github.com/pmatos/lojok/blob/main/docs/m7-instructions.md) says what each
+[our fast engine](NBE.md), was there on 2026-11-28, at 448 G without a profile-guided build. Since
+2026-12-25 it counts 51 G with one, AVX-512 and one thread: 58 G without AVX-512, and 64 G in the
+Arena, with 8 threads. Its [log](https://github.com/pmatos/lojok/blob/main/docs/m7-instructions.md) says what each
 step saved. Savings below are lojok's, of its total at that time and some on a slice of Mathlib, so
 they don't add up. Ours have to be measured.
 
@@ -39,4 +39,4 @@ they don't add up. Ours have to be measured.
 
 Comparing types before evaluating them; arguments compared from last to first; lazy
 evaluation of arguments; one value for all that were proven equal; checking in the order of
-dependencies (−6% at first, −0.5% once copies were shared).
+dependencies (−6% at first; −0.5% of the steps, less than it cost, once copies were shared).
