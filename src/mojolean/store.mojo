@@ -793,7 +793,7 @@ def _probe[
     line has full lines around it, and odd, so they visit every line. Only the newest nodes are
     ever removed, so a line that was full when a node passed it still is.
 
-    With `frozen`, look only for the nodes below `limit`: another process may be adding later ones."""
+    With `frozen`, look only for the nodes below `limit`: another process may be adding others."""
     var line_mask = mask >> 3
     comptime assert LINE == 1 << 3
     var line = Int(node.home(tag)) & line_mask
@@ -833,12 +833,18 @@ struct ExprStore(Movable):
     var memo: U64Scratch  # of the traversal in progress (`_rewrite`)
     var lift_memo: U64Scratch  # the same for `lift`, which another traversal may call
     var positions: U64Scratch  # the free variables that `abstract` binds -> their bound variables
-    var table_ids: U32Scratch  # what `in_table` found since the temporaries began
+    # What `in_table` found: a bit for each expression that is in the table itself, and the ids of the
+    # others, those of temporaries apart; then the ones it has to put there when these end, and its stack.
+    var entered: List[UInt64]
+    var table_ids: U32Map
+    var temp_table_ids: U32Scratch
+    var to_keep: List[UInt32]
+    var to_enter: List[UInt32]
     var n_intern: Int
     # Whether forked processes share the table (`share`).
     var shared: Bool
-    # In a forked process (`freeze`), the nodes below `frozen` are hash-consed in `fslots`, which
-    # only its parent writes, and the nodes from it up in `slots`.
+    # In a forked process (`freeze`), `fslots`, which only its parent writes, has nodes below `frozen`,
+    # and `slots` those that the process makes or enters (`in_table`).
     var frozen: Int
     var fslots: WordTable
     var fmask: Int
@@ -855,7 +861,11 @@ struct ExprStore(Movable):
         self.memo = U64Scratch()
         self.lift_memo = U64Scratch()
         self.positions = U64Scratch()
-        self.table_ids = U32Scratch()
+        self.entered = List[UInt64]()
+        self.table_ids = U32Map()
+        self.temp_table_ids = U32Scratch()
+        self.to_keep = List[UInt32]()
+        self.to_enter = List[UInt32]()
         self.shared = False
         self.frozen = 0
         self.fslots = WordTable(0, EMPTY_SLOT)
@@ -882,7 +892,7 @@ struct ExprStore(Movable):
         self.memo = U64Scratch()
         self.lift_memo = U64Scratch()
         self.positions = U64Scratch()
-        self.table_ids = U32Scratch()
+        self.temp_table_ids = U32Scratch()
 
     def size(self) -> Int:
         return len(self.nodes)
@@ -935,7 +945,6 @@ struct ExprStore(Movable):
         """Start one non-nested group of temporary expressions."""
         debug_assert(self.temp_start < 0)
         self.temp_start = self.size()
-        self.table_ids.clear()
 
     @always_inline
     def temp_mark(self) -> Int:
@@ -945,20 +954,17 @@ struct ExprStore(Movable):
     def commit_temps(mut self):
         """Keep the expressions inserted since begin_temps: they become permanent."""
         debug_assert(self.temp_start >= 0)
-        self.temp_start = -1
-        self.temp_slots.shrink(0)
+        self._end_temps()
 
     def rollback(mut self):
         """Clear just the slots inserted since begin_temps, then reuse the ids."""
         var n = self.temp_start
         debug_assert(n >= 0 and n + len(self.temp_slots) == self.size())
-        self.temp_start = -1
         for i in range(len(self.temp_slots)):
             self.slots.unsafe_set(Int(self.temp_slots.unsafe_get(i)), EMPTY_SLOT)
         self.used -= len(self.temp_slots)
-        self.temp_slots.shrink(0)
         self.nodes.shrink(n)
-        self.table_ids.clear()
+        self._end_temps()
 
     def intern(mut self, node: Node) -> UInt32:
         comptime if STATS:
@@ -998,34 +1004,120 @@ struct ExprStore(Movable):
         return UInt32(len(self.nodes) - 1)
 
     def in_table(mut self, e: UInt32) -> UInt32:
-        """The copy of `e`, which the reader added, that the constructors below return. The base
-        engine and the inductive types use only these, since they compare expressions by id. The
-        fast engine does not need them: for it, different ids mean nothing."""
-        var kind = self.k(e)
-        match kind:
+        """The expression equal to `e`, which the reader added, that the constructors below return. The
+        base engine and the inductive types use only these, since they compare expressions by id. The
+        fast engine does not need them: for it, different ids mean nothing.
+
+        Outside a group of temporaries this puts `e` itself and its parts in the table, for good. In
+        one it makes temporary copies, as the table can only lose its newest nodes, and the group's
+        end does the former. So a process visits each expression twice at most."""
+        var r = self._known_in_table(e)
+        if r != NONE:
+            return r
+        debug_assert(len(self.to_enter) == 0)
+        self.to_enter.append(e)
+        while len(self.to_enter) > 0:
+            var x = self.to_enter[len(self.to_enter) - 1]
+            if self._known_in_table(x) == NONE:
+                var parts = len(self.to_enter)
+                match self.k(x):
+                    case .APP | .LAM | .PI:
+                        self._enter_first(self.gb(x))
+                        self._enter_first(self.ga(x))
+                    case .LET:
+                        self._enter_first(self.gc(x))
+                        self._enter_first(self.gb(x))
+                        self._enter_first(self.ga(x))
+                    case .PROJ:
+                        self._enter_first(self.gc(x))
+                    case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                        pass
+                if len(self.to_enter) > parts:
+                    continue
+                self._enter(x)
+            _ = self.to_enter.pop()
+        r = self._known_in_table(e)
+        if self.temp_start >= 0 and Int(r) >= self.temp_start and Int(e) < self.temp_start:
+            self.to_keep.append(e)
+        return r
+
+    def _known_in_table(self, e: UInt32) -> UInt32:
+        """`in_table` if it is known, else NONE."""
+        match self.k(e):
             case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
                 return e
             case .APP | .LAM | .PI | .LET | .PROJ:
                 pass
-        var hit = self.table_ids.get(e)
-        if hit != EMPTY32:
-            return hit
+        var word = Int(e >> 6)
+        if word < len(self.entered) and (self.entered.unsafe_get(word) >> UInt64(e & 63)) & 1 == 1:
+            return e
+        var r = self.table_ids.get(e)
+        return r if r != EMPTY32 else self.temp_table_ids.get(e)
+
+    @always_inline
+    def _enter_first(mut self, part: UInt32):
+        if self._known_in_table(part) == NONE:
+            self.to_enter.append(part)
+
+    def _enter(mut self, e: UInt32):
+        """`in_table` for an expression whose parts are known."""
+        var old = self.nodes.unsafe_get(Int(e))
         var r: UInt32
-        match kind:
+        match self.k(e):
             case .APP:
-                var f = self.in_table(self.ga(e))
-                r = self.app(f, self.in_table(self.gb(e)))
+                var f = self._known_in_table(old.a)
+                var x = self._known_in_table(old.b)
+                r = self._put(e) if f == old.a and x == old.b else self.app(f, x)
+            case .LAM | .PI:
+                var t = self._known_in_table(old.a)
+                var body = self._known_in_table(old.b)
+                r = self._put(e) if t == old.a and body == old.b else self._binder(self.k(e), t, body)
             case .LET:
-                var t = self.in_table(self.ga(e))
-                var v = self.in_table(self.gb(e))
-                r = self.let_(t, v, self.in_table(self.gc(e)))
+                var t = self._known_in_table(old.a)
+                var v = self._known_in_table(old.b)
+                r = self.let_(t, v, self._known_in_table(old.c))
             case .PROJ:
-                r = self.proj(self.ga(e), self.gb(e), self.in_table(self.gc(e)))
-            case _:
-                var t = self.in_table(self.ga(e))
-                r = self._binder(kind, t, self.in_table(self.gb(e)))
-        self.table_ids.put(e, r)
-        return r
+                r = self.proj(old.a, old.b, self._known_in_table(old.c))
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                return
+        var lasts = self.temp_start < 0 or Int(r) < self.temp_start
+        if r == e and lasts:
+            var word = Int(e >> 6)
+            if word >= len(self.entered):
+                self.entered.resize(max(word + 1, self.size() // 64 + 1), 0)
+            self.entered.unsafe_set(word, self.entered.unsafe_get(word) | (UInt64(1) << UInt64(e & 63)))
+        elif lasts:
+            self.table_ids.put(e, r)
+        else:
+            self.temp_table_ids.put(e, r)
+
+    def _put(mut self, e: UInt32) -> UInt32:
+        """`intern` for the node of `e`, which the reader added: outside a group of temporaries, `e`
+        itself goes in the table."""
+        var node = self.nodes.unsafe_get(Int(e))
+        if self.temp_start >= 0:
+            return self.intern(node)
+        var tag = node.tag()
+        var found = _probe(self.slots, self.mask, self.nodes, tag, node)
+        if found[0] != NONE:
+            return found[0]
+        if self.frozen > 0:
+            var frozen = _probe[frozen=True](self.fslots, self.fmask, self.nodes, tag, node, self.frozen)[0]
+            if frozen != NONE:
+                return frozen
+        self.slots.unsafe_set(found[1], slot_of(tag, e))
+        self.used += 1
+        if self.used * 2 > self.mask + 1:
+            self._grow_if_full()
+        return e
+
+    def _end_temps(mut self):
+        """Put in the table for good what `in_table` was asked for in the group that ended."""
+        self.temp_start = -1
+        self.temp_slots.shrink(0)
+        self.temp_table_ids.clear()
+        while len(self.to_keep) > 0:
+            _ = self.in_table(self.to_keep.pop())
 
     # -- constructors --
 

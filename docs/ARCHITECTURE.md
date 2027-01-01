@@ -186,7 +186,7 @@ them, and `fast_record` the other name, level and expression records. Each one g
 the `Kernel` stores. The loader's maps translate export indices (`in`, `il`,
 `ie`) into internal ids. The stores are hash-consed, so `Sort 0` has a single id wherever it
 appears. Only the applications and binders that the reader adds skip the table, since an export has
-each once; the base engine and the inductive types look them up when they need them
+each once; they enter it when the base engine or an inductive type first needs them
 (`ExprStore.in_table`). The `forallE` node keeps only the binder's type and body. It drops the binder name
 (`p`) and binder info, since they do not affect the kernel.
 

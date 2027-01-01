@@ -14,8 +14,11 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-LARGEST = 3 << 20  # bytes
-OPTIONS = [["--engine", "base"], []] + ([["--jobs", "4"]] if sys.platform == "linux" else [])
+sys.path.insert(0, str(Path(__file__).parents[1] / "extra"))
+import gen  # noqa: E402
+
+LARGEST = 4 << 20  # bytes
+OPTIONS = [["--engine", "base"], ["--engine", "both"], []] + ([["--jobs", "4"]] if sys.platform == "linux" else [])
 # The members that hold expressions, in expressions and in declarations.
 MEMBERS = {
     "app": ("fn", "arg"), "lam": ("type", "body"), "forallE": ("type", "body"), "letE": ("type", "value", "body"),
@@ -60,7 +63,22 @@ def repeat(data, rng):
                 lines.append(row if "in" in row or "il" in row or "meta" in row else declared(row))
         except (ValueError, TypeError, AttributeError, RecursionError):
             return None
-    return "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in lines).encode()
+    # with sorted members, as Lean writes them: the reader looks for copies in other layouts
+    return "".join(json.dumps(x, separators=(",", ":"), sort_keys=True) + "\n" for x in lines).encode()
+
+
+def large_value(prelude):
+    """`2 ^ a = 2 ^ b`, where `a` and `b` are the same sum of 3000 numbers, and too large an exponent to
+    evaluate. The operands are compared with a bound on the work, which must not count the size of a
+    definition used for the first time."""
+    x, nat, define, claim, _ = gen._cases_env(prelude, ("Nat", "add"), ("Nat", "pow"))
+    add, power = (x.const(x.name("Nat", n)) for n in ("add", "pow"))
+    terms = [x.nat(10**6 + n) for n in range(3000)]
+    while len(terms) > 1:
+        terms = [x.app(add, *terms[i : i + 2]) if i + 1 < len(terms) else terms[i] for i in range(0, len(terms), 2)]
+    a, b = define("a", [], nat, terms[0]), define("b", [], nat, terms[0])
+    claim("good", x.app(power, x.nat(2), a), x.app(power, x.nat(2), b))
+    return x.data()
 
 
 def status(checker, path, options):
@@ -91,6 +109,9 @@ def main():
     # Those in `perf` take 1 GB each, and test no other rule.
     files = [f for f in files if f.stat().st_size <= LARGEST and f.parent.name != "perf"]
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(4) as pool:
+        for prelude in [f for f in files if f.name == "init-prelude.ndjson"]:
+            files.append(Path(folder) / "large-value.ndjson")
+            files[-1].write_bytes(large_value(prelude))
         results = [r for r in pool.map(lambda f: check(checker, f, folder), files) if r is not None]
     wrong = [w for r in results for w in r]
     if wrong or not results:

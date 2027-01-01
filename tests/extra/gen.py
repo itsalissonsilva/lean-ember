@@ -884,7 +884,7 @@ def cases_on_extra_lambda(bad, prelude):
 
 def unit_like_cache(bad):
     """Whether a type is unit-like is only remembered within a declaration: `Empty A` is, for a
-    local `A` whose expression id the next theorem reuses, so its `Other A` gets the id of
+    local `A` whose expression id a later theorem reuses, so its `Other A` gets the id of an
     `Empty A`. `Other A` has no fields either in the good test, and one of type `A` in the bad one."""
     x = Export(META_438)
     b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
@@ -912,16 +912,20 @@ def unit_like_cache(bad):
                        "type": x.pi(b, type_, type_)}]}})
         return I
 
-    def all_equal(name, I):
-        """∀ (A : Type) (a b : I A) (P : I A → Prop), P a → P b, proved by `fun A a b P h => h`."""
-        stmt, proof = x.app(v(1), v(2)), v(0)
-        for dom in (x.app(v(0), v(2)), x.pi(b, x.app(I, v(2)), x.sort(0)), x.app(I, v(1)), x.app(I, v(0)), type_):
+    def theorem(name, I, before=0, same=False):
+        """∀ (A : Type) (a b : I A) (P : I A → Prop), P a → P b, proved by `fun A a b P h => h`, with
+        `before` more types in front, which change the id of `I A`. It ends in `P a` if `same`."""
+        stmt, proof = x.app(v(1), v(3 if same else 2)), v(0)
+        for dom in (x.app(v(0), v(2)), x.pi(b, x.app(I, v(2)), x.sort(0)), x.app(I, v(1)), x.app(I, v(0)),
+                    *[type_] * (1 + before)):
             stmt, proof = x.pi(b, dom, stmt), x.lam(b, dom, proof)
         x.thm(x.name(name), stmt, proof)
 
     empty, other = structure("Empty", False), structure("Other", bad)
-    all_equal("first", empty)
-    all_equal("bad" if bad else "good", other)
+    for before in range(8):
+        theorem(f"empty{before}", empty, before)
+    theorem("same", other, same=True)  # the first use of `Other` takes more ids
+    theorem("bad" if bad else "good", other, before=5)
     return x
 
 

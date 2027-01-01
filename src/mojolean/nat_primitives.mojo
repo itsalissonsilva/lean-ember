@@ -43,12 +43,12 @@ def _matches(mut k: Kernel, expected: ConstInfo, actual: ConstInfo) -> Bool:
         return False
     # Recursors are derived from the matched inductive block, not imported.
     if expected.kind != .REC and (
-        expected.type != k.exprs.in_table(actual.type) or expected.lparams != actual.lparams
+        expected.type != k.in_table(actual.type) or expected.lparams != actual.lparams
     ):
         return False
     match expected.kind:
         case .DEFN:
-            return expected.value == k.exprs.in_table(actual.value)
+            return expected.value == k.in_table(actual.value)
         case .INDUCT:
             return (
                 expected.num_params == actual.num_params

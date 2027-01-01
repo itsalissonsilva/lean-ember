@@ -1,7 +1,8 @@
 """Reading a lean4export NDJSON stream and checking its declarations in order.
 
 Names, levels and expressions are stored as they are read, and the export's indices mapped to their
-ids; equal ones have one id, but for some expressions (`ExprStore.add_app`). Each declaration is added to the environment when its line is read;
+ids. Equal ones have one id, but for some expressions (`ExprStore.add_app`).
+Each declaration is added to the environment when its line is read;
 definitions, theorems, opaques and axioms are queued and checked in file order (in this
 process or in worker processes), each against the declarations before it.
 """

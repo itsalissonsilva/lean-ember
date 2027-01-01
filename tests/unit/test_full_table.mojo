@@ -2,7 +2,8 @@
 
 Build it with `-D LARGE_TABLE=65536`, so that the table grows at 15/16 and most lines are full.
 Rounds of new nodes are kept, committed or rolled back, before and after `freeze`. A forked
-process looks for its nodes while its parent adds others.
+process looks for its nodes while its parent adds others. Expressions added without the table, as the
+reader does, are then looked up with `in_table`.
 """
 
 from mojolean.pages import WordTable
@@ -85,11 +86,104 @@ def check_shared() raises:
     _ = sh^  # pointers to its words do not keep it alive
 
 
+def add(mut s: ExprStore, kind: UInt64, x: UInt32, y: UInt32, z: UInt32) -> UInt32:
+    """A new expression as the reader makes it."""
+    if kind == 0:
+        return s.add_app(x, y)
+    if kind <= 2:
+        return s.add_binder(ExprKind.LAM if kind == 1 else ExprKind.PI, x, y)
+    return s.let_(x, z, y) if kind == 3 else s.proj(0, 0, x)
+
+
+def again(mut s: ExprStore, e: UInt32) -> UInt32:
+    """What the constructors return for the parts of `e`."""
+    var n = s.at(e)
+    match s.k(e):
+        case .APP:
+            return s.app(n.a, n.b)
+        case .LAM:
+            return s.lam(n.a, n.b)
+        case .PI:
+            return s.pi(n.a, n.b)
+        case .LET:
+            return s.let_(n.a, n.b, n.c)
+        case .PROJ:
+            return s.proj(n.a, n.b, n.c)
+        case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+            return e
+
+
+def check_reader() raises:
+    """`in_table` gives one id to equal expressions that were added without the table: that of the
+    constructors. The next groups of temporaries make no more copies."""
+    var s = ExprStore()
+    var made: List[UInt32] = [s.const(0, 0, False), s.const(1, 0, False), s.bvar(0)]
+    var shape: List[UInt64] = [0, 1, 2]  # equal for equal expressions
+    var shapes = Dict[UInt64, UInt64]()
+    var parts: List[SIMD[DType.uint64, 4]] = [0, 0, 0]  # the kind, and the places in `made`
+    var latest: Dict[UInt64, Int] = {0: 0, 1: 1, 2: 2}  # the place of the last one of a shape
+    var found = Dict[UInt64, UInt32]()
+    for r in range(60):
+        if r == 30:
+            s.freeze()
+        for _ in range(400):
+            var few = UInt64(min(60, len(made) - 1))
+            var p = SIMD[DType.uint64, 4](
+                random_ui64(0, 4), random_ui64(0, few), random_ui64(0, few), random_ui64(0, 2)
+            )
+            if len(made) > 100 and random_ui64(0, 1) == 0:  # a copy of another one, made of copies
+                p = parts[Int(random_ui64(3, UInt64(len(made) - 1)))]
+                for n in range(1, 4):
+                    p[n] = UInt64(latest[shape[Int(p[n])]])
+            elif random_ui64(0, 1) == 0:
+                p[1] = UInt64(len(made) - 1)
+            var kind, i, j, l = p[0], Int(p[1]), Int(p[2]), Int(p[3])
+            made.append(add(s, kind, made[i], made[j], made[l]))
+            parts.append(p)
+            var k = (kind + 1) << 60 | shape[i] << 30
+            if kind <= 3:
+                k |= shape[j] << 4
+            if kind == 3:
+                k |= shape[l]
+            if k not in shapes:
+                shapes[k] = UInt64(len(shape))
+            shape.append(shapes[k])
+            latest[shapes[k]] = len(shape) - 1
+        var asked = List[Int](length=300, fill_with=lambda _i {imm}: Int(random_ui64(0, UInt64(len(made) - 1))))
+        for group in range(3):  # the last one is outside a group of temporaries
+            if group < 2:
+                s.begin_temps()
+            var mark = s.size()
+            var now = Dict[UInt64, UInt32]()
+            for i in asked:
+                var id = s.in_table(made[i])
+                if s.in_table(id) != id or again(s, id) != id:
+                    raise Error("an expression in the table has another id there")
+                if now.get(shape[i], id) != id:
+                    raise Error("equal expressions got two ids")
+                now[shape[i]] = id
+                if group == 0:
+                    _ = s.app(id, UInt32(r % 3))  # a temporary of the kernel, in between
+                else:
+                    if found.get(shape[i], id) != id:
+                        raise Error("the id of an expression changed")
+                    found[shape[i]] = id
+            if group > 0 and s.size() != mark:
+                raise Error("a second group copied the expressions again")
+            if group == 0 and r % 2 == 0:
+                s.commit_temps()
+            elif group < 2:
+                s.rollback()
+        if s.used != used(s.slots):
+            raise Error("the count of the table's nodes is wrong")
+
+
 def main() raises:
     comptime assert LARGE_TABLE == 65536, "build with -D LARGE_TABLE=65536"
     comptime if WORKERS_SUPPORTED:
         check_shared()
     seed(11)
+    check_reader()
     var s = ExprStore()
     var kept = Dict[UInt64, UInt32]()
     var nodes = List[Node]()
