@@ -498,9 +498,7 @@ def fast_record(mut k: Kernel, mut ld: Loader, mut j: Json, start: Int, end: Int
                     x2 = 0
                     j.c_expect(char["["])
                     j._ws()
-                    if j.pos < j.end and j.buf[j.pos] == char["]"]:
-                        j.pos += 1
-                    else:
+                    if not j._take(char["]"]):
                         while True:
                             ld.lvls.append(ld.level_map.get(j.c_int(), "level"))
                             if not j.c_more(char["]"]):

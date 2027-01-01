@@ -202,16 +202,33 @@ struct Json(Movable):
     @always_inline
     def _expect(mut self, c: UInt8) raises:
         self._ws()
-        if self.pos >= self.end or self.buf.unsafe_get(self.pos) != c:
+        if not self._take(c):
             raise Error("malformed JSON")
-        self.pos += 1
+
+    @always_inline
+    def _take(mut self, c: UInt8) -> Bool:
+        """Move past the next byte if it is `c`."""
+        if self.pos < self.end and self.buf.unsafe_get(self.pos) == c:
+            self.pos += 1
+            return True
+        return False
+
+    @always_inline
+    def _range_is(self, start: Int, end: Int, text: StringSpan) -> Bool:
+        """Whether the bytes of the buffer from `start` to `end` are `text`."""
+        var bytes = text.as_bytes()
+        if end - start != len(bytes):
+            return False
+        for i in range(len(bytes)):
+            if self.buf.unsafe_get(start + i) != bytes.unsafe_get(i):
+                return False
+        return True
 
     def _scan_string(mut self) raises -> Tuple[Int, Int, Bool]:
         """At an opening quote: return the content range and whether it has escapes."""
         self._ws()
-        if self.pos >= self.end or self.buf[self.pos] != char['"']:
+        if not self._take(char['"']):
             raise Error("expected JSON string")
-        self.pos += 1
         var s = self.pos
         var esc = False
         while True:
@@ -249,57 +266,40 @@ struct Json(Movable):
         if self.pos >= self.end:
             raise Error("unexpected end of JSON")
         var c = self.buf[self.pos]
-        if c == char["{"]:
+        if c == char["{"] or c == char["["]:
             self.pos += 1
-            var obj = self._new(JsonNode(.OBJ))
-            self._ws()
-            if self.pos < self.end and self.buf[self.pos] == char["}"]:
-                self.pos += 1
-                return obj
-            var last = -1
-            while True:
-                var kr = self._scan_string()
-                self._expect(char[":"])
-                var v = self._value()
-                self.nodes[v].key_start = kr[0]
-                self.nodes[v].key_end = -1 if kr[2] else kr[1]
-                if last < 0:
-                    self.nodes[obj].first = v
-                else:
-                    self.nodes[last].next = v
-                last = v
-                self._ws()
-                if self.pos < self.end and self.buf[self.pos] == char[","]:
-                    self.pos += 1
-                    continue
-                self._expect(char["}"])
-                return obj
-        if c == char["["]:
-            self.pos += 1
-            var arr = self._new(JsonNode(.ARR))
-            self._ws()
-            if self.pos < self.end and self.buf[self.pos] == char["]"]:
-                self.pos += 1
-                return arr
-            var last = -1
-            while True:
-                var v = self._value()
-                if last < 0:
-                    self.nodes[arr].first = v
-                else:
-                    self.nodes[last].next = v
-                last = v
-                self._ws()
-                if self.pos < self.end and self.buf[self.pos] == char[","]:
-                    self.pos += 1
-                    continue
-                self._expect(char["]"])
-                return arr
+            return self._members(c == char["{"])
         if c == char['"']:
             var r = self._scan_string()
             return self._new(JsonNode(.STR, start=r[0], end=r[1], has_escapes=r[2]))
         var scalar = self._scalar()
         return self._new(JsonNode(scalar[0], number=scalar[1]))
+
+    @always_inline
+    def _members(mut self, is_obj: Bool) raises -> Int:
+        """Read an object or an array, after the byte that opens it. Inlined, so that a level of nesting
+        takes one stack frame."""
+        var close = char["}"] if is_obj else char["]"]
+        var node = self._new(JsonNode(JsonKind.OBJ if is_obj else JsonKind.ARR))
+        self._ws()
+        if self._take(close):
+            return node
+        var last = -1
+        while True:
+            var name = (0, 0, False)
+            if is_obj:
+                name = self._scan_string()
+                self._expect(char[":"])
+            var v = self._value()
+            self.nodes[v].key_start = name[0]
+            self.nodes[v].key_end = -1 if name[2] else name[1]
+            if last < 0:
+                self.nodes[node].first = v
+            else:
+                self.nodes[last].next = v
+            last = v
+            if not self.c_more(close):
+                return node
 
     def _scalar(mut self) raises -> Tuple[JsonKind, UInt64]:
         """Read `true`, `false`, `null` or a number, whose value is only right if it is an integer
@@ -315,9 +315,8 @@ struct Json(Movable):
             self._literal("null")
             return (JsonKind.NULL, 0)
         var kind = JsonKind.INT
-        if c == char["-"]:
+        if self._take(char["-"]):
             kind = .NEG_INT
-            self.pos += 1
         var start = self.pos
         self._digits()
         var v: UInt64 = 0
@@ -328,24 +327,20 @@ struct Json(Movable):
                     kind = .INT_OVERFLOW
                 break
             v = v * 10 + digit
-        if self.pos < self.end and self.buf[self.pos] == char["."]:
+        if self._take(char["."]):
             kind = .FLOAT
-            self.pos += 1
             self._digits()
-        if self.pos < self.end and self.buf[self.pos] | 32 == char["e"]:  # or E
+        if self._take(char["e"]) or self._take(char["E"]):
             kind = .FLOAT
-            self.pos += 1
-            if self.pos < self.end and (self.buf[self.pos] == char["+"] or self.buf[self.pos] == char["-"]):
-                self.pos += 1
+            _ = self._take(char["+"]) or self._take(char["-"])
             self._digits()
         return (kind, v)
 
     def _literal(mut self, text: StaticString) raises:
         """Move past `text`."""
         for b in text.as_bytes():
-            if self.pos >= self.end or self.buf[self.pos] != b:
+            if not self._take(b):
                 raise Error("malformed JSON")
-            self.pos += 1
 
     def _digits(mut self) raises:
         """Move past one or more digits."""
@@ -384,14 +379,7 @@ struct Json(Movable):
 
     @always_inline
     def c_is(self, r: Tuple[Int, Int], lit: StringSpan) -> Bool:
-        var kb = lit.as_bytes()
-        var n = r[1] - r[0]
-        if n != len(kb):
-            return False
-        for i in range(n):
-            if self.buf.unsafe_get(r[0] + i) != kb.unsafe_get(i):
-                return False
-        return True
+        return self._range_is(r[0], r[1], lit)
 
     @always_inline
     def c_int(mut self) raises -> Int:
@@ -446,8 +434,7 @@ struct Json(Movable):
     def c_more(mut self, close: UInt8) raises -> Bool:
         """After a member/element: True if a comma follows, False if `close` was consumed."""
         self._ws()
-        if self.pos < self.end and self.buf[self.pos] == char[","]:
-            self.pos += 1
+        if self._take(char[","]):
             return True
         self._expect(close)
         return False
@@ -465,8 +452,7 @@ struct Json(Movable):
             var close = char["}"] if c == char["{"] else char["]"]
             self.pos += 1
             self._ws()
-            if self.pos < self.end and self.buf[self.pos] == close:
-                self.pos += 1
+            if self._take(close):
                 return
             while True:
                 if c == char["{"]:
@@ -515,17 +501,9 @@ struct Json(Movable):
     # -- accessors --
 
     def _key_is(self, node: Int, key: StringSpan) raises -> Bool:
-        var kb = key.as_bytes()
-        var s = self.nodes[node].key_start
         if self.nodes[node].key_end < 0:
             raise Error(ESCAPED_NAME)
-        var n = self.nodes[node].key_end - s
-        if n != len(kb):
-            return False
-        for i in range(n):
-            if self.buf[s + i] != kb[i]:
-                return False
-        return True
+        return self._range_is(self.nodes[node].key_start, self.nodes[node].key_end, key)
 
     def get(self, obj: Int, key: StringSpan) raises -> Int:
         """Member `key` of object `obj`, or -1. Rejects a repeated one, as `_once` does (loader.mojo)."""
@@ -565,20 +543,6 @@ struct Json(Movable):
 
     def int_at(self, obj: Int, key: StringSpan) raises -> Int:
         return self.int_of(self.get(obj, key))
-
-    def str_eq(self, v: Int, s: StringSpan) -> Bool:
-        """Is node `v` a string equal to `s` (compared as raw bytes)?"""
-        if v < 0 or self.nodes[v].kind != .STR:
-            return False
-        var sb = s.as_bytes()
-        var st = self.nodes[v].start
-        var n = self.nodes[v].end - st
-        if n != len(sb):
-            return False
-        for i in range(n):
-            if self.buf[st + i] != sb[i]:
-                return False
-        return True
 
     def string_of(self, v: Int) raises -> String:
         if v < 0 or self.nodes[v].kind != .STR:
