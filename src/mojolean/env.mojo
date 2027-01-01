@@ -53,6 +53,10 @@ struct ConstInfo(Copyable, Movable):
     var cases_arity: Int
     var cases_major: Int
     var cases_minors: List[Int]
+    # definitions whose body builds a structure or takes one field of a parameter (`find_fields`):
+    # their number of parameters, or -1
+    var makes_arity: Int
+    var field_arity: Int
     var safety: Safety
     # inductive types
     var num_params: Int
@@ -93,6 +97,8 @@ struct ConstInfo(Copyable, Movable):
         self.cases_arity = 0
         self.cases_major = 0
         self.cases_minors = List[Int]()
+        self.makes_arity = -1
+        self.field_arity = -1
         self.safety = .SAFE
         self.num_params = 0
         self.num_indices = 0
