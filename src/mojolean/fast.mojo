@@ -14,7 +14,7 @@ from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.hashmap import EMPTY32
 from mojolean.environments import NEAR, NO_VALUE, OWN_ROOT, SETS, UNREAD, Values, only, pack, spread
 from mojolean.store import MANY, NONE
-from mojolean.env import Safety
+from mojolean.env import Safety, ProofKind
 from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import EVAL_BITS, FAST_WHY, NOTHING, TYPE_BITS, Closed, Key, Left, ValueKind, pair
 from mojolean.tc import (
@@ -48,6 +48,9 @@ comptime WALK = 16
 # How many definitions `project` unfolds for each field before it asks for the `whnf` of the structure,
 # which is kept.
 comptime MAX_UNFOLDED = 8
+
+# `makes_proofs` reads no longer types: many constants may share one.
+comptime MAX_BINDERS = 256
 
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
@@ -595,6 +598,64 @@ def sort_of(mut k: Kernel, t: UInt32) raises Left -> UInt32:
 
 def is_prop(mut k: Kernel, t: UInt32) raises Left -> Bool:
     return k.levels.is_always_zero(sort_of(k, t))
+
+
+def may_be_proof(mut k: Kernel, v: UInt32) raises Left -> Bool:
+    """False if it is known without the type of `v` that it is no proof."""
+    match k.vals.k(v):
+        case .SORT | .PI | .NAT | .STR:
+            return False
+        case .LOCAL | .LAM | .LAM_TYPE | .PROJ:
+            return True
+        case .CONST | .APP:
+            pass
+    var i = head_const(k, v)
+    if i < 0:
+        return True
+    if k.env.consts[i].proofs == .NOT_KNOWN:
+        var proofs = makes_proofs(k, k.env.consts[i].type)
+        k.env.consts[i].proofs = proofs
+    return k.env.consts[i].proofs != .NEVER
+
+
+def makes_proofs(k: Kernel, type: UInt32) -> ProofKind:
+    """`NEVER` if a constant of this type, applied or not, is never a proof. That is so if
+    the type of its result is a sort, or is in a sort that is not `Prop` for any universes."""
+    if k.exprs.has_loose(type):  # not checked yet: another worker will reject it
+        return .MAYBE
+    var domains = List[UInt32]()
+    var r = type
+    while k.exprs.k(r) == .PI:
+        domains.append(k.exprs.ga(r))
+        r = k.exprs.gb(r)
+        if len(domains) > MAX_BINDERS:
+            return .MAYBE
+    if k.exprs.k(r) == .SORT:
+        return .NEVER
+    var nargs = 0
+    while k.exprs.k(r) == .APP:
+        r = k.exprs.ga(r)
+        nargs += 1
+        if nargs > MAX_BINDERS:
+            return .MAYBE
+    var above: UInt32  # the type of `r`
+    match k.exprs.k(r):
+        case .CONST:
+            var i = k.env.find(k.exprs.ga(r))
+            if i < 0:
+                return .MAYBE
+            above = k.env.consts[i].type
+        case .BVAR:
+            above = domains[len(domains) - 1 - Int(k.exprs.ga(r))]
+        case _:
+            return .MAYBE
+    for _ in range(nargs):
+        if k.exprs.k(above) != .PI:
+            return .MAYBE
+        above = k.exprs.gb(above)
+    if k.exprs.k(above) == .SORT and k.levels.is_not_zero(k.exprs.ga(above)):
+        return .NEVER
+    return .MAYBE
 
 
 def whnf_pi(mut k: Kernel, t: UInt32) raises Left -> UInt32:
@@ -1197,9 +1258,20 @@ def reduce_cases_on(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
 
 def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """`v` with its head unfolded, or NONE."""
+    var hit = k.vals.cells.at(v).unfolded
+    if hit != EMPTY32:
+        return hit
     var i = delta_index(k, v)
     if i < 0:
         return NONE
+    var r = new_unfolding(k, v, i)
+    k.vals.cells.at(v).unfolded = r
+    return r
+
+
+@no_inline
+def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
+    """`unfold_definition` for a value with the definition `i` at its head."""
     if k.env.consts[i].cases_rec >= 0:
         var branch = reduce_cases_on(k, v, i)
         if branch != NONE:
@@ -1465,6 +1537,25 @@ def has_argument(mut k: Kernel, v: UInt32, x: UInt32) raises Left -> Bool:
     return False
 
 
+def is_final(mut k: Kernel, v: UInt32) raises Left -> Bool:
+    """Whether `v` is a sort, a function or its type, or an application of an inductive type or of a
+    constructor. Not of one of Nat or Bool: `reduce_nat` would evaluate what one step may not need."""
+    match k.vals.k(v):
+        case .SORT | .PI | .LAM:
+            return True
+        case .LOCAL | .NAT | .STR | .PROJ | .LAM_TYPE:
+            return False
+        case .CONST | .APP:
+            pass
+    var i = head_const(k, v)
+    if i < 0:
+        return False
+    ref c = k.env.consts[i]
+    if c.kind != .CTOR:
+        return c.kind == .INDUCT
+    return c.name not in (k.n_Nat_zero, k.n_Nat_succ, k.n_Bool_false, k.n_Bool_true)
+
+
 def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> ReductionStatus:
     """`lazy_delta_reduction_step`: unfold `t` or `s`, or both, and compare them quickly."""
     var i = delta_index(k, t)
@@ -1499,10 +1590,15 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> 
                 if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
                     return .TRUE
                 k.vals.failure.put(key, DIFFERENT)
-    if unfold_t:
-        t = delta(k, t)
-    if unfold_s:
-        s = delta(k, s)
+    if j < 0 and unfold_t and is_final(k, s):  # no step before the last one can settle it
+        t = whnf(k, t)
+    elif i < 0 and unfold_s and is_final(k, t):
+        s = whnf(k, s)
+    else:
+        if unfold_t:
+            t = delta(k, t)
+        if unfold_s:
+            s = delta(k, s)
     return ReductionStatus.of(quick_is_def_eq(k, t, s))
 
 
@@ -1706,9 +1802,10 @@ def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
         q = quick_is_def_eq(k, t, s)
         if q != .UNDEF:
             return q == .TRUE
-    var type = value_type(k, t)
-    if is_prop(k, type):
-        return is_def_eq(k, type, value_type(k, s))
+    if may_be_proof(k, t) and may_be_proof(k, s):
+        var type = value_type(k, t)
+        if is_prop(k, type):
+            return is_def_eq(k, type, value_type(k, s))
     var r = lazy_delta_reduction(k, t, s)
     if r != .UNDEF:
         return r == .TRUE
@@ -1732,5 +1829,5 @@ def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
         return True
     if try_string_lit_expansion(k, t, s) or try_string_lit_expansion(k, s, t):
         return True
-    type = whnf(k, value_type(k, t))
+    var type = whnf(k, value_type(k, t))
     return is_unit_like(k, type) and is_def_eq(k, type, value_type(k, s))

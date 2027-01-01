@@ -49,8 +49,9 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
 - [ ] Fewer instructions on Mathlib, by which the Arena ranks: take the steps that brought [lojok](https://github.com/pmatos/lojok) from 448 G to 51 G, with a profile-guided build and AVX-512. See [what comes next, the steps, and what was tried without success](INSTRUCTIONS.md).
   - [x] Results found by the values that a term reads, and shared between its copies
-  - [ ] Fewer and cheaper comparisons: unfoldings kept, chains of projections followed once, no types computed to find proofs, no arguments that are proofs or not read
-  - [ ] Cheaper checking: the type and the value of a term found with one key, a lambda followed together with its type
+  - [x] One field of a structure evaluated, unfoldings kept, and proofs told from the types of constants
+  - [ ] Fewer terms evaluated and cheaper checking: the type and the value of a term found with one key, a lambda followed together with its type
+  - [ ] Fewer comparisons: chains of projections followed once, no arguments that are proofs or not read
   - [ ] Inductive types without generated recursors, and longer sessions
   - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts
