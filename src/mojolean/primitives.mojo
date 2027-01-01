@@ -6,7 +6,6 @@ and a string literal is typed `String` and expands to `String.ofList [Char.ofNat
 names are reserved: an export may declare them only in the checked form, so a literal is never a
 term of a type it does not denote (for example an empty `Prop` named `String`)."""
 
-from std.collections import List
 from mojolean.env import ConstInfo
 from mojolean.inductive import IndSpec
 from mojolean.kernel import Kernel
@@ -34,7 +33,7 @@ def check_bool_inductives(
     for i in range(len(types)):
         var name = types[i].name
         if name == k.n_Bool:
-            var bool_e = k.mk_const(k.n_Bool, List[UInt32]())
+            var bool_e = k.mk_const(k.n_Bool)
             if (
                 is_unsafe or len(types) != 1 or len(lparams) != 0
                 or types[i].num_params != 0 or types[i].type != k.mk_sort(k.levels.succ(0))
@@ -59,15 +58,13 @@ def check_string_primitive(mut k: Kernel, ci: ConstInfo) raises:
     checked, and `Nat` can only be declared as the validated inductive."""
     if len(ci.lparams) != 0:
         reject(t"primitive with universe parameters: {k.name_str(ci.name)}")
-    var none = List[UInt32]()
-    var char_e = k.mk_const(k.n_Char, none)
+    var char_e = k.mk_const(k.n_Char)
     if ci.name == k.n_Char_ofNat:
         _ = ensure_sort(k, infer(k, char_e, False))
         if ci.type != k.exprs.pi(k.e_nat, char_e):
             reject("Char.ofNat must have type Nat → Char")
         return
-    var lz = List[UInt32]()
-    lz.append(0)
+    var lz: List[UInt32] = [0]
     var list_char = k.exprs.app(k.mk_const(k.n_List, lz), char_e)
     _ = ensure_sort(k, infer(k, list_char, False))
     _ = ensure_sort(k, infer(k, char_e, False))
@@ -78,5 +75,5 @@ def check_string_primitive(mut k: Kernel, ci: ConstInfo) raises:
     var cons_type = k.exprs.pi(char_e, k.exprs.pi(list_char, list_char))
     if not is_def_eq(k, infer(k, cons, False), cons_type):
         reject("List.cons.{0} Char must have type Char → List Char → List Char")
-    if ci.type != k.exprs.pi(list_char, k.mk_const(k.n_String, none)):
+    if ci.type != k.exprs.pi(list_char, k.mk_const(k.n_String)):
         reject("String.ofList must have type List Char → String")

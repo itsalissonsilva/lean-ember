@@ -1,6 +1,5 @@
 """Validate the declarations that the native Nat reducer depends on."""
 
-from std.collections import Dict, List
 from mojolean.env import ConstInfo, Env
 from mojolean.inductive import IndSpec
 from mojolean.kernel import Kernel
@@ -39,20 +38,11 @@ def check_nat_inductives(
     return declares_nat
 
 
-def _same_ids(a: List[UInt32], b: List[UInt32]) -> Bool:
-    if len(a) != len(b):
-        return False
-    for i in range(len(a)):
-        if a[i] != b[i]:
-            return False
-    return True
-
-
 def _matches(expected: ConstInfo, actual: ConstInfo, lean_438_rules: Bool) -> Bool:
     if expected.kind != actual.kind or expected.safety != actual.safety:
         return False
     # Recursors are derived from the matched inductive block, not imported.
-    if expected.kind != .REC and (expected.type != actual.type or not _same_ids(expected.lparams, actual.lparams)):
+    if expected.kind != .REC and (expected.type != actual.type or expected.lparams != actual.lparams):
         return False
     match expected.kind:
         case .DEFN:
@@ -60,7 +50,7 @@ def _matches(expected: ConstInfo, actual: ConstInfo, lean_438_rules: Bool) -> Bo
         case .INDUCT:
             return (
                 expected.num_params == actual.num_params
-                and _same_ids(expected.all, actual.all) and _same_ids(expected.ctors, actual.ctors)
+                and expected.all == actual.all and expected.ctors == actual.ctors
                 and (
                     not lean_438_rules or (
                         expected.is_impredicative == actual.is_impredicative
