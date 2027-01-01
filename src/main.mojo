@@ -89,7 +89,7 @@ def run(mut k: Kernel, mut ld: Loader, path: String) raises:
     finish(k, ld)
 
 
-def usage_error(message: String):
+def usage_error(message: Some[Writable]) -> Never:
     print("error:", message, file=stderr)
     print("Run mojolean --help for usage.", file=stderr)
     exit(3)
@@ -112,9 +112,9 @@ def main():
             try:
                 jobs = Int(arg)
             except:
-                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+                usage_error(t"--jobs expects a number from 1 to {MAX_JOBS}, got {arg}")
             if jobs < 1 or jobs > MAX_JOBS:
-                usage_error("--jobs expects a number from 1 to " + String(MAX_JOBS) + ", got " + arg)
+                usage_error(t"--jobs expects a number from 1 to {MAX_JOBS}, got {arg}")
             comptime if not WORKERS_SUPPORTED:
                 if jobs > 1:
                     usage_error("--jobs above 1 needs Linux")
@@ -153,9 +153,9 @@ def main():
             show_stats = True
             continue
         if options and arg.startswith("-"):
-            usage_error("unknown option " + arg)
+            usage_error(t"unknown option {arg}")
         if have_path:
-            usage_error("expected one input file, got an extra argument " + arg)
+            usage_error(t"expected one input file, got an extra argument {arg}")
         path = arg^
         have_path = True
     if expect_jobs:

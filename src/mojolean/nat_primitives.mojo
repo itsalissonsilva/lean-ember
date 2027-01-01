@@ -32,10 +32,10 @@ def check_nat_inductives(
             declares_nat = True
         else:
             if is_nat_type_name(k, name) or is_nat_bin_op(k, name):
-                reject("invalid declaration for Nat primitive " + k.name_str(name))
+                reject(t"invalid declaration for Nat primitive {k.name_str(name)}")
             for ctor in types[i].ctor_names:
                 if is_nat_type_name(k, ctor) or is_nat_bin_op(k, ctor):
-                    reject("invalid constructor for Nat primitive " + k.name_str(ctor))
+                    reject(t"invalid constructor for Nat primitive {k.name_str(ctor)}")
     return declares_nat
 
 

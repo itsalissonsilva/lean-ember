@@ -25,7 +25,7 @@ def check_reserved_name(k: Kernel, name: UInt32, definition: Bool) raises:
     """A declaration that is not an inductive block may not take a `Bool` name, and only a
     definition may take a string primitive's name."""
     if is_bool_name(k, name) or (not definition and is_string_primitive(k, name)):
-        reject("invalid declaration for primitive " + k.name_str(name))
+        reject(t"invalid declaration for primitive {k.name_str(name)}")
 
 
 def check_bool_inductives(
@@ -45,10 +45,10 @@ def check_bool_inductives(
                 reject("invalid primitive inductive Bool")
         else:
             if is_bool_name(k, name) or is_string_primitive(k, name):
-                reject("invalid declaration for primitive " + k.name_str(name))
+                reject(t"invalid declaration for primitive {k.name_str(name)}")
             for ctor in types[i].ctor_names:
                 if is_bool_name(k, ctor) or is_string_primitive(k, ctor):
-                    reject("invalid constructor for primitive " + k.name_str(ctor))
+                    reject(t"invalid constructor for primitive {k.name_str(ctor)}")
 
 
 def check_string_primitive(mut k: Kernel, ci: ConstInfo) raises:
@@ -58,19 +58,19 @@ def check_string_primitive(mut k: Kernel, ci: ConstInfo) raises:
     context. Lean4Lean also requires `Nat` for `Char.ofNat`: here the type `Nat → Char` was
     checked, and `Nat` can only be declared as the validated inductive."""
     if len(ci.lparams) != 0:
-        reject("primitive with universe parameters: " + k.name_str(ci.name))
+        reject(t"primitive with universe parameters: {k.name_str(ci.name)}")
     var none = List[UInt32]()
     var char_e = k.mk_const(k.n_Char, none)
     if ci.name == k.n_Char_ofNat:
-        _ = ensure_sort(k, infer(k, char_e, False), char_e)
+        _ = ensure_sort(k, infer(k, char_e, False))
         if ci.type != k.exprs.pi(k.e_nat, char_e):
             reject("Char.ofNat must have type Nat → Char")
         return
     var lz = List[UInt32]()
     lz.append(0)
     var list_char = k.exprs.app(k.mk_const(k.n_List, lz), char_e)
-    _ = ensure_sort(k, infer(k, list_char, False), list_char)
-    _ = ensure_sort(k, infer(k, char_e, False), char_e)
+    _ = ensure_sort(k, infer(k, list_char, False))
+    _ = ensure_sort(k, infer(k, char_e, False))
     var nil = k.exprs.app(k.mk_const(k.n_List_nil, lz), char_e)
     if not is_def_eq(k, infer(k, nil, False), list_char):
         reject("List.nil.{0} Char must have type List Char")
