@@ -199,10 +199,6 @@
   "status": "survived",
   "why": "loader.mojo read_inductive: removes reject(\"constructor universe parameters disagree with the inductive type\")"
  },
- "drop-reject:loader:read_inductive:constructor-universe-parameters-disagree-with-the-inductive-#2": {
-  "status": "survived",
-  "why": "loader.mojo read_inductive: removes reject(\"constructor universe parameters disagree with the inductive type\")"
- },
  "drop-reject:loader:read_inductive:empty-inductive-declaration": {
   "status": "survived",
   "why": "loader.mojo read_inductive: removes reject(\"empty inductive declaration\")"
@@ -220,10 +216,6 @@
   "why": "loader.mojo read_inductive: removes reject(\"inconsistent inductive declaration block\")"
  },
  "drop-reject:loader:read_inductive:inconsistent-universe-parameters-in-inductive-block": {
-  "status": "survived",
-  "why": "loader.mojo read_inductive: removes reject(\"inconsistent universe parameters in inductive block\")"
- },
- "drop-reject:loader:read_inductive:inconsistent-universe-parameters-in-inductive-block#2": {
   "status": "survived",
   "why": "loader.mojo read_inductive: removes reject(\"inconsistent universe parameters in inductive block\")"
  },
