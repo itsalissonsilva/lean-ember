@@ -122,6 +122,24 @@ struct ConstInfo(Copyable, Movable):
         """Definitions and theorems unfold; opaques, axioms and the rest do not."""
         return (self.kind == .DEFN or self.kind == .THM) and self.value != NONE
 
+    @always_inline
+    def first_index_idx(self) -> Int:
+        """The position of a recursor's first index, after its parameters, motives and minor premises."""
+        return self.num_params + self.num_motives + self.num_minors
+
+    @always_inline
+    def major_idx(self) -> Int:
+        """The position of a recursor's major premise."""
+        return self.first_index_idx() + self.num_indices
+
+    @always_inline
+    def rule_for(self, ctor: UInt32) -> Int:
+        """The position of a recursor's rule for the constructor `ctor`, or -1."""
+        for i in range(len(self.rule_ctor)):
+            if self.rule_ctor[i] == ctor:
+                return i
+        return -1
+
 
 comptime NO_LIMIT = Int(1) << 62
 
