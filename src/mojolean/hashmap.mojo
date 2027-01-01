@@ -1,8 +1,8 @@
 """Flat open-addressing hash maps with integer keys, used for every hot cache.
 
 Linear probing over parallel key/value arrays, power-of-two capacity, at most 50% load.
-IntMap reserves the all-ones key as its empty marker. ScratchMap (and GenMap, its UInt64
-form) marks empty slots by generation instead, so every key is allowed and clearing is O(1).
+IntMap reserves the all-ones key as its empty marker. ScratchMap marks empty slots by
+generation instead, so every key is allowed and clearing is O(1).
 Every slot index is masked by `mask` (capacity - 1), so the probes use unsafe_get/unsafe_set;
 a -D ASSERT=all build still bounds-checks them.
 """
@@ -183,10 +183,6 @@ struct ScratchMap[dt: DType](Movable):
             if old[j].gen == self.gen:
                 self.slots.unsafe_set(self._find(old[j].key), old[j])
 
-    def begin(mut self):
-        """Start a new traversal: the same as `clear` (the name used by GenMap callers)."""
-        self.clear()
-
     def clear(mut self):
         if self.gen == 0xFFFFFFFE:
             for i in range(self.mask + 1):
@@ -200,8 +196,3 @@ comptime U32Scratch = ScratchMap[DType.uint32]
 """UInt32 -> UInt32, cleared in O(1)."""
 comptime U64Scratch = ScratchMap[DType.uint64]
 """UInt64 -> UInt32, cleared in O(1)."""
-
-
-comptime GenMap = ScratchMap[DType.uint64]
-"""A reusable scratch map UInt64 -> UInt32 for the duration of one traversal: `begin()` starts
-a new generation in O(1), so a table that grew large once never has to be cleared again."""

@@ -20,7 +20,7 @@ from mojolean.store import (
 from mojolean.env import Env, Safety, NO_LIMIT
 from mojolean.bignat import BigNat
 from mojolean.values import ValueStore
-from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, GenMap, EMPTY32
+from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, EMPTY32
 
 
 # The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build
@@ -120,7 +120,6 @@ struct Kernel(Movable):
     var failure: U64Scratch
     var unit_like_c: U32Scratch
     var vals: ValueStore  # of the fast engine
-    var lp_map: GenMap
     # work counters, counted only in a -D STATS build (printed with --stats)
     var n_whnf: Int
     var n_whnf_core: Int
@@ -213,7 +212,6 @@ struct Kernel(Movable):
         self.failure = U64Scratch()
         self.unit_like_c = U32Scratch()
         self.vals = ValueStore()
-        self.lp_map = GenMap()
         self.n_whnf = 0
         self.n_whnf_core = 0
         self.n_defeq = 0
@@ -412,7 +410,6 @@ struct Kernel(Movable):
         self.failure = U64Scratch()
         self.unit_like_c = U32Scratch()
         self.vals = ValueStore()
-        self.lp_map = GenMap()
 
     def reset(mut self, var lparams: List[UInt32], safety: Safety):
         self.lparams = lparams^
@@ -536,13 +533,13 @@ struct Kernel(Movable):
     def instantiate_lparams(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
         if len(params) == 0 or not self.exprs.has_lparam(e):
             return e
-        self.lp_map.begin()
+        self.exprs.memo.clear()
         return self._inst_lp(e, params, vals)
 
     def _inst_lp(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
         if not self.exprs.has_lparam(e):
             return e
-        var hit = self.lp_map.get(UInt64(e))
+        var hit = self.exprs.memo.get(UInt64(e))
         if hit != EMPTY32:
             return hit
         var k = self.exprs.k(e)
@@ -559,14 +556,10 @@ struct Kernel(Movable):
                 var f = self._inst_lp(self.exprs.ga(e), params, vals)
                 var x = self._inst_lp(self.exprs.gb(e), params, vals)
                 r = self.exprs.app(f, x)
-            case .LAM:
+            case .LAM | .PI:
                 var t = self._inst_lp(self.exprs.ga(e), params, vals)
                 var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-                r = self.exprs.lam(t, bd)
-            case .PI:
-                var t = self._inst_lp(self.exprs.ga(e), params, vals)
-                var bd = self._inst_lp(self.exprs.gb(e), params, vals)
-                r = self.exprs.pi(t, bd)
+                r = self.exprs._binder(k, t, bd)
             case .LET:
                 var t = self._inst_lp(self.exprs.ga(e), params, vals)
                 var v = self._inst_lp(self.exprs.gb(e), params, vals)
@@ -577,7 +570,7 @@ struct Kernel(Movable):
                 r = self.exprs.proj(self.exprs.ga(e), self.exprs.gb(e), s)
             case .BVAR | .FVAR | .NAT | .STR:
                 r = e
-        self.lp_map.put(UInt64(e), r)
+        self.exprs.memo.put(UInt64(e), r)
         return r
 
     def level_params_ok(self, l: UInt32) -> Bool:
