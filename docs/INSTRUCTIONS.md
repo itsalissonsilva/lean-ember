@@ -37,7 +37,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Step | In lojok | In Lean Ember |
 | --- | --- | --- |
 | **Reading** | | |
-| Don't look up each expression in a table: an export has no repeated ones | nothing alone (69.6 → 70.6 G to read Mathlib, with a parallel commit); finding copies, below, needs a table again | looked up |
+| Don't look up each expression in a table: an export has no repeated ones | nothing alone (69.6 → 70.6 G to read Mathlib, with a parallel commit); finding copies, below, needs a table again | applications and binders are not: −3.1% |
 | Read the usual lines from one window | 71 → 39 G | yes |
 | Compare each id with the expected one; AVX2 tables of line layouts | 39 → 17 G, with the profile-guided build | parses each id and looks it up |
 | **Less work** | | |

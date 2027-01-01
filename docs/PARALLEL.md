@@ -85,8 +85,8 @@ before it, so it was read before the fork.
   reading, waits until the failure is final, and reports it.
 - **Memory.** The reader keeps the hash table of expressions in shared memory
   (`ExprStore.share`), since it writes all over it and would copy most of its pages after every
-  start. A worker only reads that table, skipping what the reader added since the `fork`, and
-  hash-conses new expressions in its own, probed first (`Kernel.freeze`). It also gets empty
+  start. A worker only reads that table, skipping the expressions made since the `fork`, and uses
+  one of its own, probed first, for new ones and those that it enters (`ExprStore.in_table`). It also gets empty
   per-declaration caches and traversal memos, so it copies few pages. The nodes only
   grow at their end; the smaller tables (levels, Nat and String literals, the closed-type
   cache, the variables that `let`s and projections read) are written as before. Without

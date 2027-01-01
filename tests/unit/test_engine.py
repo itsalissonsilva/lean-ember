@@ -39,7 +39,8 @@ JOBS = [(), ("--jobs", "4")] if sys.platform == "linux" else [()]
 
 def run(checker, test, *options):
     p = subprocess.run([checker, *options, str(test)], capture_output=True, text=True, timeout=300)
-    return p.returncode, re.sub(r"\d+ ms", "ms", p.stdout + p.stderr)
+    # how many expressions there are depends on those that the base engine needed (`ExprStore.in_table`)
+    return p.returncode, re.sub(r"\d+ (ms|expressions)", r"\1", p.stdout + p.stderr)
 
 
 def check(checker, buggy, test):

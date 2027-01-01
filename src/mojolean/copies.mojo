@@ -80,9 +80,10 @@ struct Copies(Movable):
         self.variable = EMPTY32
 
     def freeze(mut self):
-        """In a forked process, which makes no permanent expressions: give up the table, so that its
-        parent does not copy the pages that it writes."""
+        """In a forked process, which makes few permanent expressions: start a table for them, so that
+        its parent does not copy the pages that it writes."""
         self.slots = WordTable(LINE, EMPTY_SLOT)
+        self.used = 0
 
     def extend(mut self, exprs: ExprStore):
         """Find the first copies of the permanent expressions made since the last call."""

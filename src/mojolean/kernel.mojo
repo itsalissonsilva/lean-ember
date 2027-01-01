@@ -270,6 +270,14 @@ struct Kernel(Movable):
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 
+    def in_table(mut self, e: UInt32) -> UInt32:
+        """`ExprStore.in_table` for the type or value of a constant. In an attempt its copies are not
+        steps: the next declaration makes none."""
+        var size = self.exprs.size()
+        var r = self.exprs.in_table(e)
+        self.counted_size += self.exprs.size() - size
+        return r
+
     def counters(self) -> List[Int]:
         """The work counters, which a worker process hands to its parent."""
         var c = List[Int](capacity=N_COUNTERS)

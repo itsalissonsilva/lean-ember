@@ -148,7 +148,7 @@ MUTANTS = [
          new="        return _bool_expr(k, nat_cmp(x, y) != 0)"),
     dict(id="nat-match-value", file="nat_primitives.mojo",
          why="a Nat operation reduces natively even if its definition, or that of a function it calls, has another value",
-         old="            return expected.value == actual.value",
+         old="            return expected.value == k.in_table(actual.value)",
          new="            return True"),
     dict(id="nat-match-dependencies", file="nat_primitives.mojo",
          why="a Nat operation reduces natively although a function that it calls is not the usual one",
