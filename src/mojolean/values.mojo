@@ -19,7 +19,7 @@ checking.
 LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no expression spells.
 
 An environment is a cell (value of bound variable 0, rest), and ends in a root: a list of universe
-parameters and their values, or ENV_NONE for the declaration's own.
+parameters and their values, or ENV_NONE if each parameter stands for itself.
 """
 
 from std.sys import get_defined_int, is_defined, size_of
@@ -312,7 +312,7 @@ struct ValueStore(Movable):
         self.checked_closed.clear()
         self.equal.clear()
         self.failure.clear()
-        _ = self.root(EMPTY32, 0)  # ENV_NONE
+        _ = self.new_root(EMPTY32, 0, False)  # ENV_NONE
         _ = self.sort(0)  # UNREAD, in fast.mojo
 
     @always_inline
@@ -484,18 +484,21 @@ struct ValueStore(Movable):
         self.envs.at(env).child = id
         return id
 
-    def root(mut self, params: UInt32, levels: UInt32) -> UInt32:
+    def root(self, params: UInt32, levels: UInt32) -> UInt32:
         """The empty environment for terms with the universe parameters `params` given the
-        arguments `levels`. Constants with the same parameters share it, and so its memos."""
-        if levels == 0 and self.envs.size() > 0:
-            return ENV_NONE
+        arguments `levels`, or EMPTY32 if there is none yet. Constants with the same parameters
+        share it, and so its memos."""
+        return ENV_NONE if levels == 0 else self.root_of.get(pair(params, levels))
+
+    def new_root(mut self, params: UInt32, levels: UInt32, own: Bool) -> UInt32:
+        """Make that environment. It is ENV_NONE if `own`: each parameter stands for itself."""
         var key = pair(params, levels)
-        var env = self.root_of.get(key)
-        if env == EMPTY32:
+        var env = ENV_NONE
+        if not own:
             env = UInt32(self.envs.size())
             push(self.envs.rows, Env(UInt32(len(self.roots)), env, 0, env, env, EMPTY32))
             self.roots.append(key)
-            self.root_of.put(key, env)
+        self.root_of.put(key, env)
         return env
 
     def root_params(self, root: UInt32) -> UInt32:

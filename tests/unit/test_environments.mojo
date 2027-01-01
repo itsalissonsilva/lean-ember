@@ -1,5 +1,6 @@
 """Randomized test of environments against lists: one id for equal ones, and what each walk finds."""
 
+from mojolean.hashmap import EMPTY32
 from mojolean.values import ENV_NONE, ValueStore, pair
 from std.random import random_ui64, seed
 from std.testing import assert_equal, assert_raises
@@ -10,7 +11,12 @@ def main() raises:
     var v = ValueStore()
     for _ in range(3):
         v.clear()
-        var envs: List[UInt32] = [ENV_NONE, v.root(3, 1), v.root(3, 2), v.root(4, 1)]
+        var envs: List[UInt32] = [ENV_NONE]
+        for r in [(3, 1), (3, 2), (4, 1)]:
+            assert_equal(v.root(UInt32(r[0]), UInt32(r[1])), EMPTY32)
+            envs.append(v.new_root(UInt32(r[0]), UInt32(r[1]), False))
+        assert_equal(v.new_root(5, 1, True), ENV_NONE)
+        assert_equal(v.root(5, 1), ENV_NONE)
         assert_equal(v.root(3, 1), envs[1])
         assert_equal(v.root_params(envs[2]), 3)
         assert_equal(v.root_levels(envs[2]), 2)

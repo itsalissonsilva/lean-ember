@@ -360,6 +360,18 @@ def level_params_order(bad):
     return x
 
 
+def level_param_argument(bad):
+    """A universe parameter as an argument is that of the declaration: for `A.{u, v} : Type u`,
+    `A.{u, v} : Type u` but not `A.{w, v} : Type u`."""
+    x = Export()
+    a, u, v, w = x.name("A"), x.name("u"), x.name("v"), x.name("w")
+    type_u = x.sort(x.lsucc(x.lparam(u)))
+    x.axiom(a, type_u, [u, v])
+    first = x.lparam(w if bad else u)
+    x.defn(x.name("bad" if bad else "good"), type_u, x.const(a, first, x.lparam(v)), [u, v, w])
+    return x
+
+
 def applied_levels(bad, prelude=None):
     """So are the constants of applications with equal arguments: `ULift.{0, 1} A` is not
     `ULift.{1, 1} A`, nor, without the prelude, `F.{0} A` `F.{1} A`, where `F.{u} x` is `C.{u} x`."""
@@ -1841,6 +1853,7 @@ TESTS = {
     "binder-domains": lambda bad, prelude: binder_domains(bad),
     "const-levels": lambda bad, prelude: const_levels(bad),
     "level-params-order": lambda bad, prelude: level_params_order(bad),
+    "level-param-argument": lambda bad, prelude: level_param_argument(bad),
     "applied-levels-definition": lambda bad, prelude: applied_levels(bad),
     "applied-levels-inductive": applied_levels,
     "ctor-param-lambda": ctor_param_lambda,
