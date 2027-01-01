@@ -30,6 +30,7 @@ declarations before it. The first failure rejects the file.
 | `kernel.mojo` | `Kernel`: all stores, the environment, local context, per-declaration caches, binder construction, universe instantiation |
 | `tc.mojo` | Type inference, `whnf_core`/`whnf`, lazy delta reduction, definitional equality (proof irrelevance, eta, struct eta, unit-like, Nat/String literal rules), recursor and quotient reduction |
 | `values.mojo` | Interned values and memos of the fast engine |
+| `copies.mojo` | Expressions that differ only in the numbers of their loose variables |
 | `environments.mojo` | The values of variables in the fast engine: a stack, and the environments of closures |
 | `fast.mojo` | The fast engine: the rules of `tc.mojo` on values. It accepts a declaration or leaves it to `tc.mojo` (`--engine`) |
 | `stats.mojo` | `Work`: the work counters, compiled in only with `-D STATS` |

@@ -1425,6 +1425,8 @@ def _launch(mut k: Kernel, mut ld: Loader) raises:
     for w in range(jobs):
         sh.word(_worker_word(w, CURRENT))[].store(-1)
         sh.word(_worker_word(w, FAILED))[].store(-1)
+    if ld.engine != .BASE:
+        k.copies.extend(k.exprs)  # once for all workers
     var base = k.counters()
     default_sigchld()
     var pids = List[Int]()

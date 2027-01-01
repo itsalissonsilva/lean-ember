@@ -1389,6 +1389,20 @@ def variable_among_others(read):
     return x
 
 
+def variables_of_copies():
+    """`∀ a b : A, Q (fun _ => a) → Q (fun _ => b)` is false. Both functions are copies of an earlier
+    one, which reads the variable next to its own."""
+    x = Export()
+    b, v, type_ = x.name("x"), x.bvar, x.sort(x.lnum(1))
+    A, Q = x.const(x.name("A")), x.const(x.name("Q"))
+    x.axiom(x.name("A"), type_)
+    x.axiom(x.name("Q"), x.pi(b, x.pi(b, A, A), type_))
+    x.lam(b, A, v(1))
+    q = x.app(Q, x.lam(b, A, v(2)))
+    x.defn(x.name("bad"), x.pi(b, A, x.pi(b, A, x.pi(b, q, q))), x.lam(b, A, x.lam(b, A, x.lam(b, q, v(0)))))
+    return x
+
+
 def dependent_argument(bad):
     """The type of an argument may depend on an earlier one: `g a (f b)`, where `f : ∀ x, P x` and
     `g : ∀ x, P x → C`."""
@@ -1947,6 +1961,7 @@ TESTS = {
     "variables-in-eta": lambda bad, prelude: variables_in_eta() if bad else None,
     "variable-and-far-one": lambda bad, prelude: variable_among_others([0]) if bad else None,
     "variable-among-many": lambda bad, prelude: variable_among_others(range(9)) if bad else None,
+    "variables-of-copies": lambda bad, prelude: variables_of_copies() if bad else None,
     "dependent-argument": lambda bad, prelude: dependent_argument(bad),
     "read-variable": lambda bad, prelude: read_variable(bad, 1, 0),
     "read-variable-under-binders": lambda bad, prelude: read_variable(bad, 5, 33),

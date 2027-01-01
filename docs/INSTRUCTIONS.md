@@ -22,7 +22,7 @@ they don't add up. Ours have to be measured.
 | Read the usual lines from one window | 71 → 39 G | yes |
 | Compare each id with the expected one; AVX2 tables of line layouts | 39 → 17 G, with the profile-guided build | parses each id and looks it up |
 | **Less work** | | |
-| Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values; not shared between copies |
+| Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values, or the id of their environment; shared between copies |
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
 | Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | first tries: −3%, with a memo of unfoldings, and −1% |
 | Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | evaluates all |

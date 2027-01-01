@@ -10,7 +10,7 @@ read. Environments are found by their values, so equal ones have one id.
 Values are copied, compared and hashed in blocks of NEAR.
 """
 
-from std.bit import pop_count
+from std.bit import count_leading_zeros, pop_count
 from std.builtin.globals import global_constant
 from std.memory import bitcast
 from std.sys import CompilationTarget, llvm_intrinsic
@@ -30,7 +30,7 @@ comptime OWN_ROOT: UInt32 = 0
 comptime SETS = 1 << NEAR
 """How many sets of the variables of a block there are. A set is a mask."""
 comptime NO_LANE: UInt64 = 0x80
-"""In `PACK`, a lane without a variable. It is negative as an Int8."""
+"""In `PACK` and `SPREAD`, a lane without a value. It is negative as an Int8."""
 
 
 def _pack_table() -> Array[UInt64, SETS]:
@@ -47,7 +47,22 @@ def _pack_table() -> Array[UInt64, SETS]:
     return table^
 
 
+def _spread_table() -> Array[UInt64, SETS]:
+    """For each set, a byte for each variable: its place in the set, or NO_LANE if it is not in it."""
+    var table = Array[UInt64, SETS](fill=0)
+    for mask in range(SETS):
+        var n = 0
+        for i in range(NEAR):
+            if (mask >> i) & 1 == 1:
+                table[mask] |= UInt64(n) << UInt64(8 * i)
+                n += 1
+            else:
+                table[mask] |= NO_LANE << UInt64(8 * i)
+    return table^
+
+
 comptime PACK = _pack_table()
+comptime SPREAD = _spread_table()
 
 
 @always_inline
@@ -78,6 +93,14 @@ def pack(values: Values, mask: UInt32) -> Values:
     """The values of the variables in `mask`, in order, and then NO_VALUE."""
     var lanes = _lanes[PACK](mask)
     return _take(values, lanes) | (lanes >> 31).cast[DType.uint32]()
+
+
+@always_inline
+def spread(values: Values, mask: UInt32) -> Values:
+    """The reverse: the variables in `mask` get the values in order, and the others UNREAD."""
+    comptime assert UNREAD == 0
+    var lanes = _lanes[SPREAD](mask)
+    return _take(values, lanes) & ~(lanes >> 31).cast[DType.uint32]()
 
 
 @always_inline
@@ -263,6 +286,21 @@ struct Environments(Movable):
         var to = self.scratch(n)
         self.pack_to(to, at, mask)
         to.unsafe_offset(Int(pop_count(mask))).unsafe_store(Values(NO_VALUE))
+        return n
+
+    def put_moved(mut self, at: Int, mask: UInt32, there: UInt32) -> Int:
+        """Write blocks in which the variables in `there` have the values of those in `mask`, at most
+        NEAR, in order. Returns how many."""
+        var values = Array[UInt32, 2 * NEAR](fill=NO_VALUE)
+        values.unsafe_ptr().unsafe_store(self.read_far(at, mask))
+        var n = (32 - Int(count_leading_zeros(there)) + NEAR - 1) // NEAR
+        var to = self.scratch(n)
+        var used = 0
+        for i in range(n):
+            var part = (there >> UInt32(i * NEAR)) & (SETS - 1)
+            var next = values.unsafe_ptr().unsafe_offset(used).unsafe_load[width=NEAR]()
+            to.unsafe_offset(i * NEAR).unsafe_store(spread(next, part))
+            used += Int(pop_count(part))
         return n
 
     def put_only(mut self, at: Int, mask: UInt32, loose: Int) -> Int:

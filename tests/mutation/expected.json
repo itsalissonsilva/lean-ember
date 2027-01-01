@@ -295,6 +295,22 @@
   "status": "masked",
   "why": "every universe level is >= every other"
  },
+ "fast-closure-far-copies": {
+  "status": "survived",
+  "why": "tests/unit/test_environments.mojo catches it, and the selftest does not run that test"
+ },
+ "fast-copies-many": {
+  "status": "survived",
+  "why": "tests/unit/test_copies.mojo catches it, and the selftest does not run that test"
+ },
+ "fast-copies-projections": {
+  "status": "survived",
+  "why": "tests/unit/test_copies.mojo catches it, and the selftest does not run that test"
+ },
+ "fast-copies-let-values": {
+  "status": "survived",
+  "why": "tests/unit/test_copies.mojo catches it, and the selftest does not run that test"
+ },
  "fast-loose-variables": {
   "status": "survived",
   "why": "a loose variable of a constant has the value of whatever is past the stack"

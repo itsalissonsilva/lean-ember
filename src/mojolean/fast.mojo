@@ -12,7 +12,7 @@ from std.bit import pop_count
 from std.sys import get_defined_int, is_defined
 from mojolean.kernel import Kernel, SOFT_LIMIT
 from mojolean.hashmap import EMPTY32
-from mojolean.environments import NEAR, NO_VALUE, OWN_ROOT, SETS, UNREAD, Values, only, pack
+from mojolean.environments import NEAR, NO_VALUE, OWN_ROOT, SETS, UNREAD, Values, only, pack, spread
 from mojolean.store import MANY, NONE
 from mojolean.env import Safety
 from mojolean.bignat import BigNat, nat_add, nat_sub
@@ -70,6 +70,7 @@ def fast_accepts(
         return False
     k.reset(lparams.copy(), safety)
     k.vals.begin(lparams, safety, k.env.limit)
+    k.copies.extend(k.exprs)
     var limit = k.step_limit
     k.step_limit = min(limit, k.steps + MAX_STEPS)
     var accepted = False
@@ -129,14 +130,19 @@ comptime WIDE: UInt32 = EMPTY32 - 1
 
 
 @always_inline
+def first_copy(k: Kernel, e: UInt32) -> UInt32:
+    return k.copies.first.unsafe_get(Int(e))
+
+
+@always_inline
 def key_of(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> Key:
     """What the value of `e` depends on, if its root is `root` and the values of its variables are at
-    `at`. The values of those that it does not read are left out."""
+    `at`. The values of those that it does not read are left out. It is the same for its copies."""
     var mask = k.exprs.reads(e)
     if mask < SETS:
-        return Key(pack(k.vals.envs.load(at), mask), e, root)
+        return Key(pack(k.vals.envs.load(at), mask), first_copy(k, e), root)
     if mask & MANY == 0 and pop_count(mask) <= NEAR:
-        return Key(k.vals.envs.read_far(at, mask), e, root)
+        return Key(k.vals.envs.read_far(at, mask), first_copy(k, e), root)
     return wide_key(k, e, at, root, mask)
 
 
@@ -151,7 +157,7 @@ def wide_key(mut k: Kernel, e: UInt32, at: Int, root: UInt32, mask: UInt32) rais
     var values = Values(NO_VALUE)
     values[0] = k.vals.envs.find(n, OWN_ROOT)
     values[NEAR - 1] = WIDE
-    return Key(values, e, root)
+    return Key(values, first_copy(k, e), root)
 
 
 @always_inline
@@ -170,14 +176,20 @@ def put_only(mut k: Kernel, e: UInt32, at: Int, mask: UInt32) raises Left -> Int
 
 
 def closure(mut k: Kernel, kind: ValueKind, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
-    """The value of the binder `e`, whose environment has no values of variables that it does not
-    read."""
+    """The value of the binder `e`: that of its first copy, if `e` reads at most NEAR variables. Its
+    environment has no values of variables that it does not read."""
     var own = own_root(k, e, root)
     var mask = k.exprs.reads(e)
     if mask == 0:
         return k.vals.closure(kind, e, k.vals.envs.find(0, own))
-    if mask < SETS:
-        return k.vals.closure(kind, e, k.vals.envs.find_block(only(k.vals.envs.load(at), mask), own))
+    var q = first_copy(k, e)
+    var there = k.exprs.reads(q)
+    if mask | there < SETS:
+        var near = k.vals.envs.load(at)
+        near = only(near, mask) if mask == there else spread(pack(near, mask), there)
+        return k.vals.closure(kind, q, k.vals.envs.find_block(near, own))
+    if mask & MANY == 0 and pop_count(mask) <= NEAR:
+        return k.vals.closure(kind, q, k.vals.envs.find(k.vals.envs.put_moved(at, mask, there), own))
     return k.vals.closure(kind, e, k.vals.envs.find(put_only(k, e, at, mask), own))
 
 

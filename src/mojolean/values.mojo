@@ -120,7 +120,7 @@ struct Key(TrivialRegisterPassable):
     """A term with values for its variables, and its value or type. It takes a cache line."""
 
     var values: Values  # of the variables that it reads, in order
-    var term: UInt32
+    var term: UInt32  # its first copy
     var root: UInt32  # of its universe parameters; in `typed`, `ValueStore.epoch`
     var value: UInt32
 
