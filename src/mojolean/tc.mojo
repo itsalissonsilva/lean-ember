@@ -760,7 +760,7 @@ def charge_instantiation(mut k: Kernel, body: UInt32) raises:
     may all exist already, or those created since the last step if they are more."""
     if k.attempting and k.exprs.has_loose(body):
         var size = k.exprs.size()
-        k.charge(max(k.exprs.inst_map.count, size - k.counted_size) // 16)
+        k.charge(max(k.exprs.memo.count, size - k.counted_size) // 16)
         k.counted_size = size
 
 

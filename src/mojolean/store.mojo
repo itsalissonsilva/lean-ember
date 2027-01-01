@@ -10,7 +10,7 @@ from std.os import abort
 from std.sys import get_defined_int, size_of
 from mojolean.pages import WordTable, filled, push
 from mojolean.stats import STATS
-from mojolean.hashmap import U32Map, U64Map, GenMap, EMPTY32
+from mojolean.hashmap import U32Map, U64Map, U64Scratch, EMPTY32
 
 comptime NONE: UInt32 = 0xFFFFFFFF
 
@@ -859,7 +859,7 @@ def _slot_id(s: UInt64) -> UInt32:
 # The loader validates expression references and each node follows its children.
 # Rollback can therefore drop a suffix without invalidating any permanent node.
 # The closed type cache holds only permanent ids. All other expression caches
-# are cleared by reset or begin before their next lookup. The CI build with
+# are cleared by `reset` or `clear` before their next lookup. The CI build with
 # -D ASSERT=all checks the masked slot indices and node accesses as well.
 struct ExprStore(Movable):
     var nodes: List[Node]
@@ -872,12 +872,9 @@ struct ExprStore(Movable):
     # `reads` of the `let`s and projections with loose variables. `rollback` leaves its entries, so
     # making a node always writes its own.
     var other_reads: U32Map
-    var inst_map: GenMap
-    var lift_map: GenMap
-    var lower_map: GenMap
-    var abs_map: GenMap
-    var abs_pos: GenMap
-    var one: List[UInt32]
+    var memo: U64Scratch  # of the traversal in progress (`_rewrite`)
+    var lift_memo: U64Scratch  # the same for `lift`, which another traversal may call
+    var positions: U64Scratch  # the free variables that `abstract` binds -> their bound variables
     var n_intern: Int
     # Whether forked processes share the table (`share`).
     var shared: Bool
@@ -895,12 +892,9 @@ struct ExprStore(Movable):
         self.temp_start = -1
         self.temp_slots = List[UInt32]()
         self.other_reads = U32Map()
-        self.inst_map = GenMap()
-        self.lift_map = GenMap()
-        self.lower_map = GenMap()
-        self.abs_map = GenMap()
-        self.abs_pos = GenMap()
-        self.one = List[UInt32](length=1, fill=0)
+        self.memo = U64Scratch()
+        self.lift_memo = U64Scratch()
+        self.positions = U64Scratch()
         self.shared = False
         self.frozen = 0
         self.fslots = WordTable(0, SLOT_EMPTY)
@@ -923,11 +917,9 @@ struct ExprStore(Movable):
         self.shared = False
         self.slots = WordTable(1 << 16, SLOT_EMPTY)
         self.mask = (1 << 16) - 1
-        self.inst_map = GenMap()
-        self.lift_map = GenMap()
-        self.lower_map = GenMap()
-        self.abs_map = GenMap()
-        self.abs_pos = GenMap()
+        self.memo = U64Scratch()
+        self.lift_memo = U64Scratch()
+        self.positions = U64Scratch()
 
     def size(self) -> Int:
         return len(self.nodes)
@@ -1153,97 +1145,68 @@ struct ExprStore(Movable):
     def mk_apps(mut self, f: UInt32, args: List[UInt32]) -> UInt32:
         return self.mk_app_range(f, args, 0, len(args))
 
-    # -- loose bound variable operations --
-    #
-    # Each traversal memoizes on (expression, binder depth) in a scratch GenMap owned by
-    # the store; `begin()` invalidates it in O(1). The traversals do not call each other
-    # re-entrantly except instantiate -> lift, which use different maps.
+    # -- traversals --
+
+    def _rewrite[R: Rewrite, //](mut self, rule: R, e: UInt32, off: UInt32) -> UInt32:
+        """`e`, which is under `off` binders, with its leaves replaced by `rule`. `memo` holds the
+        results by expression and `off`; the caller must have emptied it."""
+        comptime if R.LEAF == .BVAR:
+            if self.loose(e) <= off:
+                return e
+        else:
+            if not self.has_fvar(e):
+                return e
+        var k = self.k(e)
+        if k == R.LEAF:
+            return rule.leaf(self, e, off)
+        var key = _under(e, off)
+        var hit = self.memo.get(key)
+        if hit != EMPTY32:
+            return hit
+        var r: UInt32
+        match k:
+            case .APP:
+                var f = self._rewrite(rule, self.ga(e), off)
+                var x = self._rewrite(rule, self.gb(e), off)
+                r = self.app(f, x)
+            case .LAM | .PI:
+                var t = self._rewrite(rule, self.ga(e), off)
+                var body = self._rewrite(rule, self.gb(e), off + 1)
+                r = self._binder(k, t, body)
+            case .LET:
+                var t = self._rewrite(rule, self.ga(e), off)
+                var v = self._rewrite(rule, self.gb(e), off)
+                var body = self._rewrite(rule, self.gc(e), off + 1)
+                r = self.let_(t, v, body)
+            case .PROJ:
+                var inner = self._rewrite(rule, self.gc(e), off)
+                r = self.proj(self.ga(e), self.gb(e), inner)
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
+                r = e
+        self.memo.put(key, r)
+        return r
 
     def lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Add `d` to every loose bound variable with index >= `s`."""
         if d == 0 or self.loose(e) <= s:
             return e
-        self.lift_map.begin()
-        return self._lift(e, s, d)
-
-    def _lift(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.loose(e) <= s:
-            return e
-        var key = (UInt64(e) << 24) | UInt64(s)
-        var hit = self.lift_map.get(key)
-        if hit != EMPTY32:
-            return hit
-        var k = self.k(e)
-        var r: UInt32
-        match k:
-            case .BVAR:
-                r = self.bvar(self.ga(e) + d)
-            case .APP:
-                var f = self._lift(self.ga(e), s, d)
-                var x = self._lift(self.gb(e), s, d)
-                r = self.app(f, x)
-            case .LAM | .PI:
-                var t = self._lift(self.ga(e), s, d)
-                var bd = self._lift(self.gb(e), s + 1, d)
-                r = self._binder(k, t, bd)
-            case .LET:
-                var t = self._lift(self.ga(e), s, d)
-                var v = self._lift(self.gb(e), s, d)
-                var bd = self._lift(self.gc(e), s + 1, d)
-                r = self.let_(t, v, bd)
-            case .PROJ:
-                var inner = self._lift(self.gc(e), s, d)
-                r = self.proj(self.ga(e), self.gb(e), inner)
-            case .FVAR | .SORT | .CONST | .NAT | .STR:
-                r = e
-        self.lift_map.put(key, r)
+        # An instantiation may be using `memo`.
+        swap(self.memo, self.lift_memo)
+        self.memo.clear()
+        var r = self._rewrite(Shift(d), e, s)
+        swap(self.memo, self.lift_memo)
         return r
 
     def lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
         """Subtract `d` from loose bound variables with index >= `s` (they must be >= s + d)."""
         if d == 0 or self.loose(e) <= s:
             return e
-        self.lower_map.begin()
-        return self._lower(e, s, d)
-
-    def _lower(mut self, e: UInt32, s: UInt32, d: UInt32) -> UInt32:
-        if self.loose(e) <= s:
-            return e
-        var key = (UInt64(e) << 24) | UInt64(s)
-        var hit = self.lower_map.get(key)
-        if hit != EMPTY32:
-            return hit
-        var k = self.k(e)
-        var r: UInt32
-        match k:
-            case .BVAR:
-                r = self.bvar(self.ga(e) - d)
-            case .APP:
-                var f = self._lower(self.ga(e), s, d)
-                var x = self._lower(self.gb(e), s, d)
-                r = self.app(f, x)
-            case .LAM | .PI:
-                var t = self._lower(self.ga(e), s, d)
-                var bd = self._lower(self.gb(e), s + 1, d)
-                r = self._binder(k, t, bd)
-            case .LET:
-                var t = self._lower(self.ga(e), s, d)
-                var v = self._lower(self.gb(e), s, d)
-                var bd = self._lower(self.gc(e), s + 1, d)
-                r = self.let_(t, v, bd)
-            case .PROJ:
-                var inner = self._lower(self.gc(e), s, d)
-                r = self.proj(self.ga(e), self.gb(e), inner)
-            case .FVAR | .SORT | .CONST | .NAT | .STR:
-                r = e
-        self.lower_map.put(key, r)
-        return r
+        self.memo.clear()
+        return self._rewrite(Shift(0 - d), e, s)
 
     def has_loose_bvar(mut self, e: UInt32, i: UInt32) -> Bool:
         """Does loose bound variable `i` occur in `e`?"""
-        # mk_binding finishes this search before calling lower, which starts
-        # its own generation, so the two traversals can share one scratch map.
-        self.lower_map.begin()
+        self.memo.clear()
         return self._has_loose_bvar(e, i)
 
     def _has_loose_bvar(mut self, e: UInt32, i: UInt32) -> Bool:
@@ -1252,16 +1215,13 @@ struct ExprStore(Movable):
             return False
         if bound - 1 == i:
             return True
-        var k = self.k(e)
-        if k == .BVAR:
-            return False
         # The same subterm can occur under different numbers of binders.
         # A successful search returns immediately, so every revisit is a miss.
-        var key = (UInt64(e) << 32) | UInt64(i)
-        if self.lower_map.contains(key):
+        var key = _under(e, i)
+        if self.memo.contains(key):
             return False
-        self.lower_map.put(key, 0)
-        match k:
+        self.memo.put(key, 0)
+        match self.k(e):
             case .APP:
                 return self._has_loose_bvar(self.ga(e), i) or self._has_loose_bvar(self.gb(e), i)
             case .LAM | .PI:
@@ -1277,162 +1237,96 @@ struct ExprStore(Movable):
             case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
                 return False
 
-    def instantiate(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
-        """Replace loose bvar `j` (j < len(vals)) by `vals[j]`; higher bvars drop by len(vals)."""
-        if self.loose(e) == 0 or len(vals) == 0:
-            return e
-        self.inst_map.begin()
-        return self._inst(e, 0, Span(vals), False)
-
     def instantiate1(mut self, e: UInt32, v: UInt32) -> UInt32:
-        if self.loose(e) == 0:
-            return e
-        self.inst_map.begin()
-        return self._inst1(e, 0, v)
-
-    def _inst1(mut self, e: UInt32, off: UInt32, v: UInt32) -> UInt32:
-        if self.loose(e) <= off:
-            return e
-        var k = self.k(e)
-        if k == .BVAR:
-            # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
-            # value that `lift` must shift is memoized, so it is built once per offset.
-            var i = self.ga(e)
-            if i != off:
-                return self.bvar(i - 1)
-            if off == 0 or self.loose(v) == 0:
-                return v
-        var key = (UInt64(e) << 24) | UInt64(off)
-        var hit = self.inst_map.get(key)
-        if hit != EMPTY32:
-            return hit
-        var r: UInt32
-        match k:
-            case .BVAR:  # i == off, off > 0 and `v` has loose bvars
-                r = self.lift(v, 0, off)
-            case .APP:
-                var f = self._inst1(self.ga(e), off, v)
-                var x = self._inst1(self.gb(e), off, v)
-                r = self.app(f, x)
-            case .LAM | .PI:
-                var t = self._inst1(self.ga(e), off, v)
-                var bd = self._inst1(self.gb(e), off + 1, v)
-                r = self._binder(k, t, bd)
-            case .LET:
-                var t = self._inst1(self.ga(e), off, v)
-                var v2 = self._inst1(self.gb(e), off, v)
-                var bd = self._inst1(self.gc(e), off + 1, v)
-                r = self.let_(t, v2, bd)
-            case .PROJ:
-                var inner = self._inst1(self.gc(e), off, v)
-                r = self.proj(self.ga(e), self.gb(e), inner)
-            case .FVAR | .SORT | .CONST | .NAT | .STR:
-                r = e
-        self.inst_map.put(key, r)
-        return r
+        """Replace loose bvar 0 by `v`; the others drop by one."""
+        return self.instantiate_rev_span(e, Span(unsafe_ptr=Pointer(to=v), length=1))
 
     def instantiate_rev(mut self, e: UInt32, vals: List[UInt32]) -> UInt32:
-        """Replace loose bvar `j` by `vals[len - 1 - j]` (Lean's instantiateRev)."""
         return self.instantiate_rev_span(e, Span(vals))
 
     @always_inline
     def instantiate_rev_span(mut self, e: UInt32, vals: Span[UInt32, _]) -> UInt32:
+        """Replace loose bvar `j` by `vals[len - 1 - j]` (Lean's instantiateRev); the others drop by
+        `len`."""
         if len(vals) == 0 or self.loose(e) == 0:
             return e
-        if len(vals) == 1:
-            return self.instantiate1(e, vals[0])
-        self.inst_map.begin()
-        return self._inst(e, 0, vals, True)
+        self.memo.clear()
+        return self._rewrite(InstantiateRev(vals), e, 0)
 
-    def _inst(mut self, e: UInt32, off: UInt32, vals: Span[UInt32, _], rev: Bool) -> UInt32:
-        if self.loose(e) <= off:
-            return e
-        var k = self.k(e)
-        if k == .BVAR:
-            # Resolve a bvar without the memo: the result is `v` or a hash-consed bvar. Only a
-            # value that `lift` must shift is memoized, so it is built once per offset.
-            var i = self.ga(e)
-            var j = Int(i - off)
-            var n = len(vals)
-            if j >= n:
-                return self.bvar(i - UInt32(n))
-            var v = vals[n - 1 - j] if rev else vals[j]
-            if off == 0 or self.loose(v) == 0:
-                return v
-        var key = (UInt64(e) << 24) | UInt64(off)
-        var hit = self.inst_map.get(key)
-        if hit != EMPTY32:
-            return hit
-        var r: UInt32
-        match k:
-            case .BVAR:  # j < n, off > 0 and the value has loose bvars
-                var j = Int(self.ga(e) - off)
-                var n = len(vals)
-                r = self.lift(vals[n - 1 - j] if rev else vals[j], 0, off)
-            case .APP:
-                var f = self._inst(self.ga(e), off, vals, rev)
-                var x = self._inst(self.gb(e), off, vals, rev)
-                r = self.app(f, x)
-            case .LAM | .PI:
-                var t = self._inst(self.ga(e), off, vals, rev)
-                var bd = self._inst(self.gb(e), off + 1, vals, rev)
-                r = self._binder(k, t, bd)
-            case .LET:
-                var t = self._inst(self.ga(e), off, vals, rev)
-                var v2 = self._inst(self.gb(e), off, vals, rev)
-                var bd = self._inst(self.gc(e), off + 1, vals, rev)
-                r = self.let_(t, v2, bd)
-            case .PROJ:
-                var inner = self._inst(self.gc(e), off, vals, rev)
-                r = self.proj(self.ga(e), self.gb(e), inner)
-            case .FVAR | .SORT | .CONST | .NAT | .STR:
-                r = e
-        self.inst_map.put(key, r)
+    def _lift_once(mut self, e: UInt32, v: UInt32, off: UInt32) -> UInt32:
+        """The value `v` of the bound variable `e` under `off` binders, built once for each `off`."""
+        if off == 0 or self.loose(v) == 0:
+            return v
+        var key = _under(e, off)
+        var r = self.memo.get(key)
+        if r == EMPTY32:
+            r = self.lift(v, 0, off)
+            self.memo.put(key, r)
         return r
 
     def abstract(mut self, e: UInt32, fvars: List[UInt32]) -> UInt32:
         """Replace free variable expressions `fvars[i]` by bvar (n - 1 - i) (Lean's abstract)."""
         if not self.has_fvar(e) or len(fvars) == 0:
             return e
-        self.abs_pos.begin()
+        self.positions.clear()
         for i in range(len(fvars)):
-            self.abs_pos.put(UInt64(fvars[i]), UInt32(i))
-        self.abs_map.begin()
-        return self._abs(e, 0, len(fvars))
+            self.positions.put(UInt64(fvars[i]), UInt32(len(fvars) - 1 - i))
+        self.memo.clear()
+        return self._rewrite(Abstract(), e, 0)
 
-    def _abs(mut self, e: UInt32, off: UInt32, n: Int) -> UInt32:
-        if not self.has_fvar(e):
-            return e
-        var key = (UInt64(e) << 24) | UInt64(off)
-        var hit = self.abs_map.get(key)
-        if hit != EMPTY32:
-            return hit
-        var k = self.k(e)
-        var r: UInt32
-        match k:
-            case .FVAR:
-                var p = self.abs_pos.get(UInt64(e))
-                if p != EMPTY32:
-                    r = self.bvar(off + UInt32(n - 1 - Int(p)))
-                else:
-                    r = e
-            case .APP:
-                var f = self._abs(self.ga(e), off, n)
-                var x = self._abs(self.gb(e), off, n)
-                r = self.app(f, x)
-            case .LAM | .PI:
-                var t = self._abs(self.ga(e), off, n)
-                var bd = self._abs(self.gb(e), off + 1, n)
-                r = self._binder(k, t, bd)
-            case .LET:
-                var t = self._abs(self.ga(e), off, n)
-                var v = self._abs(self.gb(e), off, n)
-                var bd = self._abs(self.gc(e), off + 1, n)
-                r = self.let_(t, v, bd)
-            case .PROJ:
-                var inner = self._abs(self.gc(e), off, n)
-                r = self.proj(self.ga(e), self.gb(e), inner)
-            case .BVAR | .SORT | .CONST | .NAT | .STR:
-                r = e
-        self.abs_map.put(key, r)
-        return r
+
+@always_inline
+def _under(e: UInt32, off: UInt32) -> UInt64:
+    """The key of `e` under `off` binders in a memo. `e` is in the low half, which
+    the product in `_h64` spreads over more of the slot's bits."""
+    return (UInt64(off) << 32) | UInt64(e)
+
+
+trait Rewrite(TrivialRegisterPassable):
+    """What `ExprStore._rewrite` changes in an expression."""
+
+    comptime LEAF: ExprKind
+    """`BVAR`, for the loose ones, or `FVAR`: nothing else changes."""
+
+    def leaf(self, mut exprs: ExprStore, e: UInt32, off: UInt32) -> UInt32:
+        """What replaces the leaf `e`, which is under `off` binders."""
+        ...
+
+
+@fieldwise_init
+struct Shift(Rewrite):
+    """Add `d`, modulo 2^32, to the loose bound variables."""
+
+    comptime LEAF = ExprKind.BVAR
+    var d: UInt32
+
+    @always_inline
+    def leaf(self, mut exprs: ExprStore, e: UInt32, off: UInt32) -> UInt32:
+        return exprs.bvar(exprs.ga(e) + self.d)
+
+
+@fieldwise_init
+struct InstantiateRev[origin: ImmOrigin](Rewrite):
+    """Replace the first loose bound variables by `vals`, of which the last one is for variable 0."""
+
+    comptime LEAF = ExprKind.BVAR
+    var vals: Span[UInt32, Self.origin]
+
+    @always_inline
+    def leaf(self, mut exprs: ExprStore, e: UInt32, off: UInt32) -> UInt32:
+        var n = len(self.vals)
+        var i = exprs.ga(e)
+        var j = Int(i - off)
+        return exprs.bvar(i - UInt32(n)) if j >= n else exprs._lift_once(e, self.vals[n - 1 - j], off)
+
+
+@fieldwise_init
+struct Abstract(Rewrite):
+    """Bind the free variables of `ExprStore.positions`."""
+
+    comptime LEAF = ExprKind.FVAR
+
+    @always_inline
+    def leaf(self, mut exprs: ExprStore, e: UInt32, off: UInt32) -> UInt32:
+        var i = exprs.positions.get(UInt64(e))
+        return e if i == EMPTY32 else exprs.bvar(off + i)

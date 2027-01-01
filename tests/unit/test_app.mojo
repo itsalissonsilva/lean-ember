@@ -49,6 +49,20 @@ def applications() raises:
     expect_bad_arg(k, bad)
 
 
+def lift_inside_instantiation() raises:
+    """Lifting an open value must not disturb the results of the instantiation that needs it."""
+    var k = Kernel()
+    var t = k.e_prop
+    var g = k.mk_local(t)
+    var h = k.mk_local(t)
+    var s = k.exprs.app(g, k.exprs.bvar(1))
+    var body = k.exprs.lam(t, k.exprs.app(k.exprs.app(h, k.exprs.bvar(1)), s))
+    var r = k.exprs.instantiate1(body, k.exprs.lam(t, s))
+    var v = k.exprs.lam(t, k.exprs.app(g, k.exprs.bvar(2)))
+    if r != k.exprs.lam(t, k.exprs.app(k.exprs.app(h, v), k.exprs.app(g, v))):
+        raise Error("lifting a value changed an instantiation")
+
+
 def open_lambdas() raises:
     var k = Kernel()
     var prop = k.e_prop
@@ -235,6 +249,7 @@ def unfolding() raises:
 
 def main() raises:
     applications()
+    lift_inside_instantiation()
     open_lambdas()
     shared_let_type()
     cache_lifetime()
