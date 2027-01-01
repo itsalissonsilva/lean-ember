@@ -59,38 +59,31 @@ struct NameTable(Movable):
         while i < n:
             rest = rest << 8 | UInt64(bytes.unsafe_get(i))
             i += 1
-        var hash = _mix(h, rest).cast[DType.uint32]()
-        var slot = Int(hash) & (len(self.slots) - 1)
-        while True:
-            var id = self.slots.unsafe_get(slot)
-            if id == 0:
-                break
-            var at = Int(id)
-            if self.hashes[at] == hash and self.parent[at] == p and self.kind[at] == .STR and self.sval[at] == s:
-                return id
-            slot = (slot + 1) & (len(self.slots) - 1)
-        return self._add(slot, hash, p, .STR, String(s), 0)
+        return self._intern(_mix(h, rest), p, .STR, s, 0)
 
     def mk_num(mut self, p: UInt32, n: UInt64) -> UInt32:
-        var hash = _mix(_mix(1, UInt64(p)), n).cast[DType.uint32]()
-        var slot = Int(hash) & (len(self.slots) - 1)
-        while True:
-            var id = self.slots.unsafe_get(slot)
-            if id == 0:
-                break
-            var at = Int(id)
-            if self.hashes[at] == hash and self.parent[at] == p and self.kind[at] == .NUM and self.nval[at] == n:
-                return id
-            slot = (slot + 1) & (len(self.slots) - 1)
-        return self._add(slot, hash, p, .NUM, String(""), n)
+        return self._intern(_mix(_mix(1, UInt64(p)), n), p, .NUM, "", n)
 
     @always_inline
-    def _add(mut self, slot: Int, hash: UInt32, p: UInt32, kind: NameKind, var s: String, n: UInt64) -> UInt32:
-        """Add a name that is not in the table, whose probe ended at `slot`."""
+    def _intern(mut self, h: UInt64, p: UInt32, kind: NameKind, s: StringSpan, n: UInt64) -> UInt32:
+        """The name that adds to `p` a component: the string `s`, or the number `n`."""
+        var hash = h.cast[DType.uint32]()
+        var slot = Int(hash) & (len(self.slots) - 1)
+        while True:
+            var found = self.slots.unsafe_get(slot)
+            if found == 0:
+                break
+            var at = Int(found)
+            if (
+                self.hashes[at] == hash and self.parent[at] == p and self.kind[at] == kind
+                and self.nval[at] == n and self.sval[at] == s
+            ):
+                return found
+            slot = (slot + 1) & (len(self.slots) - 1)
         var id = UInt32(len(self.kind))
         self.parent.append(p)
         self.kind.append(kind)
-        self.sval.append(s^)
+        self.sval.append(String(s))
         self.nval.append(n)
         self.hashes.append(hash)
         self.slots.unsafe_set(slot, id)
@@ -127,23 +120,24 @@ struct NameTable(Movable):
                 parts.append(String(self.nval[Int(cur)]))
             cur = self.parent[Int(cur)]
         var s = String("")
-        var i = len(parts) - 1
-        while i >= 0:
+        for i in reversed(range(len(parts))):
             s += parts[i]
             if i > 0:
                 s += "."
-            i -= 1
         return s
 
     def append(mut self, a: UInt32, b: UInt32) -> UInt32:
         """Name concatenation `a ++ b`."""
         if b == 0:
             return a
-        var p = self.append(a, self.parent[Int(b)])
-        if self.kind[Int(b)] == .STR:
-            var s = self.sval[Int(b)]
+        return self._with_last_of(self.append(a, self.parent[Int(b)]), b)
+
+    def _with_last_of(mut self, p: UInt32, n: UInt32) -> UInt32:
+        """`p` with the last component of `n` added."""
+        if self.kind[Int(n)] == .STR:
+            var s = self.sval[Int(n)]
             return self.mk_str(p, s)
-        return self.mk_num(p, self.nval[Int(b)])
+        return self.mk_num(p, self.nval[Int(n)])
 
     def append_index_after(mut self, n: UInt32, idx: Int) -> UInt32:
         if self.kind[Int(n)] == .STR:
@@ -156,11 +150,7 @@ struct NameTable(Movable):
             return new
         if n == 0:
             return 0
-        var p = self.replace_prefix(self.parent[Int(n)], pre, new)
-        if self.kind[Int(n)] == .STR:
-            var s = self.sval[Int(n)]
-            return self.mk_str(p, s)
-        return self.mk_num(p, self.nval[Int(n)])
+        return self._with_last_of(self.replace_prefix(self.parent[Int(n)], pre, new), n)
 
     def has_prefix_str(self, id: UInt32, first: String) -> Bool:
         """True if the outermost component of `id` is the string `first`."""
@@ -205,6 +195,49 @@ enum LevelSign(Equatable, TrivialRegisterPassable):
     case ZERO
     case POSITIVE
     case UNKNOWN
+
+
+struct MaxPlus(Movable):
+    """A level without `imax`: the maximum of a constant and some `parameter + offset`, each
+    parameter once. The constant is at least every offset."""
+
+    var constant: Int
+    var params: List[UInt32]
+    var offsets: List[Int]
+
+    def __init__(out self):
+        self.constant = 0
+        self.params = List[UInt32]()
+        self.offsets = List[Int]()
+
+    def is_zero(self) -> Bool:
+        return self.constant == 0 and len(self.params) == 0
+
+    def add_constant(mut self, n: Int):
+        self.constant = max(self.constant, n)
+
+    def add_param(mut self, param: UInt32, offset: Int):
+        self.add_constant(offset)
+        for i in range(len(self.params)):
+            if self.params[i] == param:
+                self.offsets[i] = max(self.offsets[i], offset)
+                return
+        self.params.append(param)
+        self.offsets.append(offset)
+
+    def at_most(self, other: Self) -> Bool:
+        """Whether this is at most `other` for every assignment of the parameters."""
+        if self.constant > other.constant:
+            return False
+        for i in range(len(self.params)):
+            var found = False
+            for j in range(len(other.params)):
+                if other.params[j] == self.params[i] and other.offsets[j] >= self.offsets[i]:
+                    found = True
+                    break
+            if not found:
+                return False
+        return True
 
 
 comptime MAX_VISITS = 1 << 40
@@ -426,59 +459,43 @@ struct LevelStore(Movable):
                 var l2 = self.normalize(self.gb(r))
                 result = self.succ_n(self.imax_simp(l1, l2), k)
             case .MAX:
-                var todo = List[UInt32]()
-                self._push_max_args(r, todo)
-                var args = List[UInt32]()
-                for i in range(len(todo)):
-                    self._push_max_args(self.normalize(todo[i]), args)
-                # insertion sort by _norm_lt
-                for i in range(1, len(args)):
-                    var v = args[i]
-                    var j = i - 1
-                    while j >= 0 and self._norm_lt(v, args[j]):
-                        args[j + 1] = args[j]
-                        j -= 1
-                    args[j + 1] = v
-                var rargs = List[UInt32]()
-                var i = 0
-                if self.is_explicit(args[i]):
-                    while i + 1 < len(args) and self.is_explicit(args[i + 1]):
-                        i += 1
-                    var kk = self.offset(args[i])
-                    var j = i + 1
-                    while j < len(args):
-                        if self.offset(args[j]) >= kk:
-                            break
-                        j += 1
-                    if j < len(args):
-                        i += 1
-                rargs.append(args[i])
-                var prev_base = self.base(args[i])
-                var prev_off = self.offset(args[i])
-                i += 1
-                while i < len(args):
-                    var cb = self.base(args[i])
-                    var co = self.offset(args[i])
-                    if prev_base == cb:
-                        if prev_off < co:
-                            prev_off = co
-                            _ = rargs.pop()
-                            rargs.append(args[i])
-                    else:
-                        prev_base = cb
-                        prev_off = co
-                        rargs.append(args[i])
-                    i += 1
-                for t in range(len(rargs)):
-                    rargs[t] = self.succ_n(rargs[t], k)
-                var acc = rargs[len(rargs) - 1]
-                var t2 = len(rargs) - 2
-                while t2 >= 0:
-                    acc = self.max_raw(rargs[t2], acc)
-                    t2 -= 1
-                result = acc
+                result = self._normalize_max(r, k)
         self.norm_cache.put(l, result)
         return result
+
+    def _normalize_max(mut self, l: UInt32, k: Int) -> UInt32:
+        """The normal form of `succ^k(l)`, where `l` is a `max`."""
+        var todo = List[UInt32]()
+        self._push_max_args(l, todo)
+        var args = List[UInt32]()
+        for arg in todo:
+            self._push_max_args(self.normalize(arg), args)
+        # insertion sort by _norm_lt
+        for i in range(1, len(args)):
+            var v = args[i]
+            var j = i - 1
+            while j >= 0 and self._norm_lt(v, args[j]):
+                args[j + 1] = args[j]
+                j -= 1
+            args[j + 1] = v
+        # Those with the same base are together, the largest one last: it is enough.
+        var kept = List[UInt32]()
+        for i in range(len(args)):
+            if i + 1 == len(args) or self.base(args[i]) != self.base(args[i + 1]):
+                kept.append(args[i])
+        # A constant is the first one. It is not needed if another level has as many `succ`s.
+        var first = 0
+        if self.is_explicit(kept[0]):
+            for i in range(1, len(kept)):
+                if self.offset(kept[i]) >= self.offset(kept[0]):
+                    first = 1
+                    break
+        for i in range(first, len(kept)):
+            kept[i] = self.succ_n(kept[i], k)
+        var r = kept[len(kept) - 1]
+        for i in reversed(range(first, len(kept) - 1)):
+            r = self.max_raw(kept[i], r)
+        return r
 
     def is_equiv(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if x == y:
@@ -506,12 +523,8 @@ struct LevelStore(Movable):
             case .ZERO:
                 pass
             case .PARAM:
-                if under:
-                    var n = self.ga(l)
-                    for i in range(len(out)):
-                        if out[i] == n:
-                            return
-                    out.append(n)
+                if under and self.ga(l) not in out:
+                    out.append(self.ga(l))
             case .SUCC:
                 self._collect_imax_params(self.ga(l), under, out)
             case .MAX:
@@ -521,56 +534,34 @@ struct LevelStore(Movable):
                 self._collect_imax_params(self.ga(l), under, out)
                 self._collect_imax_params(self.gb(l), True, out)
 
-    def _mp(
-        self,
-        l: UInt32,
-        split: List[UInt32],
-        mask: Int,
-        mut const: Int,
-        mut params: List[UInt32],
-        mut offs: List[Int],
-        add: Int,
-    ):
-        """Accumulate the max-plus form of succ^add(l) into (const, params/offs)."""
+    def _add_max_plus(self, l: UInt32, add: Int, split: List[UInt32], mask: Int, mut out: MaxPlus):
+        """Add `succ^add(l)` to `out`, in the case `mask`: the parameter `split[i]` is a successor if
+        bit `i` is set, and else 0."""
         match self.kind[Int(l)]:
             case .ZERO:
-                if add > const:
-                    const = add
+                out.add_constant(add)
             case .SUCC:
-                self._mp(self.ga(l), split, mask, const, params, offs, add + 1)
+                self._add_max_plus(self.ga(l), add + 1, split, mask, out)
             case .MAX:
-                self._mp(self.ga(l), split, mask, const, params, offs, add)
-                self._mp(self.gb(l), split, mask, const, params, offs, add)
+                self._add_max_plus(self.ga(l), add, split, mask, out)
+                self._add_max_plus(self.gb(l), add, split, mask, out)
             case .IMAX:
-                var c2 = 0
-                var p2 = List[UInt32]()
-                var o2 = List[Int]()
-                self._mp(self.gb(l), split, mask, c2, p2, o2, 0)
-                if c2 == 0 and len(p2) == 0:
-                    if add > const:
-                        const = add
+                var right = MaxPlus()
+                self._add_max_plus(self.gb(l), 0, split, mask, right)
+                if right.is_zero():
+                    out.add_constant(add)
                 else:
-                    self._mp(self.ga(l), split, mask, const, params, offs, add)
-                    self._mp(self.gb(l), split, mask, const, params, offs, add)
+                    self._add_max_plus(self.ga(l), add, split, mask, out)
+                    self._add_max_plus(self.gb(l), add, split, mask, out)
             case .PARAM:
                 var n = self.ga(l)
-                var off = add
+                var offset = add
                 for i in range(len(split)):
                     if split[i] == n:
                         if (mask >> i) & 1 == 0:
-                            if add > const:
-                                const = add
-                            return
-                        off = add + 1
-                if off > const:
-                    const = off
-                for i in range(len(params)):
-                    if params[i] == n:
-                        if off > offs[i]:
-                            offs[i] = off
-                        return
-                params.append(n)
-                offs.append(off)
+                            return out.add_constant(add)
+                        offset = add + 1
+                out.add_param(n, offset)
 
     def leq(mut self, x: UInt32, y: UInt32) raises -> Bool:
         if x == y or x == 0:
@@ -581,25 +572,12 @@ struct LevelStore(Movable):
         if len(split) > 16:
             raise Error("DECLINE: universe comparison exceeds the limit of 16 imax parameters")
         for mask in range(1 << len(split)):
-            var c1 = 0
-            var p1 = List[UInt32]()
-            var o1 = List[Int]()
-            self._mp(x, split, mask, c1, p1, o1, 0)
-            var c2 = 0
-            var p2 = List[UInt32]()
-            var o2 = List[Int]()
-            self._mp(y, split, mask, c2, p2, o2, 0)
-            # a constant is dominated by y's constant (which includes every atom's offset)
-            if c1 > c2:
+            var left = MaxPlus()
+            self._add_max_plus(x, 0, split, mask, left)
+            var right = MaxPlus()
+            self._add_max_plus(y, 0, split, mask, right)
+            if not left.at_most(right):
                 return False
-            for i in range(len(p1)):
-                var ok = False
-                for j in range(len(p2)):
-                    if p2[j] == p1[i] and o2[j] >= o1[i]:
-                        ok = True
-                        break
-                if not ok:
-                    return False
         return True
 
     def _geq_core(mut self, l1: UInt32, l2: UInt32) raises -> Bool:
@@ -636,14 +614,11 @@ struct LevelLists(Movable):
     var index: U64Map  # content hash (probed linearly on collision) -> id
 
     def __init__(out self):
-        self.start = List[UInt32]()
-        self.length = List[UInt32]()
+        self.start = [0]
+        self.length = [0]
         self.items = List[UInt32]()
-        self.hasp = List[Bool]()
+        self.hasp = [False]
         self.index = U64Map()
-        self.start.append(0)
-        self.length.append(0)
-        self.hasp.append(False)
 
     @always_inline
     def has_param(self, ll: UInt32) -> Bool:
@@ -662,8 +637,8 @@ struct LevelLists(Movable):
         if len(ls) == 0:
             return 0
         var h: UInt64 = 0x84222325CBF29CE4
-        for i in range(len(ls)):
-            h = (h ^ UInt64(ls[i])) * 0x100000001B3
+        for l in ls:
+            h = (h ^ UInt64(l)) * 0x100000001B3
         h &= 0x7FFFFFFFFFFFFFFF
         while True:
             var found = self.index.get(h)
@@ -672,17 +647,15 @@ struct LevelLists(Movable):
             if self._same(found, ls):
                 return found
             h += 1
-        var key = h
         var id = UInt32(len(self.start))
         self.start.append(UInt32(len(self.items)))
         self.length.append(UInt32(len(ls)))
         var hp = False
-        for i in range(len(ls)):
-            self.items.append(ls[i])
-            if levels.hasp[Int(ls[i])]:
-                hp = True
+        for l in ls:
+            self.items.append(l)
+            hp = hp or levels.has_param(l)
         self.hasp.append(hp)
-        self.index.put(key, id)
+        self.index.put(h, id)
         return id
 
     def get(self, id: UInt32) -> List[UInt32]:
