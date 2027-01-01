@@ -1265,6 +1265,9 @@ struct ExprStore(Movable):
         return r
 
     def abstract(mut self, e: UInt32, fvars: List[UInt32]) -> UInt32:
+        return self.abstract(e, Span(fvars))
+
+    def abstract(mut self, e: UInt32, fvars: Span[UInt32, _]) -> UInt32:
         """Replace free variable expressions `fvars[i]` by bvar (n - 1 - i) (Lean's abstract)."""
         if not self.has_fvar(e) or len(fvars) == 0:
             return e

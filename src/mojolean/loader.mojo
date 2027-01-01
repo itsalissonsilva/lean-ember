@@ -1202,7 +1202,10 @@ def check_task(mut k: Kernel, mut ld: Loader, t: Task) raises:
     var accepted = False
     if ld.engine != .BASE and not t.string_prim:
         accepted = fast_accepts(k, lps, t.safety, type, value if has_value else NONE, kind == .THM)
-        k.count_fast(accepted)
+        if accepted:
+            k.work.count["fast"]()
+        else:
+            k.work.count["fast_left"]()
         if accepted and ld.engine == .FAST:
             return
     try:

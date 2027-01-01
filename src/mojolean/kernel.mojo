@@ -7,7 +7,7 @@ Errors are raised as `Error("REJECT: ...")` when a declaration is ill-typed and 
 `Error("DECLINE: ...")` when the input uses something this checker does not support.
 """
 
-from mojolean.stats import STATS
+from mojolean.stats import Work
 from mojolean.store import (
     NONE,
     F_FVAR,
@@ -16,6 +16,7 @@ from mojolean.store import (
     LevelStore,
     LevelLists,
     ExprStore,
+    ExprKind,
 )
 from mojolean.env import Env, Safety, NO_LIMIT
 from mojolean.bignat import BigNat
@@ -23,40 +24,7 @@ from mojolean.values import ValueStore
 from mojolean.hashmap import U32Map, U64Map, U32Scratch, U64Scratch, EMPTY32
 
 
-# The branch of `is_def_eq_core` that answers each call, counted in a -D STATS build
-# (`same` is also counted by the identical-handle shortcut in `is_def_eq`).
-# Counts are per call: `retry_whnf_core` forwards to a nested call, which is
-# counted again, and lazy delta's nested calls are counted too.
-comptime DEFEQ_BRANCHES: Array[StaticString, 17] = [
-    "same",
-    "quick",
-    "bool_true",
-    "quick_whnf_core",
-    "proof_irrel",
-    "lazy_delta_true",
-    "lazy_delta_false",
-    "const",
-    "fvar",
-    "proj",
-    "retry_whnf_core",
-    "app",
-    "eta",
-    "eta_struct",
-    "string_lit",
-    "unit_like",
-    "not_equal",
-]
-
-
-def _branch_index(name: StaticString) -> Int:
-    comptime for i in range(len(DEFEQ_BRANCHES)):
-        comptime branch = DEFEQ_BRANCHES[i]
-        if branch == name:
-            return i
-    return -1
-
-
-comptime N_COUNTERS = 8 + len(DEFEQ_BRANCHES)
+comptime N_COUNTERS = Work.SIZE + 1
 """The number of work counters in `Kernel.counters`."""
 
 
@@ -64,6 +32,39 @@ comptime CLOSED_SLOTS = 1 << 16
 
 
 comptime SOFT_LIMIT = "SOFT: step limit reached"
+
+
+struct Caches(Movable):
+    """What `tc.mojo` remembers while it checks one declaration, by expression id."""
+
+    var infer_i: U32Scratch
+    var infer_c: U32Scratch
+    var whnf_core_c: U32Scratch
+    var whnf_c: U32Scratch
+    var unfold_c: U32Scratch
+    var eqv: U32Scratch
+    var failure: U64Scratch
+    var unit_like_c: U32Scratch
+
+    def __init__(out self):
+        self.infer_i = U32Scratch()
+        self.infer_c = U32Scratch()
+        self.whnf_core_c = U32Scratch()
+        self.whnf_c = U32Scratch()
+        self.unfold_c = U32Scratch()
+        self.eqv = U32Scratch()
+        self.failure = U64Scratch()
+        self.unit_like_c = U32Scratch()
+
+    def clear(mut self):
+        self.infer_i.clear()
+        self.infer_c.clear()
+        self.whnf_core_c.clear()
+        self.whnf_c.clear()
+        self.unfold_c.clear()
+        self.eqv.clear()
+        self.failure.clear()
+        self.unit_like_c.clear()
 
 
 struct Kernel(Movable):
@@ -96,28 +97,13 @@ struct Kernel(Movable):
     var wasted_steps: Array[Int, 3]
     var attempting: Bool
     var counted_size: Int  # of `exprs`, at the last step of an attempt
-    var infer_i: U32Scratch
-    var infer_c: U32Scratch
+    var caches: Caches
     # Only safe definition headers and bodies can share checked, closed types.
     # The low word is the exact expression id, the high word its type.
     var closed_types: List[UInt64]
     var stable_limit: Int
-    var n_closed_hits: Int
-    var whnf_core_c: U32Scratch
-    var whnf_c: U32Scratch
-    var unfold_c: U32Scratch
-    var eqv: U32Scratch
-    var failure: U64Scratch
-    var unit_like_c: U32Scratch
     var vals: ValueStore  # of the fast engine
-    # work counters, counted only in a -D STATS build (printed with --stats)
-    var n_whnf: Int
-    var n_whnf_core: Int
-    var n_defeq: Int
-    var n_infer: Int
-    var n_fast: Int  # declarations the fast engine accepted (fast.mojo)
-    var n_fast_left: Int  # and those it left to the checker
-    var defeq_by: Array[Int, len(DEFEQ_BRANCHES)]
+    var work: Work
 
     # well-known names
     var n_Nat: UInt32
@@ -190,25 +176,11 @@ struct Kernel(Movable):
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
         self.counted_size = 0
-        self.infer_i = U32Scratch()
-        self.infer_c = U32Scratch()
+        self.caches = Caches()
         self.closed_types = List[UInt64](length=CLOSED_SLOTS, fill=0xFFFFFFFFFFFFFFFF)
         self.stable_limit = 0
-        self.n_closed_hits = 0
-        self.whnf_core_c = U32Scratch()
-        self.whnf_c = U32Scratch()
-        self.unfold_c = U32Scratch()
-        self.eqv = U32Scratch()
-        self.failure = U64Scratch()
-        self.unit_like_c = U32Scratch()
         self.vals = ValueStore()
-        self.n_whnf = 0
-        self.n_whnf_core = 0
-        self.n_defeq = 0
-        self.n_infer = 0
-        self.n_fast = 0
-        self.n_fast_left = 0
-        self.defeq_by = Array[Int, len(DEFEQ_BRANCHES)](fill=0)
+        self.work = Work()
         self.n_Nat = self.names.intern_dotted("Nat")
         self.n_Nat_zero = self.names.intern_dotted("Nat.zero")
         self.n_Nat_succ = self.names.intern_dotted("Nat.succ")
@@ -295,73 +267,18 @@ struct Kernel(Movable):
         if self.steps > self.step_limit:
             raise Error(SOFT_LIMIT)
 
-    # ------------------------------------------------------------------
-    # work counters: no-ops unless built with -D STATS
-    # ------------------------------------------------------------------
-
-    @always_inline
-    def count_infer(mut self):
-        comptime if STATS:
-            self.n_infer += 1
-
-    @always_inline
-    def count_whnf(mut self):
-        comptime if STATS:
-            self.n_whnf += 1
-
-    @always_inline
-    def count_whnf_core(mut self):
-        comptime if STATS:
-            self.n_whnf_core += 1
-
-    @always_inline
-    def count_defeq(mut self):
-        comptime if STATS:
-            self.n_defeq += 1
-
-    @always_inline
-    def count_fast(mut self, accepted: Bool):
-        comptime if STATS:
-            if accepted:
-                self.n_fast += 1
-            else:
-                self.n_fast_left += 1
-
-    @always_inline
-    def settled[branch: StaticString](mut self):
-        """Count the `is_def_eq`/`is_def_eq_core` branch that answered a call."""
-        comptime i = _branch_index(branch)
-        comptime assert i >= 0, "not in DEFEQ_BRANCHES"
-        comptime if STATS:
-            self.defeq_by[i] += 1
-
     def counters(self) -> List[Int]:
-        """The work counters (`N_COUNTERS` of them), which a worker process hands to its parent."""
+        """The work counters, which a worker process hands to its parent."""
         var c = List[Int](capacity=N_COUNTERS)
-        c.append(self.n_whnf)
-        c.append(self.n_whnf_core)
-        c.append(self.n_defeq)
-        c.append(self.n_infer)
-        c.append(self.n_closed_hits)
+        for n in self.work.counts:
+            c.append(n)
         c.append(self.exprs.n_intern)
-        c.append(self.n_fast)
-        c.append(self.n_fast_left)
-        for i in range(len(self.defeq_by)):
-            c.append(self.defeq_by[i])
         return c^
 
     def add_counters(mut self, c: List[Int], base: List[Int]):
         """Add the work a worker did, `c` less the counts `base` it started from."""
-        self.n_whnf += c[0] - base[0]
-        self.n_whnf_core += c[1] - base[1]
-        self.n_defeq += c[2] - base[2]
-        self.n_infer += c[3] - base[3]
-        self.n_closed_hits += c[4] - base[4]
-        self.exprs.n_intern += c[5] - base[5]
-        self.n_fast += c[6] - base[6]
-        self.n_fast_left += c[7] - base[7]
-        for i in range(len(self.defeq_by)):
-            self.defeq_by[i] += c[8 + i] - base[8 + i]
+        self.work.add(c, base)
+        self.exprs.n_intern += c[Work.SIZE] - base[Work.SIZE]
 
     # ------------------------------------------------------------------
     # per-declaration state
@@ -369,14 +286,13 @@ struct Kernel(Movable):
 
     @always_inline
     def checked_type(mut self, e: UInt32) -> UInt32:
-        var hit = self.infer_c.get(e)
+        var hit = self.caches.infer_c.get(e)
         if hit != EMPTY32:
             return hit
         if Int(e) < self.stable_limit:
             var entry = self.closed_types[Int(e) & (CLOSED_SLOTS - 1)]
             if entry.cast[DType.uint32]() == e:
-                comptime if STATS:
-                    self.n_closed_hits += 1
+                self.work.count["closed_hits"]()
                 return (entry >> 32).cast[DType.uint32]()
         return EMPTY32
 
@@ -393,32 +309,18 @@ struct Kernel(Movable):
         expression table that they share, and an id of the child's there would be a wrong one. The
         rest is copied on write, so the caches start afresh rather than copy every page touched."""
         self.exprs.freeze()
-        self.infer_i = U32Scratch()
-        self.infer_c = U32Scratch()
-        self.whnf_core_c = U32Scratch()
-        self.whnf_c = U32Scratch()
-        self.unfold_c = U32Scratch()
-        self.eqv = U32Scratch()
-        self.failure = U64Scratch()
-        self.unit_like_c = U32Scratch()
+        self.caches = Caches()
         self.vals = ValueStore()
 
     def reset(mut self, var lparams: List[UInt32], safety: Safety):
         self.lparams = lparams^
         self.safety = safety
         self.eager_reduce = False
-        self.infer_i.clear()
-        self.infer_c.clear()
+        self.caches.clear()
         self.stable_limit = 0
         self.wasted_steps = Array[Int, 3](fill=0)
         self.attempting = False
         self.counted_size = 0
-        self.whnf_core_c.clear()
-        self.whnf_c.clear()
-        self.unfold_c.clear()
-        self.eqv.clear()
-        self.failure.clear()
-        self.unit_like_c.clear()
 
     # ------------------------------------------------------------------
     # term construction helpers
@@ -490,17 +392,13 @@ struct Kernel(Movable):
     def fvar_value(self, fv: UInt32) -> UInt32:
         return self.lc_value[Int(self.exprs.ga(fv))]
 
-    def mk_binding(mut self, is_pi: Bool, fvars: List[UInt32], body: UInt32) -> UInt32:
+    def mk_binding(mut self, kind: ExprKind, fvars: List[UInt32], body: UInt32) -> UInt32:
         """Close `body` over `fvars` (outermost first). Let-variables become `let` binders,
         dropped when unused, as in the C++ kernel's mk_binding."""
-        var n = len(fvars)
         var r = self.exprs.abstract(body, fvars)
-        var i = n - 1
-        while i >= 0:
+        for i in reversed(range(len(fvars))):
             var fv = fvars[i]
-            var prefix = List[UInt32](capacity=i)
-            for j in range(i):
-                prefix.append(fvars[j])
+            var prefix = Span(fvars)[:i]
             var ty = self.exprs.abstract(self.fvar_type(fv), prefix)
             var val = self.fvar_value(fv)
             if val != NONE:
@@ -509,18 +407,15 @@ struct Kernel(Movable):
                     r = self.exprs.let_(ty, v, r)
                 else:
                     r = self.exprs.lower(r, 1, 1)
-            elif is_pi:
-                r = self.exprs.pi(ty, r)
             else:
-                r = self.exprs.lam(ty, r)
-            i -= 1
+                r = self.exprs._binder(kind, ty, r)
         return r
 
     def mk_pi_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
-        return self.mk_binding(True, fvars, body)
+        return self.mk_binding(.PI, fvars, body)
 
     def mk_lam_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
-        return self.mk_binding(False, fvars, body)
+        return self.mk_binding(.LAM, fvars, body)
 
     def instantiate_lparams(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
         if len(params) == 0 or not self.exprs.has_lparam(e):
@@ -579,11 +474,7 @@ struct Kernel(Movable):
             case .ZERO:
                 return True
             case .PARAM:
-                var n = self.levels.ga(l)
-                for i in range(len(self.lparams)):
-                    if self.lparams[i] == n:
-                        return True
-                return False
+                return self.levels.ga(l) in self.lparams
             case .SUCC:
                 return self.level_params_ok(self.levels.ga(l))
             case .MAX | .IMAX:
