@@ -55,6 +55,11 @@ comptime MAX_BINDERS = 256
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
 
+# How many nested lambdas or Pis are checked together. The next ones are looked up first, so that a
+# term with all the ends of a long chain doesn't take the square of its length. So are closed ones,
+# which may follow many other binders.
+comptime BINDERS_AT_ONCE = 8
+
 # The steps that `compare_args` may take for a definition (`-D ARGS_STEPS`). An abbreviation is cheap
 # to unfold, so it gets fewer. After enough steps without an answer, a declaration stops trying.
 comptime ARGS_STEPS = get_defined_int["ARGS_STEPS", 1 << 14]()
@@ -795,12 +800,25 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
             k.vals.envs.unbind()
             r = closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT)
         case .PI:
-            var d: UInt32 = EMPTY32
-            var u = check_sort(k, k.exprs.ga(e), d)
-            var x = fresh(k, d)
-            k.vals.envs.bind(x)
-            r = k.vals.sort(k.levels.imax_simp(u, check_sort(k, k.exprs.gb(e))))
-            k.vals.envs.unbind()
+            var sorts = Array[UInt32, BINDERS_AT_ONCE](uninitialized=True)
+            var body = e
+            var binders = 0
+            while (
+                k.exprs.k(body) == .PI
+                and binders < BINDERS_AT_ONCE
+                and (binders == 0 or k.exprs.has_loose(body))
+            ):
+                var d: UInt32 = EMPTY32
+                sorts[binders] = check_sort(k, k.exprs.ga(body), d)
+                k.vals.envs.bind(fresh(k, d))
+                body = k.exprs.gb(body)
+                binders += 1
+            var u = check_sort(k, body)
+            while binders > 0:
+                binders -= 1
+                u = k.levels.imax_simp(sorts.unsafe_get(binders), u)
+                k.vals.envs.unbind()
+            r = k.vals.sort(u)
         case .LET:
             check_let(k, e)
             r = check(k, k.exprs.gc(e))
@@ -943,8 +961,8 @@ def check_type(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
 
 @no_inline
 def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
-    """`check_has_type` for a lambda or `let`. A lambda is checked with the variable
-    and the type that comparing its type with `type` would use, so its body is typed once."""
+    """`check_has_type` for a lambda or `let`. Nested lambdas are followed together with their type: each
+    gets the variable that comparing both types would use, so the body is typed once."""
     if k.exprs.k(e) == .LET:
         enter(k)
         check_let(k, e)
@@ -955,20 +973,37 @@ def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
     var key = NOTHING
     if checked_type(k, e, key) != EMPTY32:
         return check_type(k, e, type)
-    var t = type if k.vals.is_pi(type) else whnf(k, type)
-    if not k.vals.is_pi(t):
+    var t = type if k.vals.k(type) == .PI else whnf(k, type)
+    if k.vals.k(t) != .PI:
         return check_type(k, e, type)
     enter(k)
-    var d: UInt32 = EMPTY32
-    _ = check_sort(k, k.exprs.ga(e), d)
-    if not is_def_eq(k, domain(k, t), d):
-        raise Left("type mismatch")
     var scopes = len(k.vals.scopes)
-    var x = fresh(k, d)
-    var body_type = open(k, t, x)
-    k.vals.envs.bind(x)
-    check_has_type(k, k.exprs.gb(e), body_type)
-    k.vals.envs.unbind()
+    var top = k.vals.envs.top
+    var root = enter_env(k, k.vals.gb(t), BINDERS_AT_ONCE)
+    var body = e
+    var pi = k.vals.ga(t)
+    var binders = 0
+    while (
+        k.exprs.k(body) == .LAM
+        and k.exprs.k(pi) == .PI
+        and binders < BINDERS_AT_ONCE
+        and (binders == 0 or k.exprs.has_loose(body))
+    ):
+        var d: UInt32 = EMPTY32
+        _ = check_sort(k, k.exprs.ga(body), d)
+        if not is_def_eq(k, eval(k, k.exprs.ga(pi), k.vals.envs.top, root), d):
+            raise Left("type mismatch")
+        var x = fresh(k, d)
+        k.vals.envs.bind(x)
+        k.vals.envs.push(x)
+        body = k.exprs.gb(body)
+        pi = k.exprs.gb(pi)
+        binders += 1
+    var body_type = eval(k, pi, k.vals.envs.top, root)
+    k.vals.envs.top = top
+    check_has_type(k, body, body_type)
+    for _ in range(binders):
+        k.vals.envs.unbind()
     k.vals.scopes.shrink(scopes)
     k.vals.depth -= 1
     remember_type(k, e, key, closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT))

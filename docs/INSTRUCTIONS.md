@@ -22,7 +22,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 
 | | Work | Lean Ember | lojok | First |
 | --- | --- | ---: | ---: | --- |
-| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half. A lambda together with its type |
+| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half |
 | | terms checked | 9.1 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Skip arguments that are proofs or not read. Remember where chains of projections end |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
@@ -47,7 +47,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Compare exported recursors with the constructors, not with generated ones | −2.5% | generates them, in `inductive.mojo` |
 | Check declarations in the order of their names | −2.4% | order of the file, as a stream |
 | Keep the unfolding of each value; take the normal form of a side if the other cannot unfold, but next to a number; compare with up to four forms that the other side unfolded through | comparing with earlier forms, part of 1,534 → 866 G; the normal form, −7% on `init` | the first two: −0.8% and −0.2% |
-| Follow a lambda and its type together | −1% on a slice of Mathlib | a value for each binder |
+| Follow a lambda and its type together | −1% on a slice of Mathlib | −1.8%; with nested Pis, −2.1% |
 | Turn definitions unfolded often into rules with compiled results | −1.6%, then −1.6% | no |
 | **Cheaper steps** | | |
 | Tables and nodes at constant addresses, ids that are offsets, records of 32 bytes, errors that don't pass through each call | −34% and −24%, with others | lists, reached through pointers |

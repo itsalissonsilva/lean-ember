@@ -950,6 +950,28 @@ def same_type_arguments(bad):
     return x
 
 
+def nested_domain(bad):
+    """`fun (x : A) (y : B) => x` has not type `A → A → A`: the domain of each of several nested lambdas
+    is compared with the expected one, not only the first."""
+    x = Export()
+    b, A, B = x.name("x"), x.const(x.name("A")), x.const(x.name("B"))
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    x.axiom(x.name("B"), x.sort(x.lnum(1)))
+    x.defn(x.name("f"), x.pi(b, A, x.pi(b, A, A)), x.lam(b, A, x.lam(b, B if bad else A, x.bvar(1))))
+    return x
+
+
+def nested_sort(bad, outer):
+    """`A → (B : Type) → A` is in `Type 1`, not in `Type`, and so is `(B : Type) → A → A`: the sort of
+    several nested Pis takes in each of their domains."""
+    x = Export()
+    b, A = x.name("x"), x.const(x.name("A"))
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    a, B = (x.sort(x.lnum(1)), A) if outer else (A, x.sort(x.lnum(1)))
+    x.defn(x.name("T"), x.sort(x.lnum(1 if bad else 2)), x.pi(b, a, x.pi(b, B, A)))
+    return x
+
+
 def missing_level(bad, field):
     """`unsafe def T : Type := S`, where `S.{u}` needs a universe argument, is checked at the end of the
     file, so `g` unfolds it first: to project `x : T`, or to compare two of them if `S` has no field."""
@@ -2009,6 +2031,9 @@ TESTS = {
     "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
     "same-type-arguments": lambda bad, prelude: same_type_arguments(bad),
+    "nested-domain": lambda bad, prelude: nested_domain(bad),
+    "nested-sort": lambda bad, prelude: nested_sort(bad, False),
+    "nested-sort-outer": lambda bad, prelude: nested_sort(bad, True),
     "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
     "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
     "pi-domains": lambda bad, prelude: pi_domains(bad),

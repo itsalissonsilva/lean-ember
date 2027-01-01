@@ -50,8 +50,8 @@ Performance changes are measured against the previous build on the same exports.
 - [ ] Fewer instructions on Mathlib, by which the Arena ranks: take the steps that brought [lojok](https://github.com/pmatos/lojok) from 448 G to 51 G, with a profile-guided build and AVX-512. See [what comes next, the steps, and what was tried without success](INSTRUCTIONS.md).
   - [x] Results found by the values that a term reads, and shared between its copies
   - [x] One field of a structure evaluated, unfoldings kept, and proofs told from the types of constants
-  - [x] The type and the value of a term found with one key
-  - [ ] Fewer terms evaluated and cheaper checking: a lambda followed together with its type
+  - [x] The type and the value of a term found with one key, and a lambda followed together with its type
+  - [ ] Fewer terms evaluated, mostly types
   - [ ] Fewer comparisons: chains of projections followed once, no arguments that are proofs or not read
   - [ ] Inductive types without generated recursors, and longer sessions
   - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
