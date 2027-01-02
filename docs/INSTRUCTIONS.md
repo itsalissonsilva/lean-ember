@@ -25,9 +25,8 @@ also keeps values for longer and checks in the order of names, which is part of 
 | 1 | Evaluating: applications | 16.1 | 13.5 | 14 of the 42 G: final types of applications, domains and binders compared take half |
 | | terms checked | 5.7 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip proofs in structures (0.7%) |
-| 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
-| 4 | Reading | | | 9 G, 3 of them to find copies. lojok needs about a third as many instructions for a line |
-| 5 | Inductive types | | | |
+| 3 | Reading | | | 9 G, 3 of them to find copies. lojok needs about a third as many instructions for a line |
+| 4 | Inductive types | | | |
 
 A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
 
@@ -77,7 +76,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | done for proofs: −7.7% |
 | Skip arguments that a definition does not read, as the next step would anyway (2027-01-02) | +0.2%; +1.6% with those passed on to others that don't | no |
 | The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | done: −0.2%; −1% on `init`. If the other side is a type, a function or a constructor application, but not of Nat or Bool: one step may settle those |
-| Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | yes, for the memory too; it allows one checker per process, and needs a free address |
+| Expressions, values, arguments and memos at constant addresses (2027-01-01, 01-02) | −2.3%, then −1.5% with first copies too; 5 to 10% less memory; `init` and `std` take up to 1.5% less time, but 4 to 8% more with `--jobs 4` | no: Mojo's allocator takes memory at random addresses, in 2.5% of the runs where a table was to go, and the program crashed |
 | The same with the stack of values, and with the environments (2027-01-01) | 0.9% and 2% worse than without them | no |
 | The same ranges reserved at any address (2027-01-01) | +3.8% | no |
 | Compare several binders at once, without closures between them (12-31) | −0.5% | no |

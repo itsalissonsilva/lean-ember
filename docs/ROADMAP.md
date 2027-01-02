@@ -55,7 +55,7 @@ Performance changes are measured against the previous build on the same exports.
   - [x] Arguments that are proofs not compared
   - [x] Chains of projections followed once
   - [ ] Inductive types without generated recursors, and longer sessions
-  - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
+  - [ ] Cheaper steps: several values at once, and perhaps a profile-guided build
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts
 
 ## P2. GPU experiments (isolated, only after the CPU checker is complete)
