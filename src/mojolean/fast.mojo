@@ -188,7 +188,7 @@ def put_only(mut k: Kernel, e: UInt32, at: Int, mask: UInt32) raises Left -> Int
     return k.vals.envs.put_only(at, mask, loose)
 
 
-def closure(mut k: Kernel, kind: ValueKind, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
+def closure[kind: ValueKind](mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
     """The value of the binder `e`: that of its first copy, if `e` reads at most NEAR variables. Its
     environment has no values of variables that it does not read."""
     var own = own_root(k, e, root)
@@ -341,10 +341,12 @@ def eval_term(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UI
         return known.value
     var kind = k.exprs.k(e)
     var r: UInt32
-    if kind == .LAM:
-        r = closure(k, .LAM, e, at, own)
+    if kind == .APP:
+        r = eval_app(k, e, at, own)
+    elif kind == .LAM:
+        r = closure[.LAM](k, e, at, own)
     elif kind == .PI:
-        r = closure(k, .PI, e, at, own)
+        r = closure[.PI](k, e, at, own)
     else:
         r = eval_new(k, e, at, own)
     k.vals.evaluated.unsafe_set(key.slot(EVAL_BITS), key.with_value(r))
@@ -357,10 +359,12 @@ def eval_closed(mut k: Kernel, e: UInt32, root: UInt32) raises Left -> UInt32:
     var r: UInt32
     match k.exprs.k(e):
         case .LAM:
-            r = closure(k, .LAM, e, 0, root)
+            r = closure[.LAM](k, e, 0, root)
         case .PI:
-            r = closure(k, .PI, e, 0, root)
-        case .APP | .CONST | .SORT | .LET | .PROJ | .NAT | .STR | .BVAR | .FVAR:
+            r = closure[.PI](k, e, 0, root)
+        case .APP:
+            r = eval_app(k, e, k.vals.envs.top, root)
+        case .CONST | .SORT | .LET | .PROJ | .NAT | .STR | .BVAR | .FVAR:
             r = eval_new(k, e, k.vals.envs.top, root)
     var key = Closed.key_of(e, root)
     k.vals.closed.unsafe_set(Closed.slot(key), Closed(key, r))
@@ -368,26 +372,34 @@ def eval_closed(mut k: Kernel, e: UInt32, root: UInt32) raises Left -> UInt32:
 
 
 @no_inline
+def eval_app(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
+    """`eval_new` for an application."""
+    enter(k)
+    var r: UInt32
+    var base = len(k.vals.stack)
+    var f = e
+    while k.exprs.k(f) == .APP:
+        var arg = k.exprs.gb(f)
+        var x = eval(k, arg, at, root)
+        k.vals.stack.append(x)
+        f = k.exprs.ga(f)
+    walked(k, len(k.vals.stack) - base)
+    var fv = eval(k, f, at, root)
+    var kind = k.vals.k(fv)
+    if kind == .LAM or kind == .APP:
+        r = apply_stack(k, fv, base)
+    else:  # as `apply_stack`, without a call in the usual case
+        r = k.vals.app_stack(fv, base)
+    k.vals.depth -= 1
+    return r
+
+
+@no_inline
 def eval_new(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
-    """`eval` for a term that is not in its memo."""
+    """`eval` for a term that is not in its memo, and is not an application or a binder."""
     enter(k)
     var r: UInt32
     match k.exprs.k(e):
-        case .APP:
-            var base = len(k.vals.stack)
-            var f = e
-            while k.exprs.k(f) == .APP:
-                var arg = k.exprs.gb(f)
-                var x = eval(k, arg, at, root)
-                k.vals.stack.append(x)
-                f = k.exprs.ga(f)
-            walked(k, len(k.vals.stack) - base)
-            var fv = eval(k, f, at, root)
-            var kind = k.vals.k(fv)
-            if kind == .LAM or kind == .APP:
-                r = apply_stack(k, fv, base)
-            else:  # as `apply_stack`, without a call in the usual case
-                r = k.vals.app_stack(fv, base)
         case .LET:
             var v = eval(k, k.exprs.gb(e), at, root)
             var n = Int(k.exprs.loose(e))
@@ -410,7 +422,7 @@ def eval_new(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UIn
             r = k.vals.nat(k.exprs.ga(e))
         case .STR:
             r = k.vals.str(k.exprs.ga(e))
-        case .BVAR | .FVAR | .LAM | .PI:
+        case .APP | .LAM | .PI | .BVAR | .FVAR:
             raise Left("unexpected expression")
     k.vals.depth -= 1
     return r
@@ -769,7 +781,7 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
             k.vals.envs.bind(x)
             _ = check(k, k.exprs.gb(e))
             k.vals.envs.unbind()
-            r = closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT)
+            r = closure[.LAM_TYPE](k, e, k.vals.envs.context, OWN_ROOT)
         case .PI:
             var sorts = Array[UInt32, BINDERS_AT_ONCE](uninitialized=True)
             var body = e
@@ -977,7 +989,7 @@ def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
         k.vals.envs.unbind()
     k.vals.scopes.shrink(scopes)
     k.vals.depth -= 1
-    remember_type(k, e, key, closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT))
+    remember_type(k, e, key, closure[.LAM_TYPE](k, e, k.vals.envs.context, OWN_ROOT))
 
 
 # ---------------------------------------------------------------------------
@@ -1288,18 +1300,18 @@ def built_field(mut k: Kernel, field: UInt32, v: UInt32, i: Int) raises Left -> 
 
 
 @always_inline
-def whnf_core(mut k: Kernel, v: UInt32, cheap: Bool = False) raises Left -> UInt32:
+def whnf_core[cheap: Bool = False](mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """Weak head reduction without unfolding definitions. With `cheap`, the structure of a
     projection is reduced in the same way, not by `whnf`."""
     ref row = k.vals.cells.at(v)
     if row.kind != .APP and row.kind != .PROJ:
         return v
     var hit = row.core_cheap if cheap else row.core
-    return hit if hit != EMPTY32 else new_core(k, v, cheap)
+    return hit if hit != EMPTY32 else new_core[cheap](k, v)
 
 
 @no_inline
-def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
+def new_core[cheap: Bool](mut k: Kernel, v: UInt32) raises Left -> UInt32:
     """`whnf_core` for an application or projection whose result is not known."""
     enter(k)
     var r = v
@@ -1307,17 +1319,17 @@ def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
         case .PROJ:
             var s = k.vals.gb(v)
             var field = k.vals.ga(v)
-            var m = reduce_proj_core(k, field, whnf_core(k, s, True)) if cheap else project(k, field, s)
+            var m = reduce_proj_core(k, field, whnf_core[True](k, s)) if cheap else project(k, field, s)
             if m != NONE:
-                r = whnf_core(k, m, cheap)
+                r = whnf_core[cheap](k, m)
         case .APP:
             var f = head(k, v)
             if k.vals.k(f) == .PROJ:
-                var g = whnf_core(k, f, cheap)
+                var g = whnf_core[cheap](k, f)
                 if g != f:
                     var base = len(k.vals.stack)
                     _ = push_args(k, v)
-                    r = whnf_core(k, apply_stack(k, g, base), cheap)
+                    r = whnf_core[cheap](k, apply_stack(k, g, base))
             elif k.vals.k(f) == .CONST:
                 var i = Int(k.vals.ga(f))
                 var m = NONE
@@ -1326,7 +1338,7 @@ def new_core(mut k: Kernel, v: UInt32, cheap: Bool) raises Left -> UInt32:
                 elif k.env.consts[i].kind == .QUOT:
                     m = reduce_quot(k, v, i)
                 if m != NONE:
-                    r = whnf_core(k, m, cheap)
+                    r = whnf_core[cheap](k, m)
         case .SORT | .NAT | .STR | .LOCAL | .CONST | .LAM | .PI | .LAM_TYPE:
             raise Left("unexpected value")
     k.vals.depth -= 1
@@ -1649,7 +1661,7 @@ def levels_equiv(mut k: Kernel, a: UInt32, b: UInt32) raises Left -> Bool:
 
 
 def delta(mut k: Kernel, v: UInt32) raises Left -> UInt32:
-    return whnf_core(k, unfold_definition(k, v), True)
+    return whnf_core[True](k, unfold_definition(k, v))
 
 
 def try_unfold_proj_app(mut k: Kernel, v: UInt32) raises Left -> UInt32:
@@ -1723,8 +1735,8 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> 
                 k.vals.failure.put(key, DIFFERENT)
         elif i == j and takes_field(k, t, i) and takes_field(k, s, i) and k.vals.failure.get(unordered(t, s)) == UNDECIDED:
             # Their structures take long to compare, so perhaps also to evaluate: do that step by step.
-            t = whnf_core(k, unfold_projection(k, t, i), True)
-            s = whnf_core(k, unfold_projection(k, s, i), True)
+            t = whnf_core[True](k, unfold_projection(k, t, i))
+            s = whnf_core[True](k, unfold_projection(k, s, i))
             return ReductionStatus.of(quick_is_def_eq(k, t, s))
     if j < 0 and unfold_t and is_final(k, s):  # no step before the last one can settle it
         t = whnf(k, t)
@@ -1932,8 +1944,8 @@ def is_def_eq_core(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
         return q == .TRUE
     if (k.vals.open(t0) == 0 or k.vals.eager) and is_name(k, s0, k.n_Bool_true) and whnf(k, t0) == s0:
         return True
-    var t = whnf_core(k, t0, True)
-    var s = whnf_core(k, s0, True)
+    var t = whnf_core[True](k, t0)
+    var s = whnf_core[True](k, s0)
     if t != t0 or s != s0:
         q = quick_is_def_eq(k, t, s)
         if q != .UNDEF:

@@ -1080,12 +1080,12 @@ def check_header_type(mut k: Kernel, lparams: List[UInt32], type: UInt32, safety
     # checker, which can temporarily add and remove names, leaves this disabled.
     if safety == .SAFE:
         k.stable_limit = k.exprs.temp_mark()
-    var s = infer(k, type, False)
+    var s = infer[False](k, type)
     _ = ensure_sort(k, s)
 
 
 def check_value(mut k: Kernel, type: UInt32, value: UInt32) raises:
-    var vt = infer(k, value, False)
+    var vt = infer[False](k, value)
     if not is_def_eq(k, vt, type):
         reject(t"declaration type mismatch: value has type {pp(k, vt, 400)} but is declared as {pp(k, type, 400)}")
 

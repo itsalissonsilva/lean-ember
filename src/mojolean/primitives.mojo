@@ -60,20 +60,20 @@ def check_string_primitive(mut k: Kernel, ci: ConstInfo) raises:
         reject(t"primitive with universe parameters: {k.name_str(ci.name)}")
     var char_e = k.mk_const(k.n_Char)
     if ci.name == k.n_Char_ofNat:
-        _ = ensure_sort(k, infer(k, char_e, False))
+        _ = ensure_sort(k, infer[False](k, char_e))
         if ci.type != k.exprs.pi(k.e_nat, char_e):
             reject("Char.ofNat must have type Nat → Char")
         return
     var lz: List[UInt32] = [0]
     var list_char = k.exprs.app(k.mk_const(k.n_List, lz), char_e)
-    _ = ensure_sort(k, infer(k, list_char, False))
-    _ = ensure_sort(k, infer(k, char_e, False))
+    _ = ensure_sort(k, infer[False](k, list_char))
+    _ = ensure_sort(k, infer[False](k, char_e))
     var nil = k.exprs.app(k.mk_const(k.n_List_nil, lz), char_e)
-    if not is_def_eq(k, infer(k, nil, False), list_char):
+    if not is_def_eq(k, infer[False](k, nil), list_char):
         reject("List.nil.{0} Char must have type List Char")
     var cons = k.exprs.app(k.mk_const(k.n_List_cons, lz), char_e)
     var cons_type = k.exprs.pi(char_e, k.exprs.pi(list_char, list_char))
-    if not is_def_eq(k, infer(k, cons, False), cons_type):
+    if not is_def_eq(k, infer[False](k, cons), cons_type):
         reject("List.cons.{0} Char must have type Char → List Char → List Char")
     if ci.type != k.exprs.pi(list_char, k.mk_const(k.n_String)):
         reject("String.ofList must have type List Char → String")
