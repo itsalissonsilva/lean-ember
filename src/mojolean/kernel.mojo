@@ -321,6 +321,7 @@ struct Kernel(Movable):
         rest is copied on write, so the caches start afresh rather than copy every page touched."""
         self.exprs.freeze()
         self.caches = Caches()
+        _ = self.vals^  # a process has only one
         self.vals = ValueStore()
         self.copies.freeze()
 

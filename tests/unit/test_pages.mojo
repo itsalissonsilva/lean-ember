@@ -1,6 +1,6 @@
 """Lists of pages.mojo long enough for huge pages, against what they must hold."""
 
-from mojolean.pages import HUGE_MIN, filled, push
+from mojolean.pages import HUGE_MIN, Table, filled, push
 
 
 def main() raises:
@@ -27,4 +27,14 @@ def main() raises:
     for i in range(len(strings)):
         if strings[i] != String("a string too long to be stored in place: ", i):
             raise Error("push: wrong string")
+    for n in [3, 3_000_000]:  # the second table takes the addresses of the first one, empty again
+        var table = Table[UInt64, .VALUES]()
+        table.fill(2, 7)
+        for i in range(n):
+            table.append(UInt64(i))
+        if len(table) != n + 2 or table.unsafe_get(1) != 7:
+            raise Error("table: wrong length or value")
+        for i in range(n):
+            if table.unsafe_get(i + 2) != UInt64(i):
+                raise Error("table: wrong value")
     print("ok pages")
