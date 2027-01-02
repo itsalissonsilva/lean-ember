@@ -321,7 +321,7 @@ struct Kernel(Movable):
         rest is copied on write, so the caches start afresh rather than copy every page touched."""
         self.exprs.freeze()
         self.caches = Caches()
-        self.vals = ValueStore()
+        self.vals = ValueStore(again=True)
         self.copies.freeze()
 
     def reset(mut self, var lparams: List[UInt32], safety: Safety):

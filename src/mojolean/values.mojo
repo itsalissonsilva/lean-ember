@@ -22,7 +22,7 @@ from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.environments import NEAR, NO_VALUE, NOT_KNOWN, OWN_ROOT, Environments, Values, hash_values
 from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U64Scratch, grown, slot_id, slot_of, slot_tag
-from mojolean.pages import filled, make_room, push, with_capacity
+from mojolean.pages import Fixed, filled, make_room, push, with_capacity
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
 # arguments, which take the memory of one, count as one.
@@ -168,11 +168,11 @@ comptime NOTHING = Key(Values(NO_VALUE), EMPTY32, EMPTY32)
 struct Interner[T: Interned](Movable):
     """Dense ids for records."""
 
-    var rows: List[Self.T]
+    var rows: Fixed[Self.T, 1]
     var slots: List[UInt64]  # the tag and id of a record, or EMPTY_SLOT
 
-    def __init__(out self):
-        self.rows = List[Self.T]()
+    def __init__(out self, again: Bool):
+        self.rows = Fixed[Self.T, 1](again)
         self.slots = List[UInt64](length=1024, fill=EMPTY_SLOT)
 
     @always_inline
@@ -203,15 +203,12 @@ struct Interner[T: Interned](Movable):
     def _add(mut self, row: Self.T, tag: UInt32, slot: Int) -> UInt32:
         var id = UInt32(len(self.rows))
         self.slots.unsafe_set(slot, slot_of(tag, id))
-        push(self.rows, row)
+        self.rows.append(row)
         if len(self.rows) * 2 > len(self.slots):
             self.slots = grown(self.slots)
         return id
 
     def clear(mut self):
-        if self.rows.capacity() == 0:
-            # From the start, or each worker process would copy its rows many times as they grow.
-            self.rows = with_capacity[Self.T](MAX_VALUES)
         self.rows.clear()
         for i in range(len(self.slots)):
             self.slots.unsafe_set(i, EMPTY_SLOT)
@@ -222,15 +219,15 @@ struct ValueStore(Movable):
     var envs: Environments
     var roots: List[UInt64]  # universe parameters (`Env.param_lists`) and arguments
     var root_of: U64Scratch  # their roots
-    var args: List[UInt32]  # of applications: how many, then the last one first
+    var args: Fixed[UInt32, 2]  # of applications: how many, then the last one first
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
     # The first three keep an entry in the slot of its hash until another takes it: to compute it
     # again gives the same value.
-    var evaluated: List[Key]  # terms -> value
-    var closed: List[Closed]  # the same for terms without loose variables
-    var typed: List[Key]  # terms that are well typed -> type and value
+    var evaluated: Fixed[Key, 3]  # terms -> value
+    var closed: Fixed[Closed, 5]  # the same for terms without loose variables
+    var typed: Fixed[Key, 4]  # terms that are well typed -> type and value
     var params: UInt32  # the universe parameters of the declaration, as a set, and its safety
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
@@ -246,17 +243,17 @@ struct ValueStore(Movable):
     var limit: Int  # the constants that the last declaration could see
     var eager: Bool  # as `Kernel.eager_reduce`
 
-    def __init__(out self):
-        self.cells = Interner[Value]()
+    def __init__(out self, again: Bool = False):
+        self.cells = Interner[Value](again)
         self.envs = Environments()
         self.roots = List[UInt64]()
         self.root_of = U64Scratch()
-        self.args = List[UInt32]()
+        self.args = Fixed[UInt32, 2](again)
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
-        self.evaluated = List[Key](length=1, fill=NOTHING)
-        self.typed = List[Key](length=1, fill=NOTHING)
-        self.closed = List[Closed](length=1, fill=Closed(EMPTY_SLOT, 0))
+        self.evaluated = Fixed[Key, 3](again)
+        self.typed = Fixed[Key, 4](again)
+        self.closed = Fixed[Closed, 5](again)
         self.params = 0
         self.level = U64Scratch()
         self.levels = U64Scratch()
@@ -305,9 +302,9 @@ struct ValueStore(Movable):
         self.args.clear()
         self.fields.clear()
         self.field_of.clear()
-        self.evaluated = filled(1 << EVAL_BITS, NOTHING)
-        self.typed = filled(1 << TYPE_BITS, NOTHING)
-        self.closed = filled(1 << CLOSED_BITS, Closed(EMPTY_SLOT, 0))
+        self.evaluated.fill(1 << EVAL_BITS, NOTHING)
+        self.typed.fill(1 << TYPE_BITS, NOTHING)
+        self.closed.fill(1 << CLOSED_BITS, Closed(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
         self.equal.clear()
@@ -413,7 +410,6 @@ struct ValueStore(Movable):
             slot = (slot + 1) & mask
         var at = UInt32(len(self.args))
         var open = self.open(f)
-        make_room(self.args, n + 1)
         self.args.resize(unsafe_uninit_length=len(self.args) + n + 1)
         self.args.unsafe_set(Int(at), UInt32(n))
         for i in range(n):

@@ -14,7 +14,7 @@ from std.memory import pack_bits
 from std.sys import CompilationTarget
 from std.sys._assembly import inlined_assembly
 from mojolean.hashmap import EMPTY32, EMPTY_SLOT, slot_id, slot_of, slot_tag
-from mojolean.pages import WordTable, push
+from mojolean.pages import Fixed, WordTable
 from mojolean.store import KIND_MASK, LINE, MANY, ONE_LOOSE, ExprKind, ExprStore
 
 
@@ -65,7 +65,7 @@ comptime TAGS: UInt32 = 0xAAAA
 
 
 struct Copies(Movable):
-    var first: List[UInt32]
+    var first: Fixed[UInt32, 6]
     """The first copy of each permanent expression: itself if it is the first one, has no loose
     variables, or reads one after the first 31."""
     var slots: WordTable  # of the first copies, by `Shape`: as in `_probe`, in lines
@@ -73,7 +73,7 @@ struct Copies(Movable):
     var variable: UInt32  # the first bound variable, or EMPTY32
 
     def __init__(out self):
-        self.first = List[UInt32]()
+        self.first = Fixed[UInt32, 6]()
         self.slots = WordTable(1024, EMPTY_SLOT)
         self.used = 0
         self.variable = EMPTY32
@@ -92,11 +92,11 @@ struct Copies(Movable):
             var info = exprs.at(e).info
             if info & KIND_MASK == ExprKind.APP.bits():  # most are: as below, with fewer steps
                 var reads = exprs.at(e).c.cast[DType.int32]()
-                push(self.first, self._find[.APP](exprs, e) if reads > 0 else e)
+                self.first.append(self._find[.APP](exprs, e) if reads > 0 else e)
             elif info < ONE_LOOSE or exprs.reads(e) & MANY != 0:
-                push(self.first, e)
+                self.first.append(e)
             else:
-                push(self.first, self._first(exprs, e, ExprKind.of(info)))
+                self.first.append(self._first(exprs, e, ExprKind.of(info)))
 
     @always_inline
     def _first(mut self, exprs: ExprStore, e: UInt32, kind: ExprKind) -> UInt32:
