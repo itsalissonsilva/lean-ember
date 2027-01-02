@@ -50,6 +50,9 @@ comptime WALK = 16
 # which is kept.
 comptime MAX_UNFOLDED = 8
 
+# How many variables `without_eta` removes.
+comptime MAX_ETA = 16
+
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
 
@@ -1187,6 +1190,71 @@ def project(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UInt32:
     return reduce_proj_core(k, field, t)
 
 
+def selected(mut k: Kernel, v: UInt32, i: Int) raises Left -> Tuple[UInt32, UInt32]:
+    """The field that constant `i`, which takes one (`field_arity`), takes in its application `v`, and of
+    what structure. `v` has enough arguments."""
+    var arity = k.env.consts[i].field_arity
+    walked(k, arity)
+    var body = k.env.consts[i].value
+    for _ in range(arity):
+        body = k.exprs.gb(body)
+    var s = k.vals.arg(v, arity - 1 - Int(k.exprs.ga(k.exprs.gc(body))))
+    return k.vals.field(k.exprs.ga(body), k.exprs.gb(body)), s
+
+
+def end_of_projections(mut k: Kernel, field0: UInt32, s0: UInt32) raises Left -> UInt32:
+    """What `field0` of `s0` is after all projections at its head, or NONE if the first one is stuck:
+    `HMul.hMul (instHMul i)` ends where `Mul.mul i` does."""
+    var key = pair(field0, s0)
+    var hit = k.vals.ends.get(key)
+    if hit != EMPTY32:
+        return hit
+    var r = NONE
+    var next = project(k, field0, s0)
+    while next != NONE:
+        charge(k, 1)  # `unsafe def x : S := ⟨x.1⟩` has no end
+        r = without_eta(k, next)
+        next = NONE
+        var i = head_const(k, r)
+        if i >= 0 and k.env.consts[i].field_arity >= 0:
+            var arity = k.env.consts[i].field_arity
+            var nargs = count_args(k, r)
+            if nargs >= arity:
+                var field, s = selected(k, r, i)
+                next = project(k, field, s)
+                if next != NONE and nargs > arity:
+                    next = apply_range(k, next, r, arity, nargs)
+    if r != NONE:
+        k.vals.ends.put(key, r)
+    return r
+
+
+def without_eta(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`f` if `v` is `fun x1 .. xm => f x1 .. xm`, else `v`."""
+    if k.vals.k(v) != .LAM:
+        return v
+    var body = k.vals.ga(v)
+    var m = 0
+    while k.exprs.k(body) == .LAM:
+        if m == MAX_ETA:
+            return v
+        body = k.exprs.gb(body)
+        m += 1
+    for i in range(m):
+        if k.exprs.k(body) != .APP or k.exprs.k(k.exprs.gb(body)) != .BVAR or Int(k.exprs.ga(k.exprs.gb(body))) != i:
+            return v
+        body = k.exprs.ga(body)
+    if k.exprs.reads(body) & (MANY | ((1 << UInt32(m)) - 1)) != 0:
+        return v
+    var top = k.vals.envs.top
+    var root = enter_env(k, k.vals.gb(v), m)
+    for _ in range(m):
+        k.vals.envs.push(UNREAD)
+    var r = eval(k, body, k.vals.envs.top, root)
+    k.vals.envs.top = top
+    return r
+
+
 def built_field(mut k: Kernel, field: UInt32, v: UInt32, i: Int) raises Left -> UInt32:
     """The field of the structure that constant `i` builds, applied in `v` to all its parameters."""
     var root = root(k, i, head_levels(k, v))
@@ -1331,12 +1399,10 @@ def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     if arity >= 0:
         var nargs = count_args(k, v)
         if nargs >= arity:
-            walked(k, arity)
-            var body = k.env.consts[i].value
-            for _ in range(arity):
-                body = k.exprs.gb(body)
-            var x = k.vals.arg(v, arity - 1 - Int(k.exprs.ga(k.exprs.gc(body))))
-            var r = k.vals.proj(k.vals.field(k.exprs.ga(body), k.exprs.gb(body)), x)
+            var field, s = selected(k, v, i)
+            var r = end_of_projections(k, field, s)
+            if r == NONE:
+                r = k.vals.proj(field, s)
             return r if nargs == arity else apply_range(k, r, v, arity, nargs)
     var root = root(k, i, head_levels(k, v))
     var f = eval_closed_term(k, k.env.consts[i].value, root)

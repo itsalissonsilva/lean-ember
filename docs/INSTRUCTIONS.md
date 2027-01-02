@@ -24,7 +24,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 | --- | --- | ---: | ---: | --- |
 | 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half |
 | | terms checked | 9.1 | 5.6 | |
-| 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip arguments that are not read, and proofs in structures (0.7%). Remember where chains of projections end |
+| 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip proofs in structures (0.7%) |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
 | 4 | Inductive types, longer sessions, reading | | | |
 
@@ -42,7 +42,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values, or the id of their environment; shared between copies |
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
 | Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | no proofs: −1.3%; proofs skipped: −7.7%, by the same rule as [Lean’s kernel](https://github.com/leanprover/lean4/pull/17715) |
-| Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | −3.2%, with functions that take a field applied directly; ends are not remembered |
+| Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | −3.2%, with functions that take a field applied directly; −2.6%, with ends remembered |
 | Infer a prefix shared by several applications once | part of −9%, with two steps that we have | only for long applications |
 | Compare exported recursors with the constructors, not with generated ones | −2.5% | generates them, in `inductive.mojo` |
 | Check declarations in the order of their names | −2.4% | order of the file, as a stream |
@@ -73,7 +73,8 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Tried | Result | Again? |
 | --- | --- | --- |
 | Tell from types what is no proof, and keep unfoldings (12-27) | −3% | done: −2.1% |
-| Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | yes: 2 above |
+| Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | done for proofs: −7.7% |
+| Skip arguments that a definition does not read, as the next step would anyway (2027-01-02) | +0.2%; +1.6% with those passed on to others that don't | no |
 | The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | done: −0.2%; −1% on `init`. If the other side is a type, a function or a constructor application, but not of Nat or Bool: one step may settle those |
 | Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | yes, for the memory too; it allows one checker per process, and needs a free address |
 | The same with the stack of values, and with the environments (2027-01-01) | 0.9% and 2% worse than without them | no |
