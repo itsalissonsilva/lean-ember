@@ -44,6 +44,20 @@ Lean version of the export.
 python3 tests/diff_official.py ~/mojo-lean-data/init.ndjson --official LEANCHECKER --keep /tmp/diff
 ```
 
+## Build with a profile
+
+`scripts/build-pgo.sh` makes the same checker as `scripts/build.sh`, optimized with a profile of its own
+runs. It needs LLVM 23, and `mojo` on the `PATH` (`source scripts/env.sh`).
+
+| First 138,459 declarations of Mathlib, at `b2159f4` | Instructions |
+| --- | ---: |
+| `mojo build` | 55.7 G |
+| with a profile of the small tests in `tests/extra` | 52.9 G |
+| with a profile of `nat-literals`, a real export in `tests/unit/data` (the default) | 49.7 G |
+| with a profile of `init` | 49.1 G |
+
+A second profile, taken after inlining, gained nothing. Compare revisions built in the same way.
+
 ## Work counters
 
 The work counters are compiled in only with `-D STATS`, so the default build pays nothing
@@ -94,6 +108,7 @@ which runs each part (`--part`) on its own machine:
 | --- | --- |
 | `release` | the unit tests, and the Nat primitive, pinned Arena and extra tests on the release build |
 | `checked` | the hash map, streaming, Nat primitive, pinned Arena and extra tests on the checked build, which also checks bounds for `unsafe_get` and `unsafe_set` (`-D ASSERT=all`) |
+| `pgo` | the streaming, stack, Nat primitive, pinned Arena and extra tests on the [build with a profile](#build-with-a-profile); only with `--part pgo`, as it needs LLVM |
 | `workers` | the checked build with `--jobs 4` |
 | `base`, `both` | the checked build with that `--engine` |
 | `compare` | after the others: the last three must give the verdicts and diagnostics of `checked` |
