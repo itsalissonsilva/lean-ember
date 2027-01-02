@@ -126,7 +126,8 @@ def more_in_the_chain(x, other):
     k = x.define("k", K, x.app(k_mk, g))
     left, right = (x.app(x.inst(x.app(take, k, a), name), x.i) for a, name in ((x.m, "inst"), (other, "inst'")))
     x.same(x.app(x.op, left, x.m, x.n), x.app(x.op, right, x.m, x.n))
-    x.same(x.app(take, k, x.m, x.m, x.n), x.app(g, x.m, x.m, x.n))
+    for start in (x.app(x.op, left), x.app(take, k, x.m)):
+        x.same(x.app(start, x.m, x.n), x.app(g, x.m, x.m, x.n))
 
 
 def both_instances(x, j):
