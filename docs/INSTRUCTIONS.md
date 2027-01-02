@@ -24,7 +24,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 | --- | --- | ---: | ---: | --- |
 | 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half |
 | | terms checked | 9.1 | 5.6 | |
-| 2 | Comparing: pairs | 5.2 | 2.2 | Skip arguments that are proofs or not read. Remember where chains of projections end |
+| 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip arguments that are not read, and proofs in structures (0.7%). Remember where chains of projections end |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
 | 4 | Inductive types, longer sessions, reading | | | |
 
@@ -41,7 +41,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | **Less work** | | |
 | Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values, or the id of their environment; shared between copies |
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
-| Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | the first: −1.3% |
+| Tell from the type of a constant that its applications are no proofs, and skip arguments that are proofs or not read | part of −7%, then −3% | no proofs: −1.3%; proofs skipped: −7.7%, by the same rule as [Lean’s kernel](https://github.com/leanprover/lean4/pull/17715) |
 | Take one field of an instance, or of `fun x => x.1`, without evaluating the others; remember where chains of projections end | part of −7%, then −2% | −3.2%, with functions that take a field applied directly; ends are not remembered |
 | Infer a prefix shared by several applications once | part of −9%, with two steps that we have | only for long applications |
 | Compare exported recursors with the constructors, not with generated ones | −2.5% | generates them, in `inductive.mojo` |
@@ -90,6 +90,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | A smaller memo of values (12-31) | +0.9 to +2.1% | no |
 | Find applications by their trimmed environment (12-31) | 9% of the misses would hit | no: found by values now |
 | Copy arguments in one go when an application is made (12-30) | worse | no |
+| Compare the arguments of equal constructors first, and reduce two projections before computing their types (2027-01-02) | −0.05% and −0.15% | no: these pairs are many, but cheap |
 | Inline more of the functions that a profile inlines than `check`, `check_and_eval`, `app_stack` and `find`, which gave −2.8% (2027-01-02) | `closure`, +1.4%; `reduce_nat`, +0.1%; 17 others, −0.25% at best, alone or in groups | no: a profile inlines some calls of a function, `@always_inline` all |
 | Code for hits and misses of `eval` and `check` in separate functions (12-30) | +0.3 to +1% | done: it paid once errors returned in registers |
 | No look at the root of the environment in `check_has_type` (12-30) | −0.3% | no |

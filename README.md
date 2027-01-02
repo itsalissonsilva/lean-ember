@@ -112,7 +112,8 @@ Performance changes are measured against the previous build on the same exports.
   - [x] One field of a structure evaluated, unfoldings kept, and proofs told from the types of constants
   - [x] The type and the value of a term found with one key, and a lambda followed together with its type
   - [ ] Fewer terms evaluated, mostly types
-  - [ ] Fewer comparisons: chains of projections followed once, no arguments that are proofs or not read
+  - [x] Arguments that are proofs not compared
+  - [ ] Fewer comparisons: chains of projections followed once, no arguments that are not read
   - [ ] Inductive types without generated recursors, and longer sessions
   - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts

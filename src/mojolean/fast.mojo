@@ -19,7 +19,8 @@ from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import EVAL_BITS, FAST_WHY, NOTHING, TYPE_BITS, Closed, Key, Left, ValueKind, pair
 from mojolean.tc import (
     ATTEMPT_STEPS, LBool, ReductionStatus,
-    hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
+    MAX_BINDERS, has_bit, hint_lt, is_nat_bin_op, is_non_rec_structure, level_of_type, levels_equiv_counted,
+    nat_bin_op, proof_args,
 )
 
 
@@ -48,9 +49,6 @@ comptime WALK = 16
 # How many definitions `project` unfolds for each field before it asks for the `whnf` of the structure,
 # which is kept.
 comptime MAX_UNFOLDED = 8
-
-# `makes_proofs` reads no longer types: many constants may share one.
-comptime MAX_BINDERS = 256
 
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
@@ -637,30 +635,8 @@ def makes_proofs(k: Kernel, type: UInt32) -> ProofKind:
             return .MAYBE
     if k.exprs.k(r) == .SORT:
         return .NEVER
-    var nargs = 0
-    while k.exprs.k(r) == .APP:
-        r = k.exprs.ga(r)
-        nargs += 1
-        if nargs > MAX_BINDERS:
-            return .MAYBE
-    var above: UInt32  # the type of `r`
-    match k.exprs.k(r):
-        case .CONST:
-            var i = k.env.find(k.exprs.ga(r))
-            if i < 0:
-                return .MAYBE
-            above = k.env.consts[i].type
-        case .BVAR:
-            above = domains[len(domains) - 1 - Int(k.exprs.ga(r))]
-        case _:
-            return .MAYBE
-    for _ in range(nargs):
-        if k.exprs.k(above) != .PI:
-            return .MAYBE
-        above = k.exprs.gb(above)
-    if k.exprs.k(above) == .SORT and k.levels.is_not_zero(k.exprs.ga(above)):
-        return .NEVER
-    return .MAYBE
+    var level = level_of_type(k, domains, r)
+    return .NEVER if level != NONE and k.levels.is_not_zero(level) else .MAYBE
 
 
 def whnf_pi(mut k: Kernel, t: UInt32) raises Left -> UInt32:
@@ -1503,8 +1479,12 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     if n != k.vals.nargs(s0):
         return False
     walked(k, n)
+    var proofs = UInt64(0)
+    var f = head(k, t0)
+    if k.vals.k(f) == .CONST and f == head(k, s0):
+        proofs = proof_args(k, Int(k.vals.ga(f)))
     for i in range(n - 1, -1, -1):
-        if not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):
+        if not has_bit(proofs, i) and not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):
             return False
     return True
 

@@ -64,6 +64,8 @@ struct ConstInfo(Copyable, Movable):
     var makes_arity: Int
     var field_arity: Int
     var proofs: ProofKind  # whether its applications may be proofs
+    var proof_args: UInt64  # bit i: argument i is a proof, if `proof_args_known`
+    var proof_args_known: Bool
     var safety: Safety
     # inductive types
     var num_params: Int
@@ -107,6 +109,8 @@ struct ConstInfo(Copyable, Movable):
         self.makes_arity = -1
         self.field_arity = -1
         self.proofs = .NOT_KNOWN
+        self.proof_args = 0
+        self.proof_args_known = False
         self.safety = .SAFE
         self.num_params = 0
         self.num_indices = 0
