@@ -373,7 +373,7 @@ def eval_closed(mut k: Kernel, e: UInt32, root: UInt32) raises Left -> UInt32:
 
 @no_inline
 def eval_app(mut k: Kernel, e: UInt32, at: Int, root: UInt32) raises Left -> UInt32:
-    """`eval_new` for an application."""
+    """`eval` for an application that is not in its memo."""
     enter(k)
     var r: UInt32
     var base = len(k.vals.stack)

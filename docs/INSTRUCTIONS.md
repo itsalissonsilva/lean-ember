@@ -94,7 +94,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Copy arguments in one go when an application is made (12-30) | worse | no |
 | Compare the arguments of equal constructors first, and reduce two projections before computing their types (2027-01-02) | −0.05% and −0.15% | no: these pairs are many, but cheap |
 | Inline more of the functions that a profile inlines than `check`, `check_and_eval`, `app_stack` and `find`, which gave −2.8% (2027-01-02) | `closure`, +1.4%; `reduce_nat`, +0.1%; 17 others, −0.25% at best, alone or in groups | no: a profile inlines some calls of a function, `@always_inline` all |
-| Parameters, known when compiling, for flags that are constant in each call (2027-01-02) | −0.05% each, −0.4% together with a function for `eval` of applications | done; not for the root in `eval`, −0.05% |
+| Parameters, known when compiling, for flags that are constant in each call (2027-01-02) | −0.05% each, −0.4% together with a function for `eval` of applications | done, but for the root in `eval`, which saves only 0.05% more |
 | Code for hits and misses of `eval` and `check` in separate functions (12-30) | +0.3 to +1% | done: it paid once errors returned in registers |
 | No look at the root of the environment in `check_has_type` (12-30) | −0.3% | no |
 | The same base environment for closures without universe parameters (12-31) | +1% | no |
