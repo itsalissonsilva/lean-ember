@@ -202,7 +202,7 @@ checked_part() {
   python3 tests/unit/test_engine_steps.py build/mojolean-checked "$PIN/suite/good/bugs/nat-shift-huge.ndjson"
   python3 tests/unit/test_fast_left.py build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   python3 tests/unit/test_proof_args.py build/mojolean-checked --engine both
-  python3 tests/unit/test_projection_chains.py build/mojolean-checked --engine both
+  python3 tests/unit/test_projection_chains.py build/mojolean-checked --engine both --stats
   nat_tests build/mojolean-checked "$PIN/suite/good/init-prelude.ndjson"
   rm -f build/arena-results-checked.json
   python3 tests/run_arena.py --checker build/mojolean-checked --tests "$PIN/suite" --jobs "$JOBS" \

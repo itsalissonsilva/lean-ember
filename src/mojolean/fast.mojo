@@ -1210,22 +1210,30 @@ def end_of_projections(mut k: Kernel, field0: UInt32, s0: UInt32) raises Left ->
     if hit != EMPTY32:
         return hit
     var r = NONE
+    var same_end = List[UInt64]()  # other projections that end there
     var next = project(k, field0, s0)
     while next != NONE:
         charge(k, 1)  # `unsafe def x : S := ⟨x.1⟩` has no end
         r = without_eta(k, next)
-        next = NONE
         var i = head_const(k, r)
-        if i >= 0 and k.env.consts[i].field_arity >= 0:
-            var arity = k.env.consts[i].field_arity
-            var nargs = count_args(k, r)
-            if nargs >= arity:
-                var field, s = selected(k, r, i)
-                next = project(k, field, s)
-                if next != NONE and nargs > arity:
-                    next = apply_range(k, next, r, arity, nargs)
+        if i < 0:
+            break
+        var arity = k.env.consts[i].field_arity
+        var nargs = count_args(k, r)
+        if arity < 0 or nargs < arity:
+            break
+        var field, s = selected(k, r, i)
+        next = k.vals.ends.get(pair(field, s))
+        if next == EMPTY32:
+            next = project(k, field, s)
+            if next != NONE and nargs == arity:
+                same_end.append(pair(field, s))
+        if next != NONE and nargs > arity:
+            next = apply_range(k, next, r, arity, nargs)
     if r != NONE:
         k.vals.ends.put(key, r)
+        for other in same_end:
+            k.vals.ends.put(other, r)
     return r
 
 
@@ -1388,6 +1396,18 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return r
 
 
+def takes_field(mut k: Kernel, v: UInt32, i: Int) raises Left -> Bool:
+    """Whether constant `i`, applied in `v`, takes a field of an argument."""
+    return k.env.consts[i].field_arity >= 0 and count_args(k, v) >= k.env.consts[i].field_arity
+
+
+def unfold_projection(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
+    """`v` with constant `i` at its head, which takes a field, unfolded by one step."""
+    var field, s = selected(k, v, i)
+    var nargs = count_args(k, v)
+    return apply_range(k, k.vals.proj(field, s), v, k.env.consts[i].field_arity, nargs)
+
+
 @no_inline
 def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     """`unfold_definition` for a value with the definition `i` at its head."""
@@ -1402,7 +1422,7 @@ def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
             var field, s = selected(k, v, i)
             var r = end_of_projections(k, field, s)
             if r == NONE:
-                r = k.vals.proj(field, s)
+                return unfold_projection(k, v, i)
             return r if nargs == arity else apply_range(k, r, v, arity, nargs)
     var root = root(k, i, head_levels(k, v))
     var f = eval_closed_term(k, k.env.consts[i].value, root)
@@ -1711,6 +1731,11 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> 
                 if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
                     return .TRUE
                 k.vals.failure.put(key, DIFFERENT)
+        elif i == j and takes_field(k, t, i) and takes_field(k, s, i) and k.vals.failure.get(unordered(t, s)) == UNDECIDED:
+            # Their structures take long to compare, so perhaps also to evaluate: do that step by step.
+            t = whnf_core(k, unfold_projection(k, t, i), True)
+            s = whnf_core(k, unfold_projection(k, s, i), True)
+            return ReductionStatus.of(quick_is_def_eq(k, t, s))
     if j < 0 and unfold_t and is_final(k, s):  # no step before the last one can settle it
         t = whnf(k, t)
     elif i < 0 and unfold_s and is_final(k, t):

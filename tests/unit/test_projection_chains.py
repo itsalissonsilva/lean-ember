@@ -3,7 +3,10 @@
 chain of projections it goes through.
 
     python3 tests/unit/test_projection_chains.py CHECKER [OPTION...]
+
+With `--stats`, for a CHECKER_WITH_STATS, the fast engine must accept what is equal by itself.
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -114,13 +117,38 @@ def far_variables(x, right):
     x.field(x.binders(2, x.app(F0, *[x.bvar(1)] * 41, x.bvar(0))), x.app(F0, *right(x)))
 
 
-def endless(x):
-    """`unsafe def e : H := H.mk (op e)`: its chain has no end, and `op e m n` is `op e m n`, but not
-    found to be `op e n m`."""
-    e = x.name("e")
-    x.defn(e, x.H, x.app(x.h_mk, x.app(x.op, x.const(e))))
-    x.rows[-1]["def"]["safety"] = "unsafe"
-    return x.app(x.op, x.const(e))
+def more_in_the_chain(x, other):
+    """The fields of two instances are `K.op3 k m` and `K.op3 k other`: the chain goes on with arguments."""
+    op3 = x.fun(x.N, x.op2)
+    K, k_mk = gen.structure(x, "K", [op3], x.lnum(1))
+    take = x.define("op3", x.fun(K, op3), x.lam(x.b, K, x._proj(x.name("K"), 0, x.bvar(0))))
+    g = x.axiom_("g", op3)
+    k = x.define("k", K, x.app(k_mk, g))
+    left, right = (x.app(x.inst(x.app(take, k, a), name), x.i) for a, name in ((x.m, "inst"), (other, "inst'")))
+    x.same(x.app(x.op, left, x.m, x.n), x.app(x.op, right, x.m, x.n))
+    x.same(x.app(take, k, x.m, x.m, x.n), x.app(g, x.m, x.m, x.n))
+
+
+def both_instances(x, j):
+    """`op (inst i) m n = op (inst j) m n`."""
+    inst = x.inst(under_eta(x, 1, 0))
+    x.same(*(x.app(x.op, x.app(inst, a), x.m, x.n) for a in (x.i, j)))
+
+
+def repeated(x, type_, name, times):
+    """A function that applies `type_`'s identity 2^times times."""
+    f = x.define(f"{name}0", x.fun(type_, type_), x.lam(x.b, type_, x.bvar(0)))
+    for k in range(times):
+        f = x.define(f"{name}{k + 1}", x.fun(type_, type_), x.lam(x.b, type_, x.app(f, x.app(f, x.bvar(0)))))
+        gen._set_height(x, k + 1)
+    return f
+
+
+def large_structures(x):
+    """`op (F (S c)) = op (F (S (G c)))`, where `F` takes 2^40 steps to evaluate, and `G c = c` some 2^10."""
+    F, G, c = repeated(x, x.H, "F", 40), repeated(x, x.N, "G", 10), x.axiom_("c", x.N)
+    S = x.define("S", x.fun(x.N, x.H), x.lam(x.b, x.N, x.app(x.h_mk, x.binders(2, x.bvar(2)))))
+    x.same(*(x.app(x.op, x.app(F, x.app(S, a))) for a in (c, x.app(G, c))), x.op2)
 
 
 I, MN = lambda x: x.app(x.mul, x.i), lambda x: (x.m, x.n)
@@ -152,6 +180,10 @@ CASES = {
     "three structures, another field": (False, lambda x: three(x, x.add)),
     "two instances": (True, lambda x: two_instances(x, x.j)),
     "two instances, as if the same": (False, lambda x: two_instances(x, x.i)),
+    "both instances": (False, lambda x: both_instances(x, x.j)),
+    "arguments in the chain": (True, lambda x: more_in_the_chain(x, x.m)),
+    "another argument in the chain": (False, lambda x: more_in_the_chain(x, x.n)),
+    "large structures": (True, large_structures),
     "many arguments": (True, lambda x: far_variables(x, lambda x: [x.m] * 41 + [x.n])),
     "many arguments, another one": (False, lambda x: far_variables(x, lambda x: [x.n] + [x.m] * 40 + [x.n])),
 }
@@ -167,6 +199,8 @@ def main(checker, *options):
             r = subprocess.run([checker, *options, path], capture_output=True, text=True, timeout=60)
             if r.returncode != (0 if equal else 1):
                 sys.exit(f"{name}: exit {r.returncode}\n{r.stdout}{r.stderr}")
+            if equal and "--stats" in options and not re.search(r" fast_left 0\b", r.stdout + r.stderr):
+                sys.exit(f"{name}: left to the base engine\n{r.stdout}{r.stderr}")
     print(f"Chains of projections: {len(CASES)} cases passed")
 
 
