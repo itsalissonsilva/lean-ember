@@ -168,8 +168,8 @@ enum TableName(Equatable, TrivialRegisterPassable):
 
 
 struct Table[T: TrivialRegisterPassable, name: TableName](Movable, Sized):
-    """A list. With `CONSTANT_ADDRESSES` it grows in place, and a process can have only one of each
-    name at a time."""
+    """A list. With `CONSTANT_ADDRESSES` it grows in place, and only one of each name can have
+    elements at a time in a process."""
 
     var list: List[Self.T]  # its elements, without constant addresses
     var count: Int  # with them: how many it has,
@@ -187,6 +187,7 @@ struct Table[T: TrivialRegisterPassable, name: TableName](Movable, Sized):
     @no_inline
     def _grow(mut self):
         """Double its memory."""
+        comptime assert _FIRST_BYTES % size_of[Self.T]() == 0, "the memory would not end with an element"
         var bytes = self.room * size_of[Self.T]()
         var more = max(bytes, _FIRST_BYTES)
         var end = Self.name.address() + bytes
@@ -194,7 +195,7 @@ struct Table[T: TrivialRegisterPassable, name: TableName](Movable, Sized):
         if bytes + more > _TABLE_BYTES:
             abort("a table is full")
         if Int(mmap(_address(end), c_size_t(more), PROT_READ | PROT_WRITE, flags, -1, 0)) != end:
-            abort("out of memory")
+            abort("could not map the memory of a table")
         if more >= HUGE_MIN:
             _ask(end, more)
         self.room = (bytes + more) // size_of[Self.T]()

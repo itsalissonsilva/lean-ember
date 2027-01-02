@@ -50,7 +50,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | Follow a lambda and its type together | −1% on a slice of Mathlib | −1.8%; with nested Pis, −2.1% |
 | Turn definitions unfolded often into rules with compiled results | −1.6%, then −1.6% | no |
 | **Cheaper steps** | | |
-| Tables and nodes at constant addresses, ids that are offsets, records of 32 bytes, errors that don't pass through each call | −34% and −24%, with others | lists, reached through pointers |
+| Tables and nodes at constant addresses, ids that are offsets, records of 32 bytes, errors that don't pass through each call | −34% and −24%, with others | the lists read most, on Linux x86: −1.2% |
 | Find the first record made from another through it, without a table | −1.8%; nothing for argument lists | was so for environments, until they moved to a stack |
 | The type and the value of a term with one key | one table for both was worse | the type's entry also has the value: −1.4% |
 | Load, hash and compare several values at once | part of −34% with 4; −7% with 16, by AVX-512 | 8, in environments and memos |
@@ -76,7 +76,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | done for proofs: −7.7% |
 | Skip arguments that a definition does not read, as the next step would anyway (2027-01-02) | +0.2%; +1.6% with those passed on to others that don't | no |
 | The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | done: −0.2%; −1% on `init`. If the other side is a type, a function or a constructor application, but not of Nat or Bool: one step may settle those |
-| Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | done on Linux x86, with first copies too: −1.2%. Each grows in place, as reserving all its addresses at once fails under `ulimit -v`. Not at 2^44, where Mojo's allocator takes memory at random: 2.5% of the runs crashed |
+| Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | done on Linux x86, with first copies too: −1.2% (−1.5% without checks for room, but reserving all addresses at once fails under `ulimit -v`). Not at 2^44, where Mojo's allocator takes memory at random: 2.5% of the runs crashed |
 | The same with the stack of values, and with the environments (2027-01-01) | 0.9% and 2% worse than without them | no |
 | The same ranges reserved at any address (2027-01-01) | +3.8% | no |
 | Compare several binders at once, without closures between them (12-31) | −0.5% | no |
