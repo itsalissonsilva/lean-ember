@@ -950,6 +950,28 @@ def same_type_arguments(bad):
     return x
 
 
+def nested_domain(bad):
+    """`fun (x : A) (y : B) => x` has not type `A → A → A`: the domain of each of several nested lambdas
+    is compared with the expected one, not only the first."""
+    x = Export()
+    b, A, B = x.name("x"), x.const(x.name("A")), x.const(x.name("B"))
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    x.axiom(x.name("B"), x.sort(x.lnum(1)))
+    x.defn(x.name("f"), x.pi(b, A, x.pi(b, A, A)), x.lam(b, A, x.lam(b, B if bad else A, x.bvar(1))))
+    return x
+
+
+def nested_sort(bad, outer):
+    """`A → (B : Type) → A` is in `Type 1`, not in `Type`, and so is `(B : Type) → A → A`: the sort of
+    several nested Pis takes in each of their domains."""
+    x = Export()
+    b, A = x.name("x"), x.const(x.name("A"))
+    x.axiom(x.name("A"), x.sort(x.lnum(1)))
+    a, B = (x.sort(x.lnum(1)), A) if outer else (A, x.sort(x.lnum(1)))
+    x.defn(x.name("T"), x.sort(x.lnum(1 if bad else 2)), x.pi(b, a, x.pi(b, B, A)))
+    return x
+
+
 def missing_level(bad, field):
     """`unsafe def T : Type := S`, where `S.{u}` needs a universe argument, is checked at the end of the
     file, so `g` unfolds it first: to project `x : T`, or to compare two of them if `S` has no field."""
@@ -1718,7 +1740,7 @@ def impredicative_large(bad):
 def stuck_type(relevant):
     """An export with `T : W → Sort`, for a structure `W : Prop` with a proof `a : A`, that unfolds to a type
     `R` on `W.mk a` but is stuck on the axiom `h : W`. By proof irrelevance `T h` and `T (W.mk a)` are equal,
-    and so are `T (W.mk a)` and `R`, but not `T h` and `R`: the checker, like Lean, does not find that. So
+    and so are `T (W.mk a)` and `R`, but not `T h` and `R`: the checker, like Lean up to 4.36, does not find that. So
     two terms of different types get compared. `R` is a proposition `Q` with a proof `q`, or with `relevant`
     a structure `U` without fields. Returns the export, `R`, its element, `T (W.mk a)` and `T h`."""
     x = Export()
@@ -1748,14 +1770,37 @@ def stuck_type(relevant):
 
 def compared_types(bad, relevant):
     """Terms of different types are not equal by proof irrelevance, by structure eta or because their type has one
-    element. The bad test proves `c s` with a proof of `c r`, where `s : T h` and `r : R` (see stuck_type)."""
+    element. The bad test proves `c s` with a proof of `c r`, where `s : T h` and `r : R` (see stuck_type). A
+    definition hides the type of `c`: proofs are not compared if it shows that they are proofs."""
     x, R, r, T_mk, T_h = stuck_type(relevant)
     b, prop = x.name("x"), x.sort(0)
-    x.axiom(x.name("c"), x.pi(b, T_mk, prop))
+    x.defn(x.name("C"), x.sort(x.lnum(1)), x.pi(b, T_mk, prop))
+    x.axiom(x.name("c"), x.const(x.name("C")))
     x.axiom(x.name("s"), T_h if bad else T_mk)
     c = x.const(x.name("c"))
     x.axiom(x.name("w"), x.app(c, r))
     x.thm(x.name("bad" if bad else "good"), x.app(c, x.const(x.name("s"))), x.const(x.name("w")))
+    return x
+
+
+def proof_arguments(bad):
+    """Arguments of a constant that are proofs by its type are not compared. In the bad test they are values of
+    `Pick.{0, 1} P N`, which unfolds to `N : Type`; in the good test, proofs of `Pick.{1, 0} N P`."""
+    x = Export()
+    b, one, u, v = x.name("x"), x.lnum(1), x.name("u"), x.name("v")
+    su, sv = x.sort(x.lparam(u)), x.sort(x.lparam(v))
+
+    def axiom(n, type_):
+        x.axiom(x.name(n), type_)
+        return x.const(x.name(n))
+
+    P, N = axiom("P", x.sort(0)), axiom("N", x.sort(one))
+    x.defn(x.name("Pick"), x.pi(b, su, x.pi(b, sv, sv)), x.lam(b, su, x.lam(b, sv, x.bvar(0))), [u, v])
+    pick = lambda first, second, *types: x.app(x.const(x.name("Pick"), first, second), *types)
+    T = pick(0, one, P, N) if bad else pick(one, 0, N, P)
+    left, right = axiom("left", T), axiom("right", T)
+    c = axiom("c", x.pi(b, T, x.sort(0)))
+    x.thm(x.name("bad" if bad else "good"), x.app(c, left), axiom("h", x.app(c, right)))
     return x
 
 
@@ -2009,6 +2054,9 @@ TESTS = {
     "untaken-branch": untaken_branch,
     "unit-like-cache": lambda bad, prelude: unit_like_cache(bad),
     "same-type-arguments": lambda bad, prelude: same_type_arguments(bad),
+    "nested-domain": lambda bad, prelude: nested_domain(bad),
+    "nested-sort": lambda bad, prelude: nested_sort(bad, False),
+    "nested-sort-outer": lambda bad, prelude: nested_sort(bad, True),
     "missing-level-projection": lambda bad, prelude: missing_level(bad, True),
     "missing-level-unit-like": lambda bad, prelude: missing_level(bad, False),
     "pi-domains": lambda bad, prelude: pi_domains(bad),
@@ -2050,6 +2098,7 @@ TESTS = {
     "quot-kind": quot_kind,
     "proof-of-other-proposition": lambda bad, prelude: compared_types(bad, False),
     "unit-like-of-other-type": lambda bad, prelude: compared_types(bad, True),
+    "proof-arguments": lambda bad, prelude: proof_arguments(bad),
     "inferred-then-checked": lambda bad, prelude: inferred_then_checked(bad),
     "is-rec-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isRec", True),
     "is-reflexive-flag": lambda bad, prelude: inductive_flag(bad, prelude, "isReflexive", True),

@@ -237,6 +237,7 @@ struct ValueStore(Movable):
     var checked_closed: U32Scratch  # as `typed`, for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
     var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
+    var ends: U64Scratch  # (field, structure) -> `end_of_projections`
     var wasted: Int  # steps of this declaration in comparisons of arguments without an answer
     var stack: List[UInt32]  # arguments waiting to be applied, the first one on top; also scratch space above a saved `base`
     var pending: List[UInt32]  # arguments waiting to be checked, the first one on top
@@ -266,6 +267,7 @@ struct ValueStore(Movable):
         self.checked_closed = U32Scratch()
         self.equal = U64Scratch()
         self.failure = U64Scratch()
+        self.ends = U64Scratch()
         self.wasted = 0
         self.stack = List[UInt32]()
         self.pending = List[UInt32]()
@@ -320,6 +322,7 @@ struct ValueStore(Movable):
         self.checked_closed.clear()
         self.equal.clear()
         self.failure.clear()
+        self.ends.clear()
         self.roots.append(0)  # OWN_ROOT
         _ = self.sort(0)  # UNREAD
 
@@ -394,6 +397,7 @@ struct ValueStore(Movable):
         for i in reversed(range(start, end)):
             self.stack.append(self.arg(v, i))
 
+    @always_inline
     def app_stack(mut self, f0: UInt32, base: Int) -> UInt32:
         """`f0`, not a lambda, applied to the arguments on the stack above `base`, removing them."""
         var f = f0

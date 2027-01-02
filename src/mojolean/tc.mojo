@@ -29,6 +29,10 @@ from mojolean.bignat import (
 )
 
 
+# `makes_proofs` and `find_proof_args` read no longer types: many constants may share one.
+comptime MAX_BINDERS = 256
+
+
 enum LBool(Equatable, TrivialRegisterPassable):
     """The answer of a comparison that may leave the question open."""
 
@@ -1111,15 +1115,108 @@ def quick_is_def_eq(mut k: Kernel, t: UInt32, s: UInt32) raises -> LBool:
     return .UNDEF
 
 
+def level_of_type(k: Kernel, domains: List[UInt32], type: UInt32) -> UInt32:
+    """The universe level of `type`, a constant or variable with or without arguments, under binders
+    with these `domains`. NONE if the declared types do not show it."""
+    var head = type
+    var nargs = 0
+    while k.exprs.k(head) == .APP:
+        head = k.exprs.ga(head)
+        nargs += 1
+        if nargs > MAX_BINDERS:
+            return NONE
+    var above: UInt32  # the type of `head`
+    var i = -1
+    match k.exprs.k(head):
+        case .CONST:
+            i = k.env.find(k.exprs.ga(head))
+            if i < 0:
+                return NONE
+            above = k.env.consts[i].type
+        case .BVAR:
+            above = domains[len(domains) - 1 - Int(k.exprs.ga(head))]
+        case _:
+            return NONE
+    for _ in range(nargs):
+        if k.exprs.k(above) != .PI:
+            return NONE
+        above = k.exprs.gb(above)
+    if k.exprs.k(above) != .SORT:
+        return NONE
+    var level = k.exprs.ga(above)
+    while k.levels.k(level) == .IMAX:  # zero if and only if its right side is
+        level = k.levels.gb(level)
+    if i >= 0 and k.levels.k(level) == .PARAM:  # as in `autoParam.{0} p`
+        ref lparams = k.env.consts[i].lparams
+        var levels = k.exprs.gb(head)
+        if len(lparams) != k.lls.size(levels):
+            return NONE
+        for j in range(len(lparams)):
+            if lparams[j] == k.levels.ga(level):
+                return k.lls.at(levels, j)
+    return level
+
+
+def proof_args(mut k: Kernel, i: Int) -> UInt64:
+    """The arguments of constant `i`, as bits, that are proofs by its declared type, whatever the other
+    arguments and the universes are. They need not be compared, as in Lean's kernel since
+    https://github.com/leanprover/lean4/pull/17715: if the others are equal in two applications,
+    these prove the same proposition."""
+    if not k.env.consts[i].proof_args_known:
+        var found = find_proof_args(k, k.env.consts[i].type)
+        k.env.consts[i].proof_args = found
+        k.env.consts[i].proof_args_known = True
+    return k.env.consts[i].proof_args
+
+
+def find_proof_args(k: Kernel, type: UInt32) -> UInt64:
+    if k.exprs.has_loose(type):  # not checked yet: another worker will reject it
+        return 0
+    var found = UInt64(0)
+    var domains = List[UInt32]()
+    var r = type
+    while k.exprs.k(r) == .PI and len(domains) < 64:
+        var n = len(domains)
+        var d = k.exprs.ga(r)
+        while k.exprs.k(d) == .PI and len(domains) < MAX_BINDERS:
+            domains.append(k.exprs.ga(d))
+            d = k.exprs.gb(d)
+        var level = level_of_type(k, domains, d)
+        if level != NONE and k.levels.is_always_zero(level):
+            found |= UInt64(1) << UInt64(n)
+        domains.shrink(n)
+        domains.append(k.exprs.ga(r))
+        r = k.exprs.gb(r)
+    return found
+
+
+def has_bit(bits: UInt64, i: Int) -> Bool:
+    return i < 64 and (bits >> UInt64(i)) & 1 == 1
+
+
+def proof_args_of(mut k: Kernel, f: UInt32, g: UInt32) -> UInt64:
+    """`proof_args` if `f` and `g`, which are definitionally equal, are the same constant."""
+    if k.exprs.k(f) != .CONST or k.exprs.k(g) != .CONST or k.exprs.ga(f) != k.exprs.ga(g):
+        return 0
+    var i = k.env.find(k.exprs.ga(f))
+    return proof_args(k, i) if i >= 0 else 0
+
+
 def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises -> Bool:
+    """Whether two applications of definitionally equal functions have equal arguments."""
+    var i = k.exprs.app_nargs(t0)
+    if i != k.exprs.app_nargs(s0):
+        return False
+    var proofs = proof_args_of(k, k.exprs.app_fn(t0), k.exprs.app_fn(s0))
     var t = t0
     var s = s0
-    while k.exprs.k(t) == .APP and k.exprs.k(s) == .APP:
-        if not is_def_eq(k, k.exprs.gb(t), k.exprs.gb(s)):
+    while i > 0:
+        i -= 1
+        if not has_bit(proofs, i) and not is_def_eq(k, k.exprs.gb(t), k.exprs.gb(s)):
             return False
         t = k.exprs.ga(t)
         s = k.exprs.ga(s)
-    return k.exprs.k(t) != .APP and k.exprs.k(s) != .APP
+    return True
 
 
 def levels_equiv_counted(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:
@@ -1225,10 +1322,11 @@ def is_def_eq_app(mut k: Kernel, t: UInt32, s: UInt32) raises -> Bool:
         return False
     if not is_def_eq(k, k.exprs.app_fn(t), k.exprs.app_fn(s)):
         return False
+    var proofs = proof_args_of(k, k.exprs.app_fn(t), k.exprs.app_fn(s))
     var ta = k.exprs.app_args(t)
     var sa = k.exprs.app_args(s)
     for i in range(len(ta)):
-        if not is_def_eq(k, ta[i], sa[i]):
+        if not has_bit(proofs, i) and not is_def_eq(k, ta[i], sa[i]):
             return False
     return True
 

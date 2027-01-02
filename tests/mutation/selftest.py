@@ -18,7 +18,8 @@ Mutants:
 Each mutant is built from a copy of src/ and run on every bad/ test, then on the quick good
 tests listed in tests/mutation/quick-good.txt and the good tests in tests/extra. The tests in
 tests/extra, written for rules no Arena bad test reaches (see tests/extra/gen.py), join the
-suite as extra/bad/... and extra/good/.... Each mutant is classed as:
+suite as extra/bad/... and extra/good/.... A mutant with a `unit` runs only that script of
+tests/unit, and is killed if it fails. Each mutant is classed as:
   * killed:      some bad test is accepted (exit 0): the suite depends on the rule;
   * breaks-good: some quick good test is rejected or crashes: the mutant is caught, but by
                  the good tests; no bad test pins the rule (it is not a pure weakening);
@@ -268,6 +269,11 @@ def evaluate(mutant: dict, files: dict, bad: list, good: list, args, mojo: str, 
                 res[kind][name] = [code, msg]
                 res["secs_by_test"][name] = round(secs, 3)
         res["status"] = "control"
+    elif "unit" in mutant:
+        script = ROOT / "tests" / "unit" / mutant["unit"]
+        p = subprocess.run([sys.executable, str(script), str(exe), "--engine", "fast"], capture_output=True, text=True)
+        res["status"] = "killed" if p.returncode == 1 else "survived"
+        res["killers"] = [mutant["unit"]] * (p.returncode == 1)
     else:
         stop = not args.all_killers
         options = ("--engine", "fast" if mutant["id"].startswith("fast-") else "base")

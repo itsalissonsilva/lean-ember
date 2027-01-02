@@ -141,7 +141,7 @@ def hash_by_products(values: Values, x: UInt64) -> UInt64:
 comptime SPACE = 1 << 21
 """Words of both stacks."""
 comptime CONTEXT = 1 << 16
-"""Where the context starts. It has room for a variable for each level of recursion. The other stack
+"""Where the context starts. It has room for the variables of each level of recursion. The other stack
 starts at the end of the space and stops here."""
 comptime MARGIN = 8 * NEAR
 """Words left free at both ends of a stack, since blocks are read and written whole."""
@@ -323,6 +323,7 @@ struct Environments(Movable):
         self.scratch(1).unsafe_store(values)
         return self.find(1, root)
 
+    @always_inline
     def find(mut self, n: Int, root: UInt32) -> UInt32:
         """The environment with the `n` blocks written to `scratch(n)`."""
         var new = self.scratch(n)

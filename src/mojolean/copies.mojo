@@ -55,9 +55,8 @@ struct Shape(TrivialRegisterPassable):
     @always_inline
     def tag(self) -> UInt32:
         """31 bits of its hash: not the tag of an empty slot."""
-        var h = (self.a * 0x9E3779B97F4A7C15) ^ self.b
-        h = ((h ^ (h >> 32)) * 0xBF58476D1CE4E5B9) ^ self.c
-        h = (h ^ (h >> 32)) * 0x9E3779B97F4A7C15
+        # Each part has its own factor: the ids in two of them may grow in step
+        var h = self.a * 0x9E3779B97F4A7C15 + self.b * 0xC2B2AE3D27D4EB4F + self.c * 0xBF58476D1CE4E5B9
         return (h >> 33).cast[DType.uint32]()
 
 
@@ -93,12 +92,27 @@ struct Copies(Movable):
             var info = exprs.at(e).info
             if info < ONE_LOOSE or exprs.reads(e) & MANY != 0:
                 push(self.first, e)
-            elif info & KIND_MASK == ExprKind.BVAR.bits():
+            else:
+                push(self.first, self._first(exprs, e, ExprKind.of(info)))
+
+    @always_inline
+    def _first(mut self, exprs: ExprStore, e: UInt32, kind: ExprKind) -> UInt32:
+        """The first copy of `e`, which is of this kind and has loose variables."""
+        match kind:
+            case .APP:
+                return self._find[.APP](exprs, e)
+            case .LAM:
+                return self._find[.LAM](exprs, e)
+            case .PI:
+                return self._find[.PI](exprs, e)
+            case .LET:
+                return self._find[.LET](exprs, e)
+            case .PROJ:
+                return self._find[.PROJ](exprs, e)
+            case .BVAR | .FVAR | .SORT | .CONST | .NAT | .STR:
                 if self.variable == EMPTY32:
                     self.variable = e
-                push(self.first, self.variable)
-            else:
-                push(self.first, self._find(exprs, e))
+                return self.variable
 
     @always_inline
     def _part(self, exprs: ExprStore, x: UInt32, reads: UInt32) -> UInt64:
@@ -112,24 +126,24 @@ struct Copies(Movable):
         return UInt64(self.first.unsafe_get(Int(x))) << 32 | UInt64(places(exprs.reads(x) >> 1, reads))
 
     @always_inline
-    def _shape(self, exprs: ExprStore, e: UInt32) -> Shape:
-        """The `Shape` of an expression with operands. That of another kind may be the same."""
+    def _shape[kind: ExprKind](self, exprs: ExprStore, e: UInt32) -> Shape:
+        """The `Shape` of `e`, which is of this kind. One of another kind may have the same."""
         ref node = exprs.at(e)
-        var kind = node.info & KIND_MASK
         var reads = exprs.reads(e)
-        if kind == ExprKind.APP.bits():
+        comptime if kind == .APP:
             return Shape(self._part(exprs, node.a, reads), self._part(exprs, node.b, reads), 0)
-        if kind == ExprKind.LET.bits():
+        elif kind == .LET:
             var body = self._body(exprs, node.c, reads)
             return Shape(self._part(exprs, node.a, reads), self._part(exprs, node.b, reads), body)
-        if kind == ExprKind.PROJ.bits():
+        elif kind == .PROJ:
             return Shape(UInt64(node.a) << 32 | UInt64(node.b), UInt64(self.first.unsafe_get(Int(node.c))), 1)
-        return Shape(self._part(exprs, node.a, reads), self._body(exprs, node.b, reads), UInt64(kind))
+        else:
+            return Shape(self._part(exprs, node.a, reads), self._body(exprs, node.b, reads), UInt64(kind.bits()))
 
     @always_inline
-    def _find(mut self, exprs: ExprStore, e: UInt32) -> UInt32:
+    def _find[kind: ExprKind](mut self, exprs: ExprStore, e: UInt32) -> UInt32:
         """The first copy of `e`, which becomes one if there is none."""
-        var shape = self._shape(exprs, e)
+        var shape = self._shape[kind](exprs, e)
         var tag = shape.tag()
         var line_mask = len(self.slots) // LINE - 1
         var line = Int(tag) & line_mask
@@ -138,7 +152,7 @@ struct Copies(Movable):
             var same = UInt32(pack_bits[dtype=DType.uint16](words.eq(tag))) & TAGS
             while same != 0:
                 var q = slot_id(self.slots.unsafe_get(line * LINE + Int(count_trailing_zeros(same)) // 2))
-                if (exprs.at(q).info ^ exprs.at(e).info) & KIND_MASK == 0 and self._shape(exprs, q).same(shape):
+                if exprs.at(q).info & KIND_MASK == kind.bits() and self._shape[kind](exprs, q).same(shape):
                     return q
                 same &= same - 1
             var empty = UInt32(pack_bits[dtype=DType.uint16](words.eq(EMPTY32))) & TAGS

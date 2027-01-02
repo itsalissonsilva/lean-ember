@@ -19,7 +19,8 @@ from mojolean.bignat import BigNat, nat_add, nat_sub
 from mojolean.values import EVAL_BITS, FAST_WHY, NOTHING, TYPE_BITS, Closed, Key, Left, ValueKind, pair
 from mojolean.tc import (
     ATTEMPT_STEPS, LBool, ReductionStatus,
-    hint_lt, is_nat_bin_op, is_non_rec_structure, levels_equiv_counted, nat_bin_op,
+    MAX_BINDERS, has_bit, hint_lt, is_nat_bin_op, is_non_rec_structure, level_of_type, levels_equiv_counted,
+    nat_bin_op, proof_args,
 )
 
 
@@ -49,11 +50,16 @@ comptime WALK = 16
 # which is kept.
 comptime MAX_UNFOLDED = 8
 
-# `makes_proofs` reads no longer types: many constants may share one.
-comptime MAX_BINDERS = 256
+# How many variables `without_eta` removes.
+comptime MAX_ETA = 16
 
 # An application with this many arguments is long: see `check_app`.
 comptime LONG_APP = 8
+
+# How many nested lambdas or Pis are checked together. The next ones are looked up first, so that a
+# term with all the ends of a long chain doesn't take the square of its length. So are closed ones,
+# which may follow many other binders.
+comptime BINDERS_AT_ONCE = 8
 
 # The steps that `compare_args` may take for a definition (`-D ARGS_STEPS`). An abbreviation is cheap
 # to unfold, so it gets fewer. After enough steps without an answer, a declaration stops trying.
@@ -632,30 +638,8 @@ def makes_proofs(k: Kernel, type: UInt32) -> ProofKind:
             return .MAYBE
     if k.exprs.k(r) == .SORT:
         return .NEVER
-    var nargs = 0
-    while k.exprs.k(r) == .APP:
-        r = k.exprs.ga(r)
-        nargs += 1
-        if nargs > MAX_BINDERS:
-            return .MAYBE
-    var above: UInt32  # the type of `r`
-    match k.exprs.k(r):
-        case .CONST:
-            var i = k.env.find(k.exprs.ga(r))
-            if i < 0:
-                return .MAYBE
-            above = k.env.consts[i].type
-        case .BVAR:
-            above = domains[len(domains) - 1 - Int(k.exprs.ga(r))]
-        case _:
-            return .MAYBE
-    for _ in range(nargs):
-        if k.exprs.k(above) != .PI:
-            return .MAYBE
-        above = k.exprs.gb(above)
-    if k.exprs.k(above) == .SORT and k.levels.is_not_zero(k.exprs.ga(above)):
-        return .NEVER
-    return .MAYBE
+    var level = level_of_type(k, domains, r)
+    return .NEVER if level != NONE and k.levels.is_not_zero(level) else .MAYBE
 
 
 def whnf_pi(mut k: Kernel, t: UInt32) raises Left -> UInt32:
@@ -737,6 +721,7 @@ def eval_here(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     return eval(k, e, k.vals.envs.context, OWN_ROOT)
 
 
+@always_inline
 def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     """The type of `e`, after checking that it is well typed. The context gives each bound
     variable a variable of its type, or its definition if a `let` binds it."""
@@ -752,6 +737,7 @@ def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     return r
 
 
+@always_inline
 def check_and_eval(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> UInt32:
     """`check`, and sets `value` to that of `e` in the context. The entry in `typed` has both."""
     if k.exprs.k(e) == .BVAR:
@@ -795,12 +781,25 @@ def check_new(mut k: Kernel, e: UInt32) raises Left -> UInt32:
             k.vals.envs.unbind()
             r = closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT)
         case .PI:
-            var d: UInt32 = EMPTY32
-            var u = check_sort(k, k.exprs.ga(e), d)
-            var x = fresh(k, d)
-            k.vals.envs.bind(x)
-            r = k.vals.sort(k.levels.imax_simp(u, check_sort(k, k.exprs.gb(e))))
-            k.vals.envs.unbind()
+            var sorts = Array[UInt32, BINDERS_AT_ONCE](uninitialized=True)
+            var body = e
+            var binders = 0
+            while (
+                k.exprs.k(body) == .PI
+                and binders < BINDERS_AT_ONCE
+                and (binders == 0 or k.exprs.has_loose(body))
+            ):
+                var d: UInt32 = EMPTY32
+                sorts[binders] = check_sort(k, k.exprs.ga(body), d)
+                k.vals.envs.bind(fresh(k, d))
+                body = k.exprs.gb(body)
+                binders += 1
+            var u = check_sort(k, body)
+            while binders > 0:
+                binders -= 1
+                u = k.levels.imax_simp(sorts.unsafe_get(binders), u)
+                k.vals.envs.unbind()
+            r = k.vals.sort(u)
         case .LET:
             check_let(k, e)
             r = check(k, k.exprs.gc(e))
@@ -943,8 +942,8 @@ def check_type(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
 
 @no_inline
 def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
-    """`check_has_type` for a lambda or `let`. A lambda is checked with the variable
-    and the type that comparing its type with `type` would use, so its body is typed once."""
+    """`check_has_type` for a lambda or `let`. Nested lambdas are followed together with their type: each
+    gets the variable that comparing both types would use, so the body is typed once."""
     if k.exprs.k(e) == .LET:
         enter(k)
         check_let(k, e)
@@ -955,20 +954,37 @@ def check_body(mut k: Kernel, e: UInt32, type: UInt32) raises Left:
     var key = NOTHING
     if checked_type(k, e, key) != EMPTY32:
         return check_type(k, e, type)
-    var t = type if k.vals.is_pi(type) else whnf(k, type)
-    if not k.vals.is_pi(t):
+    var t = type if k.vals.k(type) == .PI else whnf(k, type)
+    if k.vals.k(t) != .PI:
         return check_type(k, e, type)
     enter(k)
-    var d: UInt32 = EMPTY32
-    _ = check_sort(k, k.exprs.ga(e), d)
-    if not is_def_eq(k, domain(k, t), d):
-        raise Left("type mismatch")
     var scopes = len(k.vals.scopes)
-    var x = fresh(k, d)
-    var body_type = open(k, t, x)
-    k.vals.envs.bind(x)
-    check_has_type(k, k.exprs.gb(e), body_type)
-    k.vals.envs.unbind()
+    var top = k.vals.envs.top
+    var root = enter_env(k, k.vals.gb(t), BINDERS_AT_ONCE)
+    var body = e
+    var pi = k.vals.ga(t)
+    var binders = 0
+    while (
+        k.exprs.k(body) == .LAM
+        and k.exprs.k(pi) == .PI
+        and binders < BINDERS_AT_ONCE
+        and (binders == 0 or k.exprs.has_loose(body))
+    ):
+        var d: UInt32 = EMPTY32
+        _ = check_sort(k, k.exprs.ga(body), d)
+        if not is_def_eq(k, eval(k, k.exprs.ga(pi), k.vals.envs.top, root), d):
+            raise Left("type mismatch")
+        var x = fresh(k, d)
+        k.vals.envs.bind(x)
+        k.vals.envs.push(x)
+        body = k.exprs.gb(body)
+        pi = k.exprs.gb(pi)
+        binders += 1
+    var body_type = eval(k, pi, k.vals.envs.top, root)
+    k.vals.envs.top = top
+    check_has_type(k, body, body_type)
+    for _ in range(binders):
+        k.vals.envs.unbind()
     k.vals.scopes.shrink(scopes)
     k.vals.depth -= 1
     remember_type(k, e, key, closure(k, .LAM_TYPE, e, k.vals.envs.context, OWN_ROOT))
@@ -1174,6 +1190,79 @@ def project(mut k: Kernel, field: UInt32, s: UInt32) raises Left -> UInt32:
     return reduce_proj_core(k, field, t)
 
 
+def selected(mut k: Kernel, v: UInt32, i: Int) raises Left -> Tuple[UInt32, UInt32]:
+    """The field that constant `i`, which takes one (`field_arity`), takes in its application `v`, and of
+    what structure. `v` has enough arguments."""
+    var arity = k.env.consts[i].field_arity
+    walked(k, arity)
+    var body = k.env.consts[i].value
+    for _ in range(arity):
+        body = k.exprs.gb(body)
+    var s = k.vals.arg(v, arity - 1 - Int(k.exprs.ga(k.exprs.gc(body))))
+    return k.vals.field(k.exprs.ga(body), k.exprs.gb(body)), s
+
+
+def end_of_projections(mut k: Kernel, field0: UInt32, s0: UInt32) raises Left -> UInt32:
+    """What `field0` of `s0` is after all projections at its head, or NONE if the first one is stuck:
+    `HMul.hMul (instHMul i)` ends where `Mul.mul i` does."""
+    var key = pair(field0, s0)
+    var hit = k.vals.ends.get(key)
+    if hit != EMPTY32:
+        return hit
+    var r = NONE
+    var same_end = List[UInt64]()  # other projections that end there
+    var next = project(k, field0, s0)
+    while next != NONE:
+        charge(k, 1)  # `unsafe def x : S := ⟨x.1⟩` has no end
+        r = without_eta(k, next)
+        var i = head_const(k, r)
+        if i < 0:
+            break
+        var arity = k.env.consts[i].field_arity
+        var nargs = count_args(k, r)
+        if arity < 0 or nargs < arity:
+            break
+        var field, s = selected(k, r, i)
+        next = k.vals.ends.get(pair(field, s))
+        if next == EMPTY32:
+            next = project(k, field, s)
+            if next != NONE and nargs == arity:
+                same_end.append(pair(field, s))
+        if next != NONE and nargs > arity:
+            next = apply_range(k, next, r, arity, nargs)
+    if r != NONE:
+        k.vals.ends.put(key, r)
+        for other in same_end:
+            k.vals.ends.put(other, r)
+    return r
+
+
+def without_eta(mut k: Kernel, v: UInt32) raises Left -> UInt32:
+    """`f` if `v` is `fun x1 .. xm => f x1 .. xm`, else `v`."""
+    if k.vals.k(v) != .LAM:
+        return v
+    var body = k.vals.ga(v)
+    var m = 0
+    while k.exprs.k(body) == .LAM:
+        if m == MAX_ETA:
+            return v
+        body = k.exprs.gb(body)
+        m += 1
+    for i in range(m):
+        if k.exprs.k(body) != .APP or k.exprs.k(k.exprs.gb(body)) != .BVAR or Int(k.exprs.ga(k.exprs.gb(body))) != i:
+            return v
+        body = k.exprs.ga(body)
+    if k.exprs.reads(body) & (MANY | ((1 << UInt32(m)) - 1)) != 0:
+        return v
+    var top = k.vals.envs.top
+    var root = enter_env(k, k.vals.gb(v), m)
+    for _ in range(m):
+        k.vals.envs.push(UNREAD)
+    var r = eval(k, body, k.vals.envs.top, root)
+    k.vals.envs.top = top
+    return r
+
+
 def built_field(mut k: Kernel, field: UInt32, v: UInt32, i: Int) raises Left -> UInt32:
     """The field of the structure that constant `i` builds, applied in `v` to all its parameters."""
     var root = root(k, i, head_levels(k, v))
@@ -1307,6 +1396,18 @@ def unfold_definition(mut k: Kernel, v: UInt32) raises Left -> UInt32:
     return r
 
 
+def takes_field(mut k: Kernel, v: UInt32, i: Int) raises Left -> Bool:
+    """Whether constant `i`, applied in `v`, takes a field of an argument."""
+    return k.env.consts[i].field_arity >= 0 and count_args(k, v) >= k.env.consts[i].field_arity
+
+
+def unfold_projection(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
+    """`v` with constant `i` at its head, which takes a field, unfolded by one step."""
+    var field, s = selected(k, v, i)
+    var nargs = count_args(k, v)
+    return apply_range(k, k.vals.proj(field, s), v, k.env.consts[i].field_arity, nargs)
+
+
 @no_inline
 def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     """`unfold_definition` for a value with the definition `i` at its head."""
@@ -1318,12 +1419,10 @@ def new_unfolding(mut k: Kernel, v: UInt32, i: Int) raises Left -> UInt32:
     if arity >= 0:
         var nargs = count_args(k, v)
         if nargs >= arity:
-            walked(k, arity)
-            var body = k.env.consts[i].value
-            for _ in range(arity):
-                body = k.exprs.gb(body)
-            var x = k.vals.arg(v, arity - 1 - Int(k.exprs.ga(k.exprs.gc(body))))
-            var r = k.vals.proj(k.vals.field(k.exprs.ga(body), k.exprs.gb(body)), x)
+            var field, s = selected(k, v, i)
+            var r = end_of_projections(k, field, s)
+            if r == NONE:
+                return unfold_projection(k, v, i)
             return r if nargs == arity else apply_range(k, r, v, arity, nargs)
     var root = root(k, i, head_levels(k, v))
     var f = eval_closed_term(k, k.env.consts[i].value, root)
@@ -1466,8 +1565,12 @@ def is_def_eq_args(mut k: Kernel, t0: UInt32, s0: UInt32) raises Left -> Bool:
     if n != k.vals.nargs(s0):
         return False
     walked(k, n)
+    var proofs = UInt64(0)
+    var f = head(k, t0)
+    if k.vals.k(f) == .CONST and f == head(k, s0):
+        proofs = proof_args(k, Int(k.vals.ga(f)))
     for i in range(n - 1, -1, -1):
-        if not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):
+        if not has_bit(proofs, i) and not is_def_eq(k, k.vals.arg(t0, i), k.vals.arg(s0, i)):
             return False
     return True
 
@@ -1628,6 +1731,11 @@ def lazy_delta_step(mut k: Kernel, mut t: UInt32, mut s: UInt32) raises Left -> 
                 if levels_equiv(k, head_levels(k, t), head_levels(k, s)) and is_def_eq_args(k, t, s):
                     return .TRUE
                 k.vals.failure.put(key, DIFFERENT)
+        elif i == j and takes_field(k, t, i) and takes_field(k, s, i) and k.vals.failure.get(unordered(t, s)) == UNDECIDED:
+            # Their structures take long to compare, so perhaps also to evaluate: do that step by step.
+            t = whnf_core(k, unfold_projection(k, t, i), True)
+            s = whnf_core(k, unfold_projection(k, s, i), True)
+            return ReductionStatus.of(quick_is_def_eq(k, t, s))
     if j < 0 and unfold_t and is_final(k, s):  # no step before the last one can settle it
         t = whnf(k, t)
     elif i < 0 and unfold_s and is_final(k, t):
