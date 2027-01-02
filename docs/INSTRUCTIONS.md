@@ -103,4 +103,6 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Typed errors in the reader (12-31) | 1% at most | no |
 | A table of layouts to check and gather the two numbers of an application line, as in lojok (2027-01-02) | nothing | no. What paid was to store applications in runs, without a look at the room for each, and fewer steps to find their copies: −3.1% |
 | Find the copies of an application as its line is read (2027-01-02) | −1%, but +1.5% cycles or more | no: with more work between its reads of the table, the processor no longer waits for two at once |
+| Read functions and function types in the same runs as applications, which makes the runs 40 lines long, not 7 (2027-01-02) | nothing | no |
+| Call a separate function for what `eval` does not find, by kind, and for terms with far variables (2027-01-02) | +0.2%; −0.3% on `init` | no |
 | Sessions of 2^22 or 2^23 values (2027-01-02) | −1.5% and −1.8%, with the same time and 21% and 45% more memory; larger memos, −0.5% more at most | no |
