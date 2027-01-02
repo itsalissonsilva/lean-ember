@@ -123,7 +123,7 @@ struct Key(TrivialRegisterPassable):
 
     var values: Values  # of the variables that it reads, in order
     var term: UInt32  # its first copy
-    var root: UInt32  # of its universe parameters; in `typed`, `ValueStore.epoch`
+    var root: UInt32  # of its universe parameters; in `typed`, `typed_root`
     var value: UInt32
     var term_value: UInt32  # in `typed`: the value of the term, EMPTY32 if not computed
 
@@ -231,7 +231,8 @@ struct ValueStore(Movable):
     var evaluated: List[Key]  # terms -> value
     var closed: List[Closed]  # the same for terms without loose variables
     var typed: List[Key]  # terms that are well typed -> type and value
-    var epoch: UInt32  # the root in `typed`: changes with what decides which terms are well typed
+    var params: UInt32  # `param_set` of the declaration: the root in `typed` for terms with universe parameters
+    var param_sets: U64Scratch  # (set, name) -> the set with this name too
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
     var checked_closed: U32Scratch  # as `typed`, for terms well typed in every declaration
@@ -261,7 +262,8 @@ struct ValueStore(Movable):
         self.evaluated = List[Key](length=1, fill=NOTHING)
         self.typed = List[Key](length=1, fill=NOTHING)
         self.closed = List[Closed](length=1, fill=Closed(EMPTY_SLOT, 0))
-        self.epoch = 0
+        self.params = 0
+        self.param_sets = U64Scratch()
         self.level = U64Scratch()
         self.levels = U64Scratch()
         self.checked_closed = U32Scratch()
@@ -293,9 +295,9 @@ struct ValueStore(Movable):
         if limit < self.limit or len(self.roots) == 0 or self.cells.size() + len(self.args) // 8 > MAX_VALUES:
             self.clear()
         if safety != self.safety or lparams != self.lparams:
-            self.epoch += 1
             self.lparams = lparams.copy()
             self.safety = safety
+            self.params = self.param_set()
         self.limit = limit
         self.counted = self.size()
 
@@ -304,6 +306,27 @@ struct ValueStore(Movable):
         """How many values and environments there are, for the budget of steps. Four arguments
         count as one, about the work of copying them."""
         return self.cells.size() + self.envs.size() + len(self.args) // 4
+
+    def param_set(mut self) -> UInt32:
+        """A number for the universe parameters of the declaration, in any order, and its safety. It is 0
+        for a safe one without any."""
+        var r: UInt32
+        match self.safety:
+            case .SAFE:
+                r = 0
+            case .UNSAFE:
+                r = 1
+            case .PARTIAL:
+                r = 2
+        var names = self.lparams.copy()
+        sort(names)
+        for name in names:
+            var longer = self.param_sets.get(pair(r, name))
+            if longer == EMPTY32:
+                longer = UInt32(self.param_sets.count) + 3
+                self.param_sets.put(pair(r, name), longer)
+            r = longer
+        return r
 
     def clear(mut self):
         """Drop every value."""

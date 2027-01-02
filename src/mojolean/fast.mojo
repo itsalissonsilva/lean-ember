@@ -695,6 +695,12 @@ def in_every_declaration(k: Kernel, e: UInt32) -> Bool:
 
 
 @always_inline
+def typed_root(k: Kernel, e: UInt32) -> UInt32:
+    """What decides whether `e` is well typed, besides the values of its variables."""
+    return 0 if k.safety == .SAFE and not k.exprs.has_lparam(e) else k.vals.params
+
+
+@always_inline
 def checked_type(mut k: Kernel, e: UInt32, mut key: Key) raises Left -> UInt32:
     """The type of `e` if it is known to be well typed in the context, else EMPTY32. Sets `key` to
     what `remember_type` takes."""
@@ -702,7 +708,7 @@ def checked_type(mut k: Kernel, e: UInt32, mut key: Key) raises Left -> UInt32:
         var t = k.vals.checked_closed.get(e)
         if t != EMPTY32 or k.safety == .SAFE:
             return t
-    key = key_of(k, e, k.vals.envs.context, k.vals.epoch)
+    key = key_of(k, e, k.vals.envs.context, typed_root(k, e))
     ref known = k.vals.typed.unsafe_get(key.slot(TYPE_BITS))
     return known.value if known.same(key) else EMPTY32
 
@@ -747,7 +753,7 @@ def check_and_eval(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> U
         var type = check(k, e)
         value = eval_here(k, e)
         return type
-    var key = key_of(k, e, k.vals.envs.context, k.vals.epoch)
+    var key = key_of(k, e, k.vals.envs.context, typed_root(k, e))
     var slot = key.slot(TYPE_BITS)
     ref known = k.vals.typed.unsafe_get(slot)
     if known.same(key):
