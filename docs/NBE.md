@@ -10,8 +10,8 @@ It checks declarations on values.
 Values and memos are kept from one declaration to the next, in *sessions*. What they say stays
 true, since later declarations see more constants, never fewer. The exception is which terms are
 well typed: that also depends on the declaration's universe parameters and on whether it is
-safe, so only closed terms without universe parameters, checked in a safe declaration, are
-remembered for all. A session ends at the first declaration that starts with over `MAX_VALUES`
+safe, so both are in the key, but for terms without universe parameters in safe declarations
+(`typed_root`). A session ends at the first declaration that starts with over `MAX_VALUES`
 values (2 million), where eight arguments count as one. Each `--jobs` worker has its own.
 
 The values of the variables in scope are on a stack (`environments.mojo`), the newest one first, so

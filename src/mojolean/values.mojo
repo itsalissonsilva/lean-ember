@@ -21,7 +21,7 @@ LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no e
 from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.environments import NEAR, NO_VALUE, NOT_KNOWN, OWN_ROOT, Environments, Values, hash_values
-from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Scratch, U64Scratch, grown, slot_id, slot_of, slot_tag
+from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U64Scratch, grown, slot_id, slot_of, slot_tag
 from mojolean.pages import filled, make_room, push, with_capacity
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
@@ -243,8 +243,7 @@ struct ValueStore(Movable):
     var scopes: List[UInt32]  # of the binders that are open, the types of their variables
     var depth: Int  # of recursion
     var counted: Int  # values and environments already counted as steps
-    # the last declaration: what decides which terms are well typed, and the constants it could see
-    var limit: Int
+    var limit: Int  # the constants that the last declaration could see
     var eager: Bool  # as `Kernel.eager_reduce`
 
     def __init__(out self):
