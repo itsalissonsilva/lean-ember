@@ -55,7 +55,8 @@ struct Shape(TrivialRegisterPassable):
     @always_inline
     def tag(self) -> UInt32:
         """31 bits of its hash: not the tag of an empty slot."""
-        var h = self.a * 0x9E3779B97F4A7C15 + (self.b ^ (self.c << 1)) * 0xC2B2AE3D27D4EB4F
+        # Each part has its own factor: the ids in two of them may grow in step
+        var h = self.a * 0x9E3779B97F4A7C15 + self.b * 0xC2B2AE3D27D4EB4F + self.c * 0xBF58476D1CE4E5B9
         return (h >> 33).cast[DType.uint32]()
 
 
