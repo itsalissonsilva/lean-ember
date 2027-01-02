@@ -26,7 +26,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 | | terms checked | 5.7 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip proofs in structures (0.7%) |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
-| 4 | Reading | | | 9 G, 3 of them to find copies. lojok takes about a third for each line |
+| 4 | Reading | | | 9 G, 3 of them to find copies. lojok needs about a third as many instructions for a line |
 | 5 | Inductive types | | | |
 
 A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
@@ -102,5 +102,5 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | One place that compares types in `check_has_type` (12-31) | +0.7% | no |
 | Typed errors in the reader (12-31) | 1% at most | no |
 | A table of layouts to check and gather the two numbers of an application line, as in lojok (2027-01-02) | nothing | no. What paid was to store applications in runs, without a look at the room for each, and fewer steps to find their copies: −3.1% |
-| Find the copies of an application as its line is read (2027-01-02) | −1%, but +1.5% cycles or more | no: the reads of the table from two expressions no longer overlap |
+| Find the copies of an application as its line is read (2027-01-02) | −1%, but +1.5% cycles or more | no: with more work between its reads of the table, the processor no longer waits for two at once |
 | Sessions of 2^22 or 2^23 values (2027-01-02) | −1.5% and −1.8%, with the same time and 21% and 45% more memory; larger memos, −0.5% more at most | no |

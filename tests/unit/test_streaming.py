@@ -349,6 +349,8 @@ def main(checker, options):
         ("application multiple indices", before + app[:-1] + b',"ie":5}', 1, "multiple indices"),
         ("application missing argument", before + app.replace(b'"arg":2', b'"arg":9'),
          1, "reference to undefined expression #9"),
+        ("application missing function", before + app.replace(b'"fn":3', b'"fn":9') + PADDING,
+         1, "reference to undefined expression #9"),
         ("application missing both", before + app.replace(b'"arg":2,"fn":3', b'"arg":9,"fn":8'),
          1, "reference to undefined expression #8"),
         ("application without an argument", before + b'{"ie":4,"app":{"fn":0}}', 1,
