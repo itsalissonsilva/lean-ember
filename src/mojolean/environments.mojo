@@ -323,6 +323,7 @@ struct Environments(Movable):
         self.scratch(1).unsafe_store(values)
         return self.find(1, root)
 
+    @always_inline
     def find(mut self, n: Int, root: UInt32) -> UInt32:
         """The environment with the `n` blocks written to `scratch(n)`."""
         var new = self.scratch(n)
