@@ -8,9 +8,13 @@ ranges into the buffer, so parsing allocates nothing per record. Strings are dec
 
 from std.bit import count_trailing_zeros
 from std.memory import bitcast, pack_bits
+from std.sys import CompilationTarget, llvm_intrinsic
 
 comptime LINE_SCAN = 32
 """Bytes compared at a time in the search for the end of a line."""
+
+comptime ZEROS: UInt64 = 0x3030303030303030
+"""The digit 0, eight times."""
 
 comptime ESCAPED_NAME = "DECLINE: escape in the name of a member"
 
@@ -82,7 +86,7 @@ def skip[literal: StaticString](p: ImmPointer[UInt8, _], mut at: Int, mut bad: U
 def short_number(p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64) -> Int:
     """Move past a number of 1 to 9 digits, and set `bad` if there is none. After 9 digits it stops,
     so what follows must be matched too. Reads 9 bytes at most."""
-    var x = _word(p, at) ^ 0x3030303030303030  # a digit's byte is its value
+    var x = _word(p, at) ^ ZEROS  # a digit's byte is its value
     # The top bit of each byte above 9. A carry only reaches bytes after the first such one
     var others = ((x + 0x7676767676767676) | x) & 0x8080808080808080
     if others != 0:
@@ -99,6 +103,83 @@ def short_number(p: ImmPointer[UInt8, _], mut at: Int, mut bad: UInt64) -> Int:
         v = v * 10 + Int(ninth)
         at += 1
     return v
+
+
+@always_inline
+def digits(p: ImmPointer[UInt8, _], at: Int) -> UInt32:
+    """Which of the 32 bytes at `at` are no digits: bit `i` for byte `i`."""
+    var bytes = p.unsafe_offset(at).unsafe_load[width=32]() - char["0"]
+    return ~pack_bits[dtype=DType.uint32](bytes.le(9))
+
+
+@always_inline
+def two_numbers(p: ImmPointer[UInt8, _], at: Int, n: Int, at2: Int, n2: Int) -> SIMD[DType.uint32, 2]:
+    """The numbers of `n` and `n2` digits at `at` and `at2`, 1 to 8 of each."""
+    var x = (_word(p, at) ^ ZEROS) << UInt64(64 - 8 * n)
+    var y = (_word(p, at2) ^ ZEROS) << UInt64(64 - 8 * n2)
+    comptime if CompilationTarget._has_feature["ssse3"]():
+        var tens = SIMD[DType.uint8, 16](10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1, 10, 1)
+        var hundreds = SIMD[DType.int16, 8](100, 1, 100, 1, 100, 1, 100, 1)
+        var thousands = SIMD[DType.int16, 8](10000, 1, 10000, 1, 10000, 1, 10000, 1)
+        var bytes = bitcast[DType.int8, 16](SIMD[DType.uint64, 2](x, y))
+        var pairs = llvm_intrinsic["llvm.x86.ssse3.pmadd.ub.sw.128", SIMD[DType.int16, 8]](tens, bytes)
+        var fours = llvm_intrinsic["llvm.x86.sse2.pmadd.wd", SIMD[DType.int32, 4]](pairs, hundreds)
+        var halves = llvm_intrinsic["llvm.x86.sse2.packssdw.128", SIMD[DType.int16, 8]](fours, fours)
+        var both = llvm_intrinsic["llvm.x86.sse2.pmadd.wd", SIMD[DType.int32, 4]](halves, thousands)
+        return bitcast[DType.uint32, 4](both).slice[2]()
+    else:
+        return SIMD[DType.uint32, 2](UInt32(_eight_digits(x)), UInt32(_eight_digits(y)))
+
+
+struct NextIndex(TrivialRegisterPassable):
+    """The text of the index that the next record should have, to compare instead of reading it."""
+
+    var value: Int
+    var text: UInt64  # its digits in the highest bytes, the last one on top
+    var length: Int  # 1 to 8 digits. If it has more, then 0
+
+    def __init__(out self):
+        self.value = 0
+        self.text = UInt64(char["0"]) << 56
+        self.length = 1
+
+    @always_inline
+    def be(mut self, value: Int):
+        if value != self.value:
+            if value == self.value + 1 and (self.text >> 56) < UInt64(char["9"]):
+                self.value = value
+                self.text += 1 << 56
+            else:
+                self._write(value)
+
+    @no_inline
+    def _write(mut self, value: Int):
+        var one: UInt64 = 1 << 56  # in the place of a digit
+        var first = one >> UInt64(8 * max(self.length - 1, 0))
+        if value == self.value + 1 and self.length > 0:
+            while one >= first and self.text & (one * 15) == one * 9:
+                self.text -= one * 9
+                one >>= 8
+            if one >= first:
+                self.value = value
+                self.text += one
+                return
+        self.value = value
+        self.text = 0
+        self.length = 0
+        var rest = UInt64(value)
+        while self.length == 0 or rest != 0:
+            if self.length == 8:
+                self.length = 0
+                return
+            self.text |= (rest % 10 + UInt64(char["0"])) << UInt64(56 - 8 * self.length)
+            self.length += 1
+            rest //= 10
+
+    @always_inline
+    def is_at(self, p: ImmPointer[UInt8, _], at: Int) -> Bool:
+        """Whether its digits are at `at`. What follows must be checked too. Not if `length` is 0."""
+        return _word(p, at) << UInt64(64 - 8 * self.length) == self.text
 
 
 @always_inline

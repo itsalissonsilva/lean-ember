@@ -338,6 +338,9 @@ def main(checker, options):
         ("application", before + app + after, 0, "accepted 1 declarations"),
         ("application split", metadata(BUFFER_SIZE - len(before) - 16) + before + app + after,
          0, "accepted 1 declarations"),
+        ("application with an index seen before the ones in between",
+         b'{"ie":0,"sort":0}\n{"ie":2,"sort":0}\n' + b"".join(b'{"app":{"arg":0,"fn":0},"ie":%d}\n' % i for i in (1, 2))
+         + PADDING[1:], 1, "duplicate expression index #2"),
         ("application reordered", before + b'{"ie":4,"app":{"fn":3,"arg":2}}' + after,
          0, "accepted 1 declarations"),
         ("application extra key", before + app[:-1] + b',"other":true}' + after,
