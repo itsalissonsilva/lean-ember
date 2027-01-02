@@ -134,6 +134,79 @@ def make_room[T: Copyable & Deinitable](mut list: List[T], n: Int):
         _double(list)
 
 
+comptime FIXED_BYTES = 1 << 36
+
+
+struct Fixed[T: TrivialRegisterPassable, slot: Int](Movable, Sized):
+    """A list at a constant address."""
+
+    comptime BASE = (1 << 44) + Self.slot * FIXED_BYTES
+    var count: Int
+
+    def __init__(out self):
+        self.count = 0
+        var got = mmap(
+            Pointer[NoneType, MutUntrackedOrigin](unsafe_from_address=Self.BASE), c_size_t(FIXED_BYTES),
+            PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | 0x4000 | 0x10, -1, 0,
+        )
+        if Int(got) != Self.BASE:
+            abort("no memory at the address")
+        _ask(Self.BASE, FIXED_BYTES)
+
+    @always_inline
+    def __len__(self) -> Int:
+        return self.count
+
+    def capacity(self) -> Int:
+        return FIXED_BYTES // size_of[Self.T]()
+
+    @always_inline
+    def _at(self, i: Int) -> Pointer[Self.T, MutUntrackedOrigin]:
+        debug_assert(0 <= i < self.count, "index out of the list")
+        return Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + i * size_of[Self.T]())
+
+    @always_inline
+    def unsafe_get(ref self, i: Int) -> ref[self] Self.T:
+        return Pointer[Self.T, origin_of(self)](
+            unsafe_from_address=Self.BASE + i * size_of[Self.T]()
+        )[]
+
+    @always_inline
+    def unsafe_set(mut self, i: Int, value: Self.T):
+        self._at(i)[] = value
+
+    @always_inline
+    def append(mut self, value: Self.T):
+        self.count += 1
+        self._at(self.count - 1)[] = value
+
+    @always_inline
+    def resize(mut self, *, unsafe_uninit_length: Int):
+        self.count = unsafe_uninit_length
+
+    def fill(mut self, n: Int, value: Self.T):
+        self.count = n
+        for i in range(n):
+            self._at(i)[] = value
+
+    @always_inline
+    def shrink(mut self, n: Int):
+        self.count = n
+
+    def clear(mut self):
+        self.count = 0
+
+    @always_inline
+    def pop(mut self) -> Self.T:
+        self.count -= 1
+        return Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + self.count * size_of[Self.T]())[]
+
+    def span(self, start: Int) -> Span[Self.T, MutUntrackedOrigin]:
+        var first = Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + start * size_of[Self.T]())
+        return Span(unsafe_ptr=first, length=self.count - start)
+
+
+
 @no_inline
 def _double[T: Copyable & Deinitable](mut list: List[T]):
     var larger = with_capacity[T](max(16, 2 * list.capacity()))
