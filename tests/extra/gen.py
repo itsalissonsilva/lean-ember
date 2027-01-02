@@ -1307,11 +1307,11 @@ def session_nat_results(bad, prelude):
 
 
 def session_level_params(bad):
-    """A term checked in a declaration with the parameter `u` is checked again in one without it."""
+    """A term checked in a declaration with the parameter `u` is checked again in one that has `v` instead."""
     x = Export()
     u = x.name("u")
     x.axiom(x.name("first"), x.sort(x.lparam(u)), (u,))
-    x.axiom(x.name("bad" if bad else "good"), x.sort(x.lparam(u)), () if bad else (u,))
+    x.axiom(x.name("bad" if bad else "good"), x.sort(x.lparam(u)), (x.name("v") if bad else u,))
     return x
 
 
