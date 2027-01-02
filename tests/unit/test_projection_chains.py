@@ -68,6 +68,14 @@ def reads_its_variable(x, right):
     x.field(under_eta(x, 1, 0, head=x.app(g, x.bvar(1))), x.app(g, *right(x)))
 
 
+def both_read(x, other):
+    """The same as `op (inst' i) m n`, where the field of `inst' i` is `fun a b => g other a b`."""
+    g = x.axiom_("g", x.fun(x.N, x.op2))
+    left, right = (x.app(x.inst(under_eta(x, 1, 0, head=x.app(g, x.bvar(v))), name), x.i)
+                   for v, name in ((1, "inst"), (other, "inst'")))
+    x.same(x.app(x.op, left, x.m, x.n), x.app(x.op, right, x.m, x.n))
+
+
 def more_arguments(x, *body):
     """The same field with no argument, one and two, in this order and the other."""
     f = x.app(x.op, x.app(x.inst(under_eta(x, *body)), x.i))
@@ -131,6 +139,8 @@ CASES = {
         False, lambda x: x.field(x.binders(2, x.app(x.mul, x.bvar(2), x.bvar(1), x.m)), x.app(I(x), *MN(x)))),
     "function that reads a variable": (True, lambda x: reads_its_variable(x, lambda x: (x.m, x.m, x.n))),
     "function that reads another": (False, lambda x: reads_its_variable(x, lambda x: (x.n, x.m, x.n))),
+    "two functions that read the same one": (True, lambda x: both_read(x, 1)),
+    "two functions that read different ones": (False, lambda x: both_read(x, 0)),
     "a variable alone": (True, lambda x: x.field(x.binders(2, x.bvar(1)), x.m)),
     "the other alone": (False, lambda x: x.field(x.binders(2, x.bvar(1)), x.n)),
     "fewer arguments": (True, lambda x: more_arguments(x, 1, 0)),

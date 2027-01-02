@@ -1,5 +1,7 @@
 """Hand-written mutants: each weakens one kernel rule that is not a single `reject(...)` call.
 
+With `unit`, a script of tests/unit must catch it, not the exports.
+
 The `reject(...)` calls themselves are found and removed automatically by selftest.py.
 Each entry replaces `old` (which must occur exactly once in `file`) with `new`. A mutant
 whose `old` text no longer matches fails the selftest, so the list cannot go stale silently.
@@ -414,15 +416,18 @@ MUTANTS = [
     dict(id="fast-chain-field", file="fast.mojo",
          why="the end of a chain of projections is found by its structure alone",
          old="    var key = pair(field0, s0)",
-         new="    var key = pair(0, s0)"),
+         new="    var key = pair(0, s0)",
+         unit="test_projection_chains.py"),
     dict(id="fast-eta-order", file="fast.mojo",
          why="`fun x y => f y x` is taken for `f`",
          old=" or Int(k.exprs.ga(k.exprs.gb(body))) != i:",
-         new=" or Int(k.exprs.ga(k.exprs.gb(body))) >= m:"),
+         new=" or Int(k.exprs.ga(k.exprs.gb(body))) >= m:",
+         unit="test_projection_chains.py"),
     dict(id="fast-eta-reads", file="fast.mojo",
          why="`fun x => f x x` is taken for `f x`, without a value for `x`",
          old="    if k.exprs.reads(body) & (MANY | ((1 << UInt32(m)) - 1)) != 0:",
-         new="    if k.exprs.reads(body) & MANY != 0:"),
+         new="    if k.exprs.reads(body) & MANY != 0:",
+         unit="test_projection_chains.py"),
     dict(id="fast-copies-places", file="copies.mojo",
          why="terms whose operands read different variables are copies",
          old="        return UInt64(self.first.unsafe_get(Int(x))) << 32 | UInt64(places(exprs.reads(x), reads))",
