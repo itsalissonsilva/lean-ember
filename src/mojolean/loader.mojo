@@ -12,7 +12,7 @@ from std.time import perf_counter_ns
 from std.sys import get_defined_int
 from mojolean.hashmap import IntMap
 from mojolean.pages import push
-from mojolean.store import NONE, MAX_BVAR, ExprKind
+from mojolean.store import NONE, MAX_BVAR, ExprKind, ExprStore
 from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIMIT
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
@@ -353,6 +353,38 @@ def _next_app(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, ne
     return True
 
 
+@always_inline
+def _run_of_apps(
+    mut exprs: ExprStore, mut ids: List[UInt32], mut next: NextIndex, p: ImmPointer[UInt8, _], start: Int, last: Int
+) -> Int:
+    """Read applications from `start` on while `_next_app` takes them, what they refer to is in `ids`,
+    the expressions of the export, and there is room for them without growing a list. None may start
+    after `last`. Returns where the first other line starts."""
+    var n = len(ids)
+    var e = exprs.size()
+    var room = min(ids.capacity() - n, exprs.nodes.capacity() - e)
+    var end = n + room
+    # Both have their full length meanwhile, and are not read past `n` and `e`
+    ids.resize(unsafe_uninit_length=end)
+    exprs.nodes.resize(unsafe_uninit_length=e + room)
+    var at = start
+    while n < end and at <= last:
+        var f = 0
+        var arg = 0
+        var after = at
+        if not _next_app(p, after, f, arg, next) or f >= n or arg >= n:
+            break
+        exprs.nodes.unsafe_set(e, exprs.app_node(ids.unsafe_get(f), ids.unsafe_get(arg)))
+        ids.unsafe_set(n, UInt32(e))
+        e += 1
+        n += 1
+        at = after
+        next.be(n)
+    ids.resize(unsafe_uninit_length=n)
+    exprs.nodes.resize(unsafe_uninit_length=e)
+    return at
+
+
 comptime SHORT_NAME = 64
 """Names whose string has this many bytes or more go to the general decoder."""
 
@@ -413,11 +445,13 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
         var y = 0
         var idx = 0
         next.be(len(ld.expr_map.dense))
-        if ld.expr_map.sparse.count == 0 and _next_app(p, at, x, y, next):
-            ld.line_no += 1
-            push(ld.expr_map.dense, k.exprs.add_app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression")))
-            start = at
-            continue
+        if ld.expr_map.sparse.count == 0:
+            var before = len(ld.expr_map.dense)
+            start = _run_of_apps(k.exprs, ld.expr_map.dense, next, p, start, limit - WINDOW)
+            ld.line_no += len(ld.expr_map.dense) - before
+            if start + WINDOW > limit:
+                break
+            at = start
         var number = 0
         var is_lam = False
         # The references are checked as in the general decoder, sparse and undefined ones too
