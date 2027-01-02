@@ -328,6 +328,8 @@ def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut t
 def _next_app(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, next: NextIndex) -> Bool:
     """`_app_record` for one with numbers of up to 8 digits and the index `next`. If there is another
     record, `at` stays."""
+    if next.length == 0:
+        return False
     var bad: UInt64 = 0
     var x = at
     skip['{"app":{"arg":'](p, x, bad)
@@ -411,7 +413,7 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
         var y = 0
         var idx = 0
         next.be(len(ld.expr_map.dense))
-        if next.length > 0 and ld.expr_map.sparse.count == 0 and _next_app(p, at, x, y, next):
+        if ld.expr_map.sparse.count == 0 and _next_app(p, at, x, y, next):
             ld.line_no += 1
             push(ld.expr_map.dense, k.exprs.add_app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression")))
             start = at

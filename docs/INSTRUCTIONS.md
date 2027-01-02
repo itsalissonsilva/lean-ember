@@ -38,7 +38,7 @@ A profile-guided build changes how the Arena builds Lean Ember, so that has to b
 | **Reading** | | |
 | Don't look up each expression in a table: an export has no repeated ones | nothing alone (69.6 → 70.6 G to read Mathlib, with a parallel commit); finding copies, below, needs a table again | applications and binders are not: −3.1% |
 | Read the usual lines from one window | 71 → 39 G | yes |
-| Compare each id with the expected one; AVX2 tables of line layouts | 39 → 17 G, with the profile-guided build | parses each id and looks it up |
+| Compare each id with the expected one; AVX2 tables of line layouts | 39 → 17 G, with the profile-guided build | compares it for applications, without tables |
 | **Less work** | | |
 | Find what is known of a term by the values that it reads (up to 4, or 12 with AVX-512), and share it between copies of the term that differ only in the numbers of their variables | −16%, then −2% | up to 8 values, or the id of their environment; shared between copies |
 | Longer sessions and larger memos: 2^25 values, not 2^21 | −4%; the last doubling −0.7%, for 2.4 GB more | 2^21 values |
