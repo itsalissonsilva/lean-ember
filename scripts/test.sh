@@ -40,6 +40,9 @@ unit_tests() {
   echo "== huge pages"
   mojo run -D ASSERT=all -I src tests/unit/test_pages.mojo
 
+  echo "== lines of applications"
+  mojo run -D ASSERT=all -I src tests/unit/test_app_lines.mojo
+
   echo "== expression rollback"
   mojo run -I src tests/unit/test_truncate.mojo
   mojo run -D ASSERT=all -D LARGE_TABLE=65536 -I src tests/unit/test_full_table.mojo

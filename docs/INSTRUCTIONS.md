@@ -26,7 +26,7 @@ also keeps values for longer and checks in the order of names, which is part of 
 | | terms checked | 9.1 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip proofs in structures (0.7%) |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
-| 4 | Reading | | | 13 G, 3.2 of them to find copies |
+| 4 | Reading | | | 12 G, 3.2 of them to find copies |
 | 5 | Inductive types, longer sessions | | | |
 
 A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
