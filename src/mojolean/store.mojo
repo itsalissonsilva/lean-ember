@@ -9,7 +9,7 @@ An expression is a `Node` of 16 bytes: its kind and operands, and what is known 
 from std.memory import bitcast
 from std.os import abort
 from std.sys import get_defined_int, size_of
-from mojolean.pages import Fixed, WordTable, filled, push
+from mojolean.pages import Table, WordTable, filled, push
 from mojolean.stats import STATS
 from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Map, U64Map, U32Scratch, U64Scratch, slot_id, slot_of, slot_tag
 
@@ -787,7 +787,7 @@ comptime LINE = 8
 @always_inline
 def _probe[
     frozen: Bool = False
-](slots: WordTable, mask: Int, nodes: Fixed[Node, 0], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
+](slots: WordTable, mask: Int, nodes: Table[Node, .EXPRESSIONS], tag: UInt32, node: Node, limit: Int = 0) -> Tuple[UInt32, Int]:
     """The id of `node`, or NONE and the slot to put it in. A node is in its home line or, if that
     was full, in the next one with room, at steps that its tag fixes. They are long, since a full
     line has full lines around it, and odd, so they visit every line. Only the newest nodes are
@@ -819,7 +819,7 @@ def _probe[
 # are cleared by `reset` or `clear` before their next lookup. The CI build with
 # -D ASSERT=all checks the masked slot indices and node accesses as well.
 struct ExprStore(Movable):
-    var nodes: Fixed[Node, 0]
+    var nodes: Table[Node, .EXPRESSIONS]
     # Hash-consing table: each slot holds a node's id and 32 bits of its hash (tag), so a
     # probe skips other nodes, and growing need not hash again. See `_probe`.
     var slots: WordTable
@@ -850,7 +850,7 @@ struct ExprStore(Movable):
     var fmask: Int
 
     def __init__(out self):
-        self.nodes = Fixed[Node, 0]()
+        self.nodes = Table[Node, .EXPRESSIONS]()
         self.n_intern = 0
         self.slots = WordTable(1 << 16, EMPTY_SLOT)
         self.mask = (1 << 16) - 1

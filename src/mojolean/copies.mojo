@@ -14,7 +14,7 @@ from std.memory import pack_bits
 from std.sys import CompilationTarget
 from std.sys._assembly import inlined_assembly
 from mojolean.hashmap import EMPTY32, EMPTY_SLOT, slot_id, slot_of, slot_tag
-from mojolean.pages import Fixed, WordTable
+from mojolean.pages import Table, WordTable
 from mojolean.store import KIND_MASK, LINE, MANY, ONE_LOOSE, ExprKind, ExprStore
 
 
@@ -65,7 +65,7 @@ comptime TAGS: UInt32 = 0xAAAA
 
 
 struct Copies(Movable):
-    var first: Fixed[UInt32, 6]
+    var first: Table[UInt32, .FIRST_COPIES]
     """The first copy of each permanent expression: itself if it is the first one, has no loose
     variables, or reads one after the first 31."""
     var slots: WordTable  # of the first copies, by `Shape`: as in `_probe`, in lines
@@ -73,7 +73,7 @@ struct Copies(Movable):
     var variable: UInt32  # the first bound variable, or EMPTY32
 
     def __init__(out self):
-        self.first = Fixed[UInt32, 6]()
+        self.first = Table[UInt32, .FIRST_COPIES]()
         self.slots = WordTable(1024, EMPTY_SLOT)
         self.used = 0
         self.variable = EMPTY32

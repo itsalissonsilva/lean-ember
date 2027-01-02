@@ -76,7 +76,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Skip arguments that are proofs or not read (12-27) | −1.3%; delicate for soundness | done for proofs: −7.7% |
 | Skip arguments that a definition does not read, as the next step would anyway (2027-01-02) | +0.2%; +1.6% with those passed on to others that don't | no |
 | The normal form of the other side, only if one is a constructor (12-31) | −0.25%; −0.7% on `init` | done: −0.2%; −1% on `init`. If the other side is a type, a function or a constructor application, but not of Nat or Bool: one step may settle those |
-| Expressions, values, arguments and memos at constant addresses (2027-01-01, 01-02) | −2.3%, then −1.5% with first copies too; 5 to 10% less memory; `init` and `std` take up to 1.5% less time, but 4 to 8% more with `--jobs 4` | no: Mojo's allocator takes memory at random addresses, in 2.5% of the runs where a table was to go, and the program crashed |
+| Expressions, values, arguments and memos at constant addresses (2027-01-01) | −2.3%, and 10% less memory, as lists don't grow by copying | done, with first copies too: −1.5%. Not at 2^44, where Mojo's allocator takes memory at random: 2.5% of the runs crashed |
 | The same with the stack of values, and with the environments (2027-01-01) | 0.9% and 2% worse than without them | no |
 | The same ranges reserved at any address (2027-01-01) | +3.8% | no |
 | Compare several binders at once, without closures between them (12-31) | −0.5% | no |
@@ -104,4 +104,5 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | Find the copies of an application as its line is read (2027-01-02) | −1%, but +1.5% cycles or more | no: with more work between its reads of the table, the processor no longer waits for two at once |
 | Read functions and function types in the same runs as applications, which makes the runs 40 lines long, not 7 (2027-01-02) | nothing | no |
 | Call a separate function for what `eval` does not find, by kind, and for terms with far variables (2027-01-02) | +0.2%; −0.3% on `init` | no |
+| Keep both parts of a term in the table of copies, as lojok, not to compute them again for each candidate (2027-01-02) | +1.5%, +5.7% cycles, 22% more memory | no |
 | Sessions of 2^22 or 2^23 values (2027-01-02) | −1.5% and −1.8%, with the same time and 21% and 45% more memory; larger memos, −0.5% more at most | no |

@@ -8,7 +8,7 @@ lists work the same.
 
 from std.ffi import _null, c_size_t, external_call
 from std.os import abort
-from std.sys import CompilationTarget, get_defined_int, size_of
+from std.sys import CompilationTarget, get_defined_bool, get_defined_int, size_of
 from std.sys._libc import MAP_ANONYMOUS, MAP_PRIVATE, MAP_SHARED, PROT_READ, PROT_WRITE, mmap, munmap
 
 comptime _HUGE = 1 << 21
@@ -134,47 +134,83 @@ def make_room[T: Copyable & Deinitable](mut list: List[T], n: Int):
         _double(list)
 
 
-comptime FIXED_BYTES = 1 << 36
-comptime MAP_NORESERVE: Int32 = 0x4000
-comptime MAP_FIXED: Int32 = 0x10
-comptime MAP_FIXED_NOREPLACE: Int32 = 0x100000
+comptime CONSTANT_ADDRESSES = get_defined_bool[
+    "CONSTANT_ADDRESSES", CompilationTarget.is_linux() and CompilationTarget.is_x86()
+]()
+"""Whether each `Table` has an address known when compiling, which saves reading it from memory."""
+
+comptime _TABLE_BYTES = 1 << 36  # 2^32 expressions, as many as there are ids
+comptime _FIRST_TABLE = 1 << 42
+"""The address of the first table. Mojo's allocator, TCMalloc, asks for memory at random addresses with
+0, 3 or 4 in bits 42 to 44, and Linux places the rest much higher. These have 1 there."""
+
+# of Linux
+comptime _MAP_NORESERVE: Int32 = 0x4000
+comptime _MAP_FIXED_NOREPLACE: Int32 = 0x100000
 
 
-struct Fixed[T: TrivialRegisterPassable, slot: Int](Movable, Sized):
-    """A list at a constant address."""
+enum TableName(Equatable, TrivialRegisterPassable):
+    """The tables, which are in memory in this order."""
 
-    comptime BASE = (1 << 42) + Self.slot * FIXED_BYTES
+    case EXPRESSIONS
+    case FIRST_COPIES
+    case VALUES
+    case ARGUMENTS
+    case EVALUATED
+    case CLOSED
+    case TYPED
+
+    @always_inline
+    def address(self) -> Int:
+        comptime assert size_of[Self]() == 1
+        return _FIRST_TABLE + Int(Pointer(to=self).unsafe_bitcast[UInt8]()[]) * _TABLE_BYTES
+
+
+struct Table[T: TrivialRegisterPassable, name: TableName](Movable, Sized):
+    """A list that grows in place, since its addresses are reserved from the start. Linux gives the
+    memory as it is written. A process can have only one table of each name at a time."""
+
+    comptime CAPACITY = _TABLE_BYTES // size_of[Self.T]()
+
+    var start: Int  # its address, if not known when compiling
     var count: Int
 
-    def __init__(out self, again: Bool = False):
-        """Empty. `again` in a forked process, to drop the pages of its parent."""
+    def __init__(out self):
         self.count = 0
-        var how = MAP_FIXED if again else MAP_FIXED_NOREPLACE
-        var got = mmap(
-            Pointer[NoneType, MutUntrackedOrigin](unsafe_from_address=Self.BASE), c_size_t(FIXED_BYTES),
-            PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | how, -1, 0,
+        var hint = Self.name.address() if CONSTANT_ADDRESSES else 0
+        var flags = MAP_PRIVATE | MAP_ANONYMOUS
+        comptime if CompilationTarget.is_linux():
+            flags |= _MAP_NORESERVE
+            comptime if CONSTANT_ADDRESSES:
+                flags |= _MAP_FIXED_NOREPLACE
+        self.start = Int(
+            mmap(
+                MutPointer[NoneType, MutUntrackedOrigin](unsafe_from_address=hint) if hint != 0 else _null[NoneType],
+                c_size_t(_TABLE_BYTES), PROT_READ | PROT_WRITE, flags, -1, 0,
+            )
         )
-        if Int(got) != Self.BASE:
-            abort("no memory at the address")
-        _ask(Self.BASE, FIXED_BYTES)
+        if self.start == -1 or (CONSTANT_ADDRESSES and self.start != hint):
+            abort("could not reserve addresses for a table: is the address space limited?")
+        comptime if CompilationTarget.is_linux():
+            # A table that stays small does not take a huge page
+            _ask(self.start + HUGE_MIN, _TABLE_BYTES - HUGE_MIN)
+
+    def __deinit__(deinit self):
+        _ = munmap(MutPointer[NoneType, MutUntrackedOrigin](unsafe_from_address=self.start), c_size_t(_TABLE_BYTES))
 
     @always_inline
     def __len__(self) -> Int:
         return self.count
 
-    def capacity(self) -> Int:
-        return FIXED_BYTES // size_of[Self.T]()
-
     @always_inline
-    def _at(self, i: Int) -> Pointer[Self.T, MutUntrackedOrigin]:
-        debug_assert(0 <= i < self.count, "index out of the list")
-        return Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + i * size_of[Self.T]())
+    def _at(self, i: Int) -> MutPointer[Self.T, MutUntrackedOrigin]:
+        debug_assert(0 <= i < self.count, "index out of the table")
+        var start = Self.name.address() if CONSTANT_ADDRESSES else self.start
+        return MutPointer[Self.T, MutUntrackedOrigin](unsafe_from_address=start + i * size_of[Self.T]())
 
     @always_inline
     def unsafe_get(ref self, i: Int) -> ref[self] Self.T:
-        return Pointer[Self.T, origin_of(self)](
-            unsafe_from_address=Self.BASE + i * size_of[Self.T]()
-        )[]
+        return Pointer[Self.T, origin_of(self)](unsafe_from_address=Int(self._at(i)))[]
 
     @always_inline
     def unsafe_set(mut self, i: Int, value: Self.T):
@@ -190,6 +226,7 @@ struct Fixed[T: TrivialRegisterPassable, slot: Int](Movable, Sized):
         self.count = unsafe_uninit_length
 
     def fill(mut self, n: Int, value: Self.T):
+        """Make it `n` times `value`."""
         self.count = n
         for i in range(n):
             self._at(i)[] = value
@@ -200,16 +237,6 @@ struct Fixed[T: TrivialRegisterPassable, slot: Int](Movable, Sized):
 
     def clear(mut self):
         self.count = 0
-
-    @always_inline
-    def pop(mut self) -> Self.T:
-        self.count -= 1
-        return Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + self.count * size_of[Self.T]())[]
-
-    def span(self, start: Int) -> Span[Self.T, MutUntrackedOrigin]:
-        var first = Pointer[Self.T, MutUntrackedOrigin](unsafe_from_address=Self.BASE + start * size_of[Self.T]())
-        return Span(unsafe_ptr=first, length=self.count - start)
-
 
 
 @no_inline

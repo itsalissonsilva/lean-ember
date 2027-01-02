@@ -22,7 +22,7 @@ from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.environments import NEAR, NO_VALUE, NOT_KNOWN, OWN_ROOT, Environments, Values, hash_values
 from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U64Scratch, grown, slot_id, slot_of, slot_tag
-from mojolean.pages import Fixed, filled, make_room, push, with_capacity
+from mojolean.pages import Table
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
 # arguments, which take the memory of one, count as one.
@@ -168,11 +168,11 @@ comptime NOTHING = Key(Values(NO_VALUE), EMPTY32, EMPTY32)
 struct Interner[T: Interned](Movable):
     """Dense ids for records."""
 
-    var rows: Fixed[Self.T, 1]
+    var rows: Table[Self.T, .VALUES]
     var slots: List[UInt64]  # the tag and id of a record, or EMPTY_SLOT
 
-    def __init__(out self, again: Bool):
-        self.rows = Fixed[Self.T, 1](again)
+    def __init__(out self):
+        self.rows = Table[Self.T, .VALUES]()
         self.slots = List[UInt64](length=1024, fill=EMPTY_SLOT)
 
     @always_inline
@@ -219,15 +219,15 @@ struct ValueStore(Movable):
     var envs: Environments
     var roots: List[UInt64]  # universe parameters (`Env.param_lists`) and arguments
     var root_of: U64Scratch  # their roots
-    var args: Fixed[UInt32, 2]  # of applications: how many, then the last one first
+    var args: Table[UInt32, .ARGUMENTS]  # of applications: how many, then the last one first
     var fields: List[UInt64]  # projections: structure name and field index
     var field_of: U64Scratch  # their numbers
     # memos of fast.mojo
     # The first three keep an entry in the slot of its hash until another takes it: to compute it
     # again gives the same value.
-    var evaluated: Fixed[Key, 3]  # terms -> value
-    var closed: Fixed[Closed, 5]  # the same for terms without loose variables
-    var typed: Fixed[Key, 4]  # terms that are well typed -> type and value
+    var evaluated: Table[Key, .EVALUATED]  # terms -> value
+    var closed: Table[Closed, .CLOSED]  # the same for terms without loose variables
+    var typed: Table[Key, .TYPED]  # terms that are well typed -> type and value
     var params: UInt32  # the universe parameters of the declaration, as a set, and its safety
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
@@ -243,17 +243,17 @@ struct ValueStore(Movable):
     var limit: Int  # the constants that the last declaration could see
     var eager: Bool  # as `Kernel.eager_reduce`
 
-    def __init__(out self, again: Bool = False):
-        self.cells = Interner[Value](again)
+    def __init__(out self):
+        self.cells = Interner[Value]()
         self.envs = Environments()
         self.roots = List[UInt64]()
         self.root_of = U64Scratch()
-        self.args = Fixed[UInt32, 2](again)
+        self.args = Table[UInt32, .ARGUMENTS]()
         self.fields = List[UInt64]()
         self.field_of = U64Scratch()
-        self.evaluated = Fixed[Key, 3](again)
-        self.typed = Fixed[Key, 4](again)
-        self.closed = Fixed[Closed, 5](again)
+        self.evaluated = Table[Key, .EVALUATED]()
+        self.typed = Table[Key, .TYPED]()
+        self.closed = Table[Closed, .CLOSED]()
         self.params = 0
         self.level = U64Scratch()
         self.levels = U64Scratch()

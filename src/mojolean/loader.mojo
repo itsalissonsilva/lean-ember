@@ -362,7 +362,7 @@ def _run_of_apps(
     after `last`. Returns where the first other line starts."""
     var n = len(ids)
     var e = exprs.size()
-    var room = min(ids.capacity() - n, exprs.nodes.capacity() - e)
+    var room = min(ids.capacity() - n, exprs.nodes.CAPACITY - e)
     var end = n + room
     # Both have their full length meanwhile, and are not read past `n` and `e`
     ids.resize(unsafe_uninit_length=end)
