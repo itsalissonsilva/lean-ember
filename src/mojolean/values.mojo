@@ -394,6 +394,7 @@ struct ValueStore(Movable):
         for i in reversed(range(start, end)):
             self.stack.append(self.arg(v, i))
 
+    @always_inline
     def app_stack(mut self, f0: UInt32, base: Int) -> UInt32:
         """`f0`, not a lambda, applied to the arguments on the stack above `base`, removing them."""
         var f = f0

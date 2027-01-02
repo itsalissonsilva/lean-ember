@@ -742,6 +742,7 @@ def eval_here(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     return eval(k, e, k.vals.envs.context, OWN_ROOT)
 
 
+@always_inline
 def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     """The type of `e`, after checking that it is well typed. The context gives each bound
     variable a variable of its type, or its definition if a `let` binds it."""
@@ -757,6 +758,7 @@ def check(mut k: Kernel, e: UInt32) raises Left -> UInt32:
     return r
 
 
+@always_inline
 def check_and_eval(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> UInt32:
     """`check`, and sets `value` to that of `e` in the context. The entry in `typed` has both."""
     if k.exprs.k(e) == .BVAR:
