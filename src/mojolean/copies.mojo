@@ -90,7 +90,10 @@ struct Copies(Movable):
         for i in range(len(self.first), end):
             var e = UInt32(i)
             var info = exprs.at(e).info
-            if info < ONE_LOOSE or exprs.reads(e) & MANY != 0:
+            if info & KIND_MASK == ExprKind.APP.bits():  # most are: as below, with fewer steps
+                var reads = exprs.at(e).c.cast[DType.int32]()
+                push(self.first, self._find[.APP](exprs, e) if reads > 0 else e)
+            elif info < ONE_LOOSE or exprs.reads(e) & MANY != 0:
                 push(self.first, e)
             else:
                 push(self.first, self._first(exprs, e, ExprKind.of(info)))
@@ -145,7 +148,7 @@ struct Copies(Movable):
         """The first copy of `e`, which becomes one if there is none."""
         var shape = self._shape[kind](exprs, e)
         var tag = shape.tag()
-        var line_mask = len(self.slots) // LINE - 1
+        var line_mask = Int(UInt(len(self.slots)) // LINE) - 1  # without the steps for a negative length
         var line = Int(tag) & line_mask
         while True:
             var words = self.slots.line(line * LINE)

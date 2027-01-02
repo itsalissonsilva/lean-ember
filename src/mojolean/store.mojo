@@ -992,9 +992,14 @@ struct ExprStore(Movable):
     def add_app(mut self, f: UInt32, x: UInt32) -> UInt32:
         """An application for the reader, which adds most expressions without a look at the table: an
         export has each one once. If not, or if the kernel had made it, it gets a second id."""
-        var info = _join(self.info(f), self.info(x))
-        push(self.nodes, Node(ExprKind.APP.bits() | info, f, x, self.reads(f) | self.reads(x)))
+        push(self.nodes, self.app_node(f, x))
         return UInt32(len(self.nodes) - 1)
+
+    @always_inline
+    def app_node(self, f: UInt32, x: UInt32) -> Node:
+        """The node of an application, not yet stored."""
+        var info = _join(self.info(f), self.info(x))
+        return Node(ExprKind.APP.bits() | info, f, x, self.reads(f) | self.reads(x))
 
     @always_inline
     def add_binder(mut self, k: ExprKind, t: UInt32, body: UInt32) -> UInt32:

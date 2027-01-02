@@ -17,17 +17,17 @@ add up. Ours have to be measured.
 ## Next
 
 In the order planned; what each gains is a guess until measured. Counts are in millions, on the first
-138,459 declarations of Mathlib, for lojok `664346b` and for Lean Ember on the branch `one-field`. lojok
+138,459 declarations of Mathlib, for lojok `664346b` and for Lean Ember on 2027-01-02. lojok
 also keeps values for longer and checks in the order of names, which is part of the difference.
 
 | | Work | Lean Ember | lojok | First |
 | --- | --- | ---: | ---: | --- |
-| 1 | Evaluating: applications | 19.2 | 13.5 | 17 of the 56 G: final types of applications, domains and binders compared take half |
-| | terms checked | 9.1 | 5.6 | |
+| 1 | Evaluating: applications | 16.1 | 13.5 | 14 of the 42 G: final types of applications, domains and binders compared take half |
+| | terms checked | 5.7 | 5.6 | |
 | 2 | Comparing: pairs | 5.2 | 2.2 | Most of the cost is in the few that unfold definitions. Skip proofs in structures (0.7%) |
 | 3 | Tables at constant addresses | | | −2.3% and 10% less memory in a prototype: see below |
-| 4 | Reading | | | 12 G, 3.2 of them to find copies |
-| 5 | Inductive types, longer sessions | | | |
+| 4 | Reading | | | 9 G, 3 of them to find copies. lojok takes about a third for each line |
+| 5 | Inductive types | | | |
 
 A profile-guided build changes how the Arena builds Lean Ember, so that has to be decided first.
 
@@ -68,7 +68,7 @@ values, and both in one pass over an argument (+0.7 to +0.8%).
 
 Before trying one of these again, say what has changed since. Results are in instructions on the same
 part of Mathlib unless noted, with the date (2026 if no year). It took about 150 G on 12-27, 83 to 73 G on 12-31
-and takes 43 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
+and takes 42 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
 has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 
 | Tried | Result | Again? |
@@ -101,3 +101,6 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | The same base environment for closures without universe parameters (12-31) | +1% | no |
 | One place that compares types in `check_has_type` (12-31) | +0.7% | no |
 | Typed errors in the reader (12-31) | 1% at most | no |
+| A table of layouts to check and gather the two numbers of an application line, as in lojok (2027-01-02) | nothing | no. What paid was to store applications in runs, without a look at the room for each, and fewer steps to find their copies: −3.1% |
+| Find the copies of an application as its line is read (2027-01-02) | −1%, but +1.5% cycles or more | no: the reads of the table from two expressions no longer overlap |
+| Sessions of 2^22 or 2^23 values (2027-01-02) | −1.5% and −1.8%, with the same time and 21% and 45% more memory; larger memos, −0.5% more at most | no |
