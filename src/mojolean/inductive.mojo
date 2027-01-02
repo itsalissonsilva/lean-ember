@@ -326,7 +326,7 @@ def _check_inductive_types(
     ind.names = _type_names(types)
     for d in range(len(types)):
         var type = types[d].type
-        _ = infer(k, type, False)
+        _ = infer[False](k, type)
         var i = 0
         var nidx = 0
         var cur = whnf(k, type)
@@ -423,7 +423,7 @@ def _check_constructors(
                 if types[d].ctor_names[c2] == n:
                     reject("duplicate constructor name")
             var t = types[d].ctor_types[c]
-            _ = infer(k, t, False)
+            _ = infer[False](k, t)
             var ctype = t
             for j in range(nparams):
                 if k.exprs.k(ctype) != .PI:
@@ -713,9 +713,9 @@ def _check_derived_recursors(
             var args = k.exprs.app_args(k.exprs.instantiate_rev(cur, fields))
             var intro = k.exprs.mk_apps(k.exprs.mk_apps(k.mk_const(recs[r].rule_ctor[c], lvls), ind.params), fields)
             var lhs = k.exprs.app(k.exprs.mk_app_range(rec, args, len(ind.params), len(args)), intro)
-            var expected = infer(k, lhs, True)
+            var expected = infer[True](k, lhs)
             var reduct = whnf(k, lhs)
-            if not is_def_eq(k, expected, infer(k, reduct, True)):
+            if not is_def_eq(k, expected, infer[True](k, reduct)):
                 reject("generated recursor rule does not preserve the type")
         ctor_offset += len(k.env.consts[k.env.find(recs[r].induct)].ctors)
     for r in range(len(recs)):
@@ -1086,7 +1086,7 @@ def add_inductive(
         k.env.add(final_recs[d].copy())
     # the nested occurrences themselves must be well-typed
     for a in range(num_nested):
-        _ = infer(k, st.aux_key[a], False)
+        _ = infer[False](k, st.aux_key[a])
     if k.lean_438_rules:
         for t in range(ntypes):
             for c in range(len(types[t].ctor_types)):
@@ -1095,7 +1095,7 @@ def add_inductive(
             k.reset(final_recs[r].lparams.copy(), final_recs[r].safety)
             _ = ensure_type(k, final_recs[r].type)
             for rule in range(len(final_recs[r].rule_rhs)):
-                _ = infer(k, final_recs[r].rule_rhs[rule], False)
+                _ = infer[False](k, final_recs[r].rule_rhs[rule])
 
 
 def _same_term(mut k: Kernel, x: UInt32, y: UInt32) raises -> Bool:

@@ -404,7 +404,7 @@ struct Kernel(Movable):
     def fvar_value(self, fv: UInt32) -> UInt32:
         return self.lc_value[Int(self.exprs.ga(fv))]
 
-    def mk_binding(mut self, kind: ExprKind, fvars: List[UInt32], body: UInt32) -> UInt32:
+    def mk_binding[kind: ExprKind](mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
         """Close `body` over `fvars` (outermost first). Let-variables become `let` binders,
         dropped when unused, as in the C++ kernel's mk_binding."""
         var r = self.exprs.abstract(body, fvars)
@@ -424,10 +424,10 @@ struct Kernel(Movable):
         return r
 
     def mk_pi_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
-        return self.mk_binding(.PI, fvars, body)
+        return self.mk_binding[.PI](fvars, body)
 
     def mk_lam_fvars(mut self, fvars: List[UInt32], body: UInt32) -> UInt32:
-        return self.mk_binding(.LAM, fvars, body)
+        return self.mk_binding[.LAM](fvars, body)
 
     def instantiate_lparams(mut self, e: UInt32, params: List[UInt32], vals: List[UInt32]) -> UInt32:
         if len(params) == 0 or not self.exprs.has_lparam(e):

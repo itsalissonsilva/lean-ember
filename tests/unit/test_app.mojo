@@ -9,7 +9,7 @@ from mojolean.tc import infer, whnf, is_def_eq, lazy_delta_reduction_step
 
 def expect_bad_arg(mut k: Kernel, e: UInt32) raises:
     try:
-        _ = infer(k, e, False)
+        _ = infer[False](k, e)
     except err:
         if String(err).startswith("REJECT: application type mismatch"):
             return
@@ -28,9 +28,9 @@ def applications() raises:
     var family = k.exprs.lam(type0, k.exprs.pi(x, y))
     var f = k.mk_local(k.exprs.pi(type0, k.exprs.app(family, x)))
     var fp = k.exprs.app(f, prop)
-    if infer(k, k.exprs.app(fp, p), False) != prop:
+    if infer[False](k, k.exprs.app(fp, p)) != prop:
         raise Error("lost a dependent argument while exposing a Pi")
-    if k.exprs.k(whnf(k, infer(k, fp, False))) != .PI:
+    if k.exprs.k(whnf(k, infer[False](k, fp))) != .PI:
         raise Error("partial application lost its function type")
     expect_bad_arg(k, k.exprs.app(fp, prop))
 
@@ -44,7 +44,7 @@ def applications() raises:
     for i in range(9):
         good = k.exprs.app(good, p)
         bad = k.exprs.app(bad, prop if i == 5 else p)
-    if infer(k, good, False) != prop:
+    if infer[False](k, good) != prop:
         raise Error("lost the first argument across a batch boundary")
     expect_bad_arg(k, bad)
 
@@ -73,7 +73,7 @@ def open_lambdas() raises:
     var y = k.exprs.bvar(1)
     var capture = k.exprs.lam(prop, y)
     var body = k.exprs.app(k.exprs.app(wrap, capture), capture)
-    if infer(k, k.exprs.lam(prop, body), False) != arrow:
+    if infer[False](k, k.exprs.lam(prop, body)) != arrow:
         raise Error("lost the enclosing variable of a shared lambda")
     # The very same open expression has a different type under this binder.
     expect_bad_arg(k, k.exprs.lam(type0, body))
@@ -88,13 +88,13 @@ def open_lambdas() raises:
     var q = k.mk_local(prop)
     var dep = k.mk_local(k.exprs.pi(arrow, k.exprs.app(x, q)))
     var dependent = k.exprs.lam(prop, k.exprs.app(dep, capture))
-    if not is_def_eq(k, infer(k, dependent, False), k.exprs.pi(prop, x)):
+    if not is_def_eq(k, infer[False](k, dependent), k.exprs.pi(prop, x)):
         raise Error("lost the argument in a dependent result")
 
     # A lambda with two binders still sees the outer variable at index 2.
     var two = k.exprs.lam(prop, k.exprs.lam(prop, k.exprs.bvar(2)))
     var use_two = k.mk_local(k.exprs.pi(k.exprs.pi(prop, arrow), prop))
-    if infer(k, k.exprs.lam(prop, k.exprs.app(use_two, two)), False) != arrow:
+    if infer[False](k, k.exprs.lam(prop, k.exprs.app(use_two, two))) != arrow:
         raise Error("closed a binder from the enclosing scope")
 
     # Every layer captures the outermost binder. Materializing the entire
@@ -105,7 +105,7 @@ def open_lambdas() raises:
         var arg = k.exprs.lam(prop, term)
         term = k.exprs.app(k.exprs.app(wrap, arg), arg)
     var before = k.exprs.size()
-    if infer(k, term, False) != prop or k.exprs.size() - before > 8 * depth:
+    if infer[False](k, term) != prop or k.exprs.size() - before > 8 * depth:
         raise Error("shared lambda chain rebuilt its remaining bodies")
 
 
@@ -166,12 +166,12 @@ def cache_lifetime() raises:
     k.exprs.begin_temps()
     k.reset(List[UInt32](), .SAFE)
     k.stable_limit = permanent
-    if infer(k, prop, False) != type0:
+    if infer[False](k, prop) != type0:
         raise Error("wrong type of Prop")
     # The result of inferring Type is a temporary even though Type is permanent.
-    var temp = infer(k, type0, False)
-    _ = infer(k, temp, False)
-    _ = infer(k, local, False)
+    var temp = infer[False](k, type0)
+    _ = infer[False](k, temp)
+    _ = infer[False](k, local)
     k.remember_type(poly, prop)
     k.exprs.rollback()
     k.reset(List[UInt32](), .UNSAFE)
