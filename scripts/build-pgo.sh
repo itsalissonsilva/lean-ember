@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the checker into build/mojolean with a profile of its own runs, which saves about 11% of its
+# Build the checker into build/mojolean with a profile of its own runs, which saves about 8% of its
 # instructions. `mojo build` takes no profile, so LLVM optimizes the IR that it emits.
 #   scripts/build-pgo.sh [FILE...]    FILEs are the exports to train on, relative to the repository
 # Needs mojo and cc on the PATH, and LLVM 23: opt, llc, llvm-profdata, and clang or rustc for the
