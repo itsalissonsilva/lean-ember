@@ -68,7 +68,7 @@ values, and both in one pass over an argument (+0.7 to +0.8%).
 
 Before trying one of these again, say what has changed since. Results are in instructions on the same
 part of Mathlib unless noted, with the date (2026 if no year). It took about 150 G on 12-27, 83 to 73 G on 12-31
-and takes 52 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
+and takes 43 G now, so an old 3% may be worth more today. [PARALLEL.md](PARALLEL.md)
 has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 
 | Tried | Result | Again? |
@@ -82,7 +82,7 @@ has its own list, and [GPU.md](GPU.md) says what came of the GPU.
 | The same ranges reserved at any address (2027-01-01) | +3.8% | no |
 | Compare several binders at once, without closures between them (12-31) | −0.5% | no |
 | Share results between copies of a term, with linked environments (12-27) | the same, 70% more memory | done since, with values on a stack and variables named by type: −17% |
-| Keep checked types when the universe parameters change (12-27) | −2.8%; unsound without checking the parameters | no |
+| Keep checked types when the universe parameters change (12-27) | −2.8%; unsound without checking the parameters | done, with the set of parameters in the key: −4.3% |
 | Nodes of 16 bytes alone (12-27) | nothing; −12 to −14% cycles with the mask of variables in them | done |
 | Prefetch the memo entry of the next argument (12-29) | +2%, and +2.5 to +5% cycles, on `init` | no |
 | Trim environments only up to the last changed value (12-29) | −0.3% | no: another layout now |

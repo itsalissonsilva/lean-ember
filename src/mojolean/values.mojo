@@ -275,9 +275,9 @@ struct ValueStore(Movable):
 
     def begin(mut self, params: UInt32, safety: Safety, limit: Int):
         """Start a declaration with the universe parameters `params`, an `Env.param_set`, that sees
-        the constants before `limit`. Values and memos are kept:
-        they hold permanent expressions only, and what they say stays true when more constants are
-        visible. They are all dropped if fewer are, or past a size."""
+        the constants before `limit`. Values and memos are kept: they hold permanent expressions
+        only, and what they say stays true when more constants are visible. They are all dropped if
+        fewer are, or past a size."""
         self.stack.clear()
         self.pending.clear()
         self.scopes.clear()
