@@ -114,7 +114,7 @@ def main() raises:
     for i in range(s.size()):
         var e = UInt32(i)
         if not s.has_loose(e) or s.reads(e) & MANY != 0:
-            assert_equal(copies.first[i], e)
+            assert_equal(copies.first.unsafe_get(i), e)
             continue
         var loose = List[UInt32]()
         loose_variables(s, e, 0, loose)
@@ -122,6 +122,6 @@ def main() raises:
         write(s, e, 0, loose, text)
         if text not in first:
             first[text] = e
-        assert_equal(copies.first[i], first[text])
+        assert_equal(copies.first.unsafe_get(i), first[text])
         shared += Int(first[text] != e)
     print("ok copies:", s.size(), "expressions,", shared, "of them later copies")

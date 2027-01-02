@@ -8,7 +8,7 @@ lists work the same.
 
 from std.ffi import _null, c_size_t, external_call
 from std.os import abort
-from std.sys import CompilationTarget, get_defined_int, size_of
+from std.sys import CompilationTarget, get_defined_bool, get_defined_int, size_of
 from std.sys._libc import MAP_ANONYMOUS, MAP_PRIVATE, MAP_SHARED, PROT_READ, PROT_WRITE, mmap, munmap
 
 comptime _HUGE = 1 << 21
@@ -132,6 +132,149 @@ def make_room[T: Copyable & Deinitable](mut list: List[T], n: Int):
     """Room for `n` more elements, as `push` makes it for one."""
     while list.capacity() - len(list) < n:
         _double(list)
+
+
+comptime CONSTANT_ADDRESSES = get_defined_bool[
+    "CONSTANT_ADDRESSES", CompilationTarget.is_linux() and CompilationTarget.is_x86()
+]()
+"""Whether each `Table` is at an address known when compiling, which need not be read from memory."""
+
+comptime _TABLE_BYTES = 1 << 36  # 2^32 expressions, as many as there are ids
+comptime _FIRST_TABLE = 1 << 42
+"""The address of the first table. Mojo's allocator, TCMalloc, asks for memory at random addresses with
+0, 3 or 4 in bits 42 to 44, and Linux places the rest much higher. These have 1 there."""
+
+comptime _FIRST_BYTES = 1 << 20
+
+comptime _MAP_FIXED_NOREPLACE: Int32 = 0x100000
+"""Linux's flag to map memory at an address only if nothing is there."""
+
+
+enum TableName(Equatable, TrivialRegisterPassable):
+    """The tables, which are in memory in this order."""
+
+    case EXPRESSIONS
+    case FIRST_COPIES
+    case VALUES
+    case ARGUMENTS
+    case EVALUATED
+    case CLOSED
+    case TYPED
+
+    @always_inline
+    def address(self) -> Int:
+        comptime assert size_of[Self]() == 1
+        return _FIRST_TABLE + Int(Pointer(to=self).unsafe_bitcast[UInt8]()[]) * _TABLE_BYTES
+
+
+struct Table[T: TrivialRegisterPassable, name: TableName](Movable, Sized):
+    """A list. With `CONSTANT_ADDRESSES` it grows in place, and only one of each name can have
+    elements at a time in a process."""
+
+    var list: List[Self.T]  # its elements, without constant addresses
+    var count: Int  # with them: how many it has,
+    var room: Int  # and how many fit in its memory
+
+    def __init__(out self):
+        self.list = List[Self.T]()
+        self.count = 0
+        self.room = 0
+
+    def __deinit__(deinit self):
+        if self.room > 0:
+            _ = munmap(_address(Self.name.address()), c_size_t(self.room * size_of[Self.T]()))
+
+    @no_inline
+    def _grow(mut self):
+        """Double its memory."""
+        comptime assert _FIRST_BYTES % size_of[Self.T]() == 0, "the memory would not end with an element"
+        var bytes = self.room * size_of[Self.T]()
+        var more = max(bytes, _FIRST_BYTES)
+        var end = Self.name.address() + bytes
+        var flags = MAP_PRIVATE | MAP_ANONYMOUS | _MAP_FIXED_NOREPLACE
+        if bytes + more > _TABLE_BYTES:
+            abort("a table is full")
+        if Int(mmap(_address(end), c_size_t(more), PROT_READ | PROT_WRITE, flags, -1, 0)) != end:
+            abort("could not map the memory of a table")
+        if more >= HUGE_MIN:
+            _ask(end, more)
+        self.room = (bytes + more) // size_of[Self.T]()
+
+    @always_inline
+    def capacity(self) -> Int:
+        return self.room if CONSTANT_ADDRESSES else self.list.capacity()
+
+    @always_inline
+    def make_room(mut self, n: Int):
+        """Room for `n` more elements."""
+        comptime if CONSTANT_ADDRESSES:
+            while self.room - self.count < n:
+                self._grow()
+        else:
+            make_room(self.list, n)
+
+    @always_inline
+    def __len__(self) -> Int:
+        return self.count if CONSTANT_ADDRESSES else len(self.list)
+
+    @always_inline
+    def unsafe_get(ref self, i: Int) -> ref[List[Self.T]._InteriorOrigin[origin_of(self.list)]] Self.T:
+        debug_assert(0 <= i < len(self), "index out of the table")
+        comptime if CONSTANT_ADDRESSES:
+            return Pointer[Self.T, List[Self.T]._InteriorOrigin[origin_of(self.list)]](
+                unsafe_from_address=Self.name.address() + i * size_of[Self.T]()
+            )[]
+        else:
+            return self.list.unsafe_get(i)
+
+    @always_inline
+    def unsafe_set(mut self, i: Int, value: Self.T):
+        comptime if CONSTANT_ADDRESSES:
+            self.unsafe_get(i) = value
+        else:
+            self.list.unsafe_set(i, value)
+
+    @always_inline
+    def append(mut self, value: Self.T):
+        comptime if CONSTANT_ADDRESSES:
+            if self.count == self.room:
+                self._grow()
+            self.count += 1
+            self.unsafe_set(self.count - 1, value)
+        else:
+            push(self.list, value)
+
+    @always_inline
+    def resize(mut self, *, unsafe_uninit_length: Int):
+        """Change its length, for which it must have room."""
+        debug_assert(unsafe_uninit_length <= self.capacity(), "no room in the table")
+        comptime if CONSTANT_ADDRESSES:
+            self.count = unsafe_uninit_length
+        else:
+            self.list.resize(unsafe_uninit_length=unsafe_uninit_length)
+
+    def fill(mut self, n: Int, value: Self.T):
+        """Make it `n` times `value`."""
+        comptime if CONSTANT_ADDRESSES:
+            self.count = 0
+            self.make_room(n)
+            self.count = n
+            for i in range(n):
+                self.unsafe_set(i, value)
+        else:
+            self.list = filled(n, value)
+
+    @always_inline
+    def shrink(mut self, n: Int):
+        self.resize(unsafe_uninit_length=n)
+
+    def clear(mut self):
+        self.shrink(0)
+
+
+@always_inline
+def _address(at: Int) -> MutPointer[NoneType, MutUntrackedOrigin]:
+    return MutPointer[NoneType, MutUntrackedOrigin](unsafe_from_address=at)
 
 
 @no_inline
