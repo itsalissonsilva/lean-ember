@@ -82,7 +82,7 @@ def fast_accepts(
     if k.exprs.has_loose(type) or (value != NONE and k.exprs.has_loose(value)):
         return False
     k.reset(lparams.copy(), safety)
-    k.vals.begin(lparams, safety, k.env.limit)
+    k.vals.begin(k.env.param_set(lparams), safety, k.env.limit)
     k.copies.extend(k.exprs)
     var limit = k.step_limit
     k.step_limit = min(limit, k.steps + MAX_STEPS)
@@ -689,30 +689,24 @@ def proj_type(mut k: Kernel, field: UInt32, s: UInt32, stype: UInt32) raises Lef
 
 
 @always_inline
-def in_every_declaration(k: Kernel, e: UInt32) -> Bool:
-    """Whether what `check` finds about `e` in a safe declaration holds in every later one."""
-    return not k.exprs.has_loose(e) and not k.exprs.has_lparam(e)
+def typed_root(k: Kernel, e: UInt32) -> UInt32:
+    """What decides whether `e` is well typed, besides the values of its variables. Without universe
+    parameters, it is so in every safe declaration if it is in one."""
+    return 0 if k.safety == .SAFE and not k.exprs.has_lparam(e) else k.vals.params
 
 
 @always_inline
 def checked_type(mut k: Kernel, e: UInt32, mut key: Key) raises Left -> UInt32:
     """The type of `e` if it is known to be well typed in the context, else EMPTY32. Sets `key` to
     what `remember_type` takes."""
-    if in_every_declaration(k, e):
-        var t = k.vals.checked_closed.get(e)
-        if t != EMPTY32 or k.safety == .SAFE:
-            return t
-    key = key_of(k, e, k.vals.envs.context, k.vals.epoch)
+    key = key_of(k, e, k.vals.envs.context, typed_root(k, e))
     ref known = k.vals.typed.unsafe_get(key.slot(TYPE_BITS))
     return known.value if known.same(key) else EMPTY32
 
 
 @always_inline
 def remember_type(mut k: Kernel, e: UInt32, key: Key, type: UInt32):
-    if k.safety == .SAFE and in_every_declaration(k, e):
-        k.vals.checked_closed.put(e, type)
-    else:
-        k.vals.typed.unsafe_set(key.slot(TYPE_BITS), key.with_value(type))
+    k.vals.typed.unsafe_set(key.slot(TYPE_BITS), key.with_value(type))
 
 
 @always_inline
@@ -743,11 +737,7 @@ def check_and_eval(mut k: Kernel, e: UInt32, mut value: UInt32) raises Left -> U
     if k.exprs.k(e) == .BVAR:
         value = k.vals.envs.value(k.vals.envs.context + Int(k.exprs.ga(e)))
         return value_type(k, value)
-    if in_every_declaration(k, e):
-        var type = check(k, e)
-        value = eval_here(k, e)
-        return type
-    var key = key_of(k, e, k.vals.envs.context, k.vals.epoch)
+    var key = key_of(k, e, k.vals.envs.context, typed_root(k, e))
     var slot = key.slot(TYPE_BITS)
     ref known = k.vals.typed.unsafe_get(slot)
     if known.same(key):

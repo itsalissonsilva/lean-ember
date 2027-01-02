@@ -213,6 +213,12 @@ struct Env(Movable):
             self.param_lists[Int(id)] = names.copy()
         return id
 
+    def param_set(mut self, names: List[UInt32]) -> UInt32:
+        """A number for a set of universe parameters: that of their list in order of ids. 0 is the empty one."""
+        var ordered = names.copy()
+        sort(ordered)
+        return self._params(ordered)
+
     def size(self) -> Int:
         return len(self.consts)
 

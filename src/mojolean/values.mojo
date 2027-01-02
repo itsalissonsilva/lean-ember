@@ -21,7 +21,7 @@ LAM_TYPE is the type of a lambda, the Pi `(x : A) -> type of b`, whose body no e
 from std.sys import get_defined_int, is_defined, size_of
 from mojolean.env import Safety
 from mojolean.environments import NEAR, NO_VALUE, NOT_KNOWN, OWN_ROOT, Environments, Values, hash_values
-from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U32Scratch, U64Scratch, grown, slot_id, slot_of, slot_tag
+from mojolean.hashmap import EMPTY32, EMPTY_SLOT, U64Scratch, grown, slot_id, slot_of, slot_tag
 from mojolean.pages import filled, make_room, push, with_capacity
 
 # A session, the declarations between two `clear`s, ends when it has this many values. Eight
@@ -123,7 +123,7 @@ struct Key(TrivialRegisterPassable):
 
     var values: Values  # of the variables that it reads, in order
     var term: UInt32  # its first copy
-    var root: UInt32  # of its universe parameters; in `typed`, `ValueStore.epoch`
+    var root: UInt32  # of its universe parameters; in `typed`, `typed_root`
     var value: UInt32
     var term_value: UInt32  # in `typed`: the value of the term, EMPTY32 if not computed
 
@@ -231,10 +231,9 @@ struct ValueStore(Movable):
     var evaluated: List[Key]  # terms -> value
     var closed: List[Closed]  # the same for terms without loose variables
     var typed: List[Key]  # terms that are well typed -> type and value
-    var epoch: UInt32  # the root in `typed`: changes with what decides which terms are well typed
+    var params: UInt32  # the universe parameters of the declaration, as a set, and its safety
     var level: U64Scratch  # (level, root) -> level
     var levels: U64Scratch  # (level list, root) -> level list
-    var checked_closed: U32Scratch  # as `typed`, for terms well typed in every declaration
     var equal: U64Scratch  # pair of values -> 1 if definitionally equal, 0 if not found to be
     var failure: U64Scratch  # pairs of applications -> what comparing their arguments said, unless equal
     var ends: U64Scratch  # (field, structure) -> `end_of_projections`
@@ -244,10 +243,7 @@ struct ValueStore(Movable):
     var scopes: List[UInt32]  # of the binders that are open, the types of their variables
     var depth: Int  # of recursion
     var counted: Int  # values and environments already counted as steps
-    # the last declaration: what decides which terms are well typed, and the constants it could see
-    var lparams: List[UInt32]
-    var safety: Safety
-    var limit: Int
+    var limit: Int  # the constants that the last declaration could see
     var eager: Bool  # as `Kernel.eager_reduce`
 
     def __init__(out self):
@@ -261,10 +257,9 @@ struct ValueStore(Movable):
         self.evaluated = List[Key](length=1, fill=NOTHING)
         self.typed = List[Key](length=1, fill=NOTHING)
         self.closed = List[Closed](length=1, fill=Closed(EMPTY_SLOT, 0))
-        self.epoch = 0
+        self.params = 0
         self.level = U64Scratch()
         self.levels = U64Scratch()
-        self.checked_closed = U32Scratch()
         self.equal = U64Scratch()
         self.failure = U64Scratch()
         self.ends = U64Scratch()
@@ -275,14 +270,13 @@ struct ValueStore(Movable):
         self.depth = 0
         self.counted = 0
         self.eager = False
-        self.lparams = List[UInt32]()
-        self.safety = .SAFE
         self.limit = 0
 
-    def begin(mut self, lparams: List[UInt32], safety: Safety, limit: Int):
-        """Start a declaration that sees the constants before `limit`. Values and memos are kept:
-        they hold permanent expressions only, and what they say stays true when more constants are
-        visible. They are all dropped if fewer are, or past a size."""
+    def begin(mut self, params: UInt32, safety: Safety, limit: Int):
+        """Start a declaration with the universe parameters `params`, an `Env.param_set`, that sees
+        the constants before `limit`. Values and memos are kept: they hold permanent expressions
+        only, and what they say stays true when more constants are visible. They are all dropped if
+        fewer are, or past a size."""
         self.stack.clear()
         self.pending.clear()
         self.scopes.clear()
@@ -292,10 +286,7 @@ struct ValueStore(Movable):
         self.wasted = 0
         if limit < self.limit or len(self.roots) == 0 or self.cells.size() + len(self.args) // 8 > MAX_VALUES:
             self.clear()
-        if safety != self.safety or lparams != self.lparams:
-            self.epoch += 1
-            self.lparams = lparams.copy()
-            self.safety = safety
+        self.params = params << 2 | UInt32(0 if safety == .SAFE else 1 if safety == .UNSAFE else 2)
         self.limit = limit
         self.counted = self.size()
 
@@ -319,7 +310,6 @@ struct ValueStore(Movable):
         self.closed = filled(1 << CLOSED_BITS, Closed(EMPTY_SLOT, 0))
         self.level.clear()
         self.levels.clear()
-        self.checked_closed.clear()
         self.equal.clear()
         self.failure.clear()
         self.ends.clear()

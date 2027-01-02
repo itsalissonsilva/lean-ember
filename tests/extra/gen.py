@@ -1307,24 +1307,43 @@ def session_nat_results(bad, prelude):
 
 
 def session_level_params(bad):
-    """A term checked in a declaration with the parameter `u` is checked again in one without it."""
+    """A type checked in a declaration with the parameter `u` is checked again in one that has `v`
+    instead. Part of it, `P.{u} x`, also has a loose variable."""
     x = Export()
-    u = x.name("u")
-    x.axiom(x.name("first"), x.sort(x.lparam(u)), (u,))
-    x.axiom(x.name("bad" if bad else "good"), x.sort(x.lparam(u)), () if bad else (u,))
+    u, b, P = x.name("u"), x.name("x"), x.name("P")
+    x.axiom(P, x.pi(b, x.sort(0), x.sort(x.lparam(u))), (u,))
+    type_ = x.pi(b, x.sort(0), x.app(x.const(P, x.lparam(u)), x.bvar(0)))
+    x.axiom(x.name("first"), type_, (u,))
+    x.axiom(x.name("bad" if bad else "good"), type_, (x.name("v") if bad else u,))
     return x
 
 
-def session_unsafe(bad, params=False):
+def session_unsafe(bad):
     """A type checked for an unsafe declaration is checked again for a safe one: it may use an
-    unsafe constant. With `params`, the type has a universe parameter."""
+    unsafe constant."""
     x = Export()
-    A, lps = x.name("A"), (x.name("u"),) if params else ()
-    type_ = x.const(A, *map(x.lparam, lps))
+    A, lps = x.name("A"), (x.name("u"),)
+    type_ = x.const(A, x.lparam(*lps))
     for name, t, unsafe in ((A, x.sort(x.lnum(1)), bad), (x.name("first"), type_, True)):
         x.axiom(name, t, lps)
         x.rows[-1]["axiom"]["isUnsafe"] = unsafe
     x.axiom(x.name("bad" if bad else "good"), type_, lps)
+    return x
+
+
+def session_partial(bad):
+    """As `session_unsafe`, for partial definitions and without universe parameters."""
+    x = Export()
+    A, b = x.name("A"), x.name("x")
+    a = x.const(A)
+    type_, id_ = x.pi(b, a, a), x.lam(b, a, x.bvar(0))
+    for name, t, value, safety in (
+        (A, x.sort(x.lnum(1)), x.sort(0), "partial" if bad else "safe"),
+        (x.name("first"), type_, id_, "partial"),
+        (x.name("bad" if bad else "good"), type_, id_, "safe"),
+    ):
+        x.defn(name, t, value)
+        x.rows[-1]["def"]["safety"] = safety
     return x
 
 
@@ -2069,7 +2088,7 @@ TESTS = {
     "session-nat-results": session_nat_results,
     "session-level-params": lambda bad, prelude: session_level_params(bad),
     "session-unsafe": lambda bad, prelude: session_unsafe(bad),
-    "session-unsafe-level-params": lambda bad, prelude: session_unsafe(bad, params=True),
+    "session-partial": lambda bad, prelude: session_partial(bad),
     "variables-in-lambda": lambda bad, prelude: variables_in_lambda() if bad else None,
     "variables-in-eta": lambda bad, prelude: variables_in_eta() if bad else None,
     "variable-and-far-one": lambda bad, prelude: variable_among_others([0]) if bad else None,
