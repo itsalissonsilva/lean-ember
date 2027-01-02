@@ -17,7 +17,7 @@ from mojolean.env import ConstInfo, DeclKind, HintKind, QuotKind, Safety, NO_LIM
 from mojolean.kernel import Kernel, SOFT_LIMIT, N_COUNTERS
 from mojolean.fast import ENGINES_DISAGREE, Engine, fast_accepts
 from mojolean.procs import SharedRegion, fork_worker, exit_now, reap, kill, sleep_us, exited_normally, term_signal, SIGKILL, default_sigchld, crash_quietly
-from mojolean.json import Json, char, differs, short_number, skip, string_stops
+from mojolean.json import Json, NextIndex, char, differs, digits, short_number, skip, string_stops, two_numbers
 from mojolean.tc import reject, decline, infer, ensure_sort, is_def_eq, is_prop, is_nat_bin_op
 from mojolean.inductive import IndSpec, RecSpec, add_inductive, add_quot, check_name, check_dup_lparams
 from mojolean.bignat import BigNat, nat_from_decimal
@@ -152,6 +152,7 @@ struct Loader(Movable):
     var name_map: ExportIndices
     var level_map: ExportIndices
     var expr_map: ExportIndices
+    var next_index: NextIndex
     var pending: List[Pending]
     var tasks: List[Task]  # declarations read but not yet checked, in file order
     var next_task: Int  # the first of `tasks` not yet checked
@@ -175,6 +176,7 @@ struct Loader(Movable):
         self.name_map = ExportIndices(True)
         self.level_map = ExportIndices(True)
         self.expr_map = ExportIndices(False)
+        self.next_index = NextIndex()
         self.pending = List[Pending]()
         self.tasks = List[Task]()
         self.next_task = 0
@@ -322,6 +324,35 @@ def _binder_record(p: ImmPointer[UInt8, _], mut at: Int, mut is_lam: Bool, mut t
     return bad == 0
 
 
+@always_inline
+def _next_app(p: ImmPointer[UInt8, _], mut at: Int, mut f: Int, mut arg: Int, next: NextIndex) -> Bool:
+    """`_app_record` for one with numbers of up to 8 digits and the index `next`. If there is another
+    record, `at` stays."""
+    if next.length == 0:
+        return False
+    var bad: UInt64 = 0
+    var x = at
+    skip['{"app":{"arg":'](p, x, bad)
+    var ends = digits(p, x)
+    var n = Int(count_trailing_zeros(ends))
+    var y = x + n
+    skip[',"fn":'](p, y, bad)
+    var m = Int(count_trailing_zeros(ends >> UInt32((n + 6) & 31)))
+    var z = y + m
+    skip['},"ie":'](p, z, bad)
+    if bad != 0 or not (1 <= n <= 8) or not (1 <= m <= 8) or not next.is_at(p, z):
+        return False
+    z += next.length
+    skip["}\n"](p, z, bad)
+    if bad != 0:
+        return False
+    var numbers = two_numbers(p, x, n, y, m)
+    arg = Int(numbers[0])
+    f = Int(numbers[1])
+    at = z
+    return True
+
+
 comptime SHORT_NAME = 64
 """Names whose string has this many bytes or more go to the general decoder."""
 
@@ -375,11 +406,18 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
     debug_assert(0 <= start0 and limit <= len(j.buf))
     var p = j.buf.unsafe_ptr()
     var start = start0
+    var next = ld.next_index
     while start + WINDOW <= limit:
         var at = start
         var x = 0
         var y = 0
         var idx = 0
+        next.be(len(ld.expr_map.dense))
+        if ld.expr_map.sparse.count == 0 and _next_app(p, at, x, y, next):
+            ld.line_no += 1
+            push(ld.expr_map.dense, k.exprs.add_app(ld.expr_map.get(x, "expression"), ld.expr_map.get(y, "expression")))
+            start = at
+            continue
         var number = 0
         var is_lam = False
         # The references are checked as in the general decoder, sparse and undefined ones too
@@ -410,6 +448,7 @@ def usual_records(mut k: Kernel, mut ld: Loader, j: Json, start0: Int, limit: In
             id = k.names.mk_num(pre, UInt64(number))
         ld.name_map.set(idx, id, "name")
         start = at
+    ld.next_index = next
     return start
 
 

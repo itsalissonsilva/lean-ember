@@ -106,13 +106,14 @@ Performance changes are measured against the previous build on the same exports.
 - [x] Ask Linux for huge pages for the large tables, and keep each entry of a memo in one place (full Mathlib in 18% less time). See [the results](docs/RESULTS.md#huge-pages).
 - [x] Keep an expression in the hash table next to its newest operand, whose cache line was often just used (full Mathlib in 11% less time with `--jobs 4`). See [the results](docs/RESULTS.md#expression-table).
 - [x] Check independent declarations in parallel against the environment preceding them. Report the first failure in file order. `--jobs N` checks them in N worker processes (Linux): full Mathlib takes 160 s with 4 jobs, 306 s with one. See [PARALLEL.md](docs/PARALLEL.md).
-- [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%.
+- [x] Find line ends with SIMD, and match the usual layout of applications and binders whole, in the reader. This cut the instructions of a run on `init` and `std` by 16–17%, and matching them in a fixed window, eight digits at a time, by another 9–10%. Comparing the index with the expected one, instead of reading it, took 1.6% off a slice of Mathlib.
 - [ ] Fewer instructions on Mathlib, by which the Arena ranks: take the steps that brought [lojok](https://github.com/pmatos/lojok) from 448 G to 51 G, with a profile-guided build and AVX-512. See [what comes next, the steps, and what was tried without success](docs/INSTRUCTIONS.md).
   - [x] Results found by the values that a term reads, and shared between its copies
   - [x] One field of a structure evaluated, unfoldings kept, and proofs told from the types of constants
   - [x] The type and the value of a term found with one key, and a lambda followed together with its type
   - [ ] Fewer terms evaluated, mostly types
-  - [ ] Fewer comparisons: chains of projections followed once, no arguments that are proofs or not read
+  - [x] Arguments that are proofs not compared
+  - [x] Chains of projections followed once
   - [ ] Inductive types without generated recursors, and longer sessions
   - [ ] Cheaper steps: constant addresses, several values at once, and perhaps a profile-guided build
   - [ ] Reading: ids compared with the expected ones, and tables of line layouts
